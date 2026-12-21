@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Montajchi</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  :root{--matn:#eef0ff;--xira:#a9b0d8;--chiziq:rgba(170,180,255,.22)}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--matn);min-height:100vh;
+    background:
+      linear-gradient(180deg,rgba(13,19,36,0) 0,rgba(13,19,36,0) 260px,#0c1222 900px),
+      linear-gradient(100deg,#0d3349 0%,#151c39 50%,#34154e 100%);
+    background-attachment:fixed}
+  .ekran{display:none;padding:0 18px 40px;max-width:520px;margin:0 auto;animation:kir .28s ease}
+  .ekran.faol{display:block}
+  @keyframes kir{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+  /* ---------- bosh ekran ---------- */
+  .sarlavha-rasm{margin:0 -18px;height:min(40vw,210px);background:url(data:image/jpeg;base64,__HDR__) center/cover no-repeat;
+    -webkit-mask-image:linear-gradient(180deg,#000 70%,transparent);mask-image:linear-gradient(180deg,#000 70%,transparent);
+    animation:nafas 4s ease-in-out infinite}
+  @keyframes nafas{50%{filter:brightness(1.12) saturate(1.15)}}
+  h1{text-align:center;font-size:44px;font-weight:800;margin-top:6px;letter-spacing:.3px;
+    text-shadow:0 0 18px rgba(170,190,255,.55),0 0 40px rgba(140,120,255,.35)}
+  .user{text-align:center;color:var(--xira);font-size:16px;margin:4px 0 26px}
+  .menyu{display:flex;align-items:center;gap:16px;width:100%;padding:20px 18px;margin-bottom:18px;border-radius:24px;
+    border:1.6px solid;color:#fff;font:inherit;text-align:left;cursor:pointer;position:relative;overflow:hidden;
+    backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:transform .12s}
+  .menyu:active{transform:scale(.975)}
+  .menyu::after{content:"";position:absolute;left:10%;right:10%;bottom:-1px;height:2px;border-radius:2px;
+    background:var(--nur);box-shadow:0 0 14px 3px var(--nur);opacity:.9}
+  .menyu .ikon{width:64px;height:64px;flex:none;filter:drop-shadow(0 0 8px var(--nur))}
+  .menyu b{flex:1;font-size:21px;font-weight:700}
+  .menyu .str{font-size:26px;color:rgba(255,255,255,.7)}
+  .m-audio{--nur:#c06cff;background:linear-gradient(110deg,rgba(150,70,210,.75),rgba(80,50,170,.55));border-color:rgba(205,140,255,.75);
+    box-shadow:0 0 22px rgba(170,80,255,.35),inset 0 1px 0 rgba(255,255,255,.15)}
+  .m-video{--nur:#4fc8ff;background:linear-gradient(110deg,rgba(40,120,170,.7),rgba(50,70,160,.55));border-color:rgba(110,200,255,.75);
+    box-shadow:0 0 22px rgba(60,170,255,.35),inset 0 1px 0 rgba(255,255,255,.15)}
+  .m-profil{--nur:#ffae4a;background:linear-gradient(110deg,rgba(170,120,50,.75),rgba(150,60,70,.6));border-color:rgba(255,190,110,.8);
+    box-shadow:0 0 22px rgba(255,150,60,.3),inset 0 1px 0 rgba(255,255,255,.15)}
+  .menyu.kichik-m{padding:15px 16px;margin-bottom:12px;border-radius:20px}
+  .menyu.kichik-m .ikon{width:44px;height:44px;font-size:30px;display:flex;align-items:center;justify-content:center}
+  .menyu.kichik-m b{font-size:18px}
+  .menyu small{display:block;font-size:13px;font-weight:500;color:rgba(255,255,255,.72);margin-top:3px}
+
+  /* ---------- ichki ekranlar ---------- */
+  .tepa{display:flex;align-items:center;gap:12px;padding:20px 0 18px}
+  .orqa{width:44px;height:44px;border-radius:50%;border:1.6px solid var(--chiziq);background:rgba(255,255,255,.06);
+    color:#fff;font-size:22px;flex:none}
+  .tepa h2{font-size:23px;font-weight:800}
+  .karta{background:rgba(14,18,44,.55);border:1.5px solid var(--chiziq);border-radius:20px;padding:16px;margin-bottom:14px;
+    backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+  .yorliq{font-size:14px;color:var(--xira);margin-bottom:8px;font-weight:600}
+  .fayl{display:block;position:relative;border:2px dashed rgba(150,170,255,.5);border-radius:16px;padding:18px;text-align:center;
+    color:#dfe3ff;font-size:16px}
+  .fayl input{position:absolute;inset:0;opacity:0;width:100%;height:100%}
+  .fayl.tanlangan{border-style:solid;border-color:#7fd8ff;color:#9fe3ff;box-shadow:0 0 14px rgba(80,190,255,.3)}
+  video,audio{width:100%;border-radius:14px;margin-top:12px;max-height:46vh}
+  video{background:#000}
+  .qator{display:flex;gap:10px}.qator>div{flex:1}
+  input[type=text]{width:100%;padding:13px;border-radius:14px;border:1.5px solid var(--chiziq);background:rgba(255,255,255,.06);
+    color:#fff;font-size:18px;text-align:center;font-family:inherit}
+  .kichik{margin-top:8px;width:100%;padding:9px;border-radius:12px;border:none;background:rgba(127,216,255,.14);color:#9fe3ff;
+    font-weight:700;font-size:14px;font-family:inherit}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chips button{flex:1 1 auto;padding:11px 12px;border-radius:14px;border:1.5px solid var(--chiziq);background:rgba(255,255,255,.04);
+    color:#fff;font-size:15px;font-weight:600;font-family:inherit}
+  .chips button.tan{background:linear-gradient(110deg,#8a5cff,#d35cff);border-color:transparent;box-shadow:0 0 14px rgba(190,100,255,.45)}
+  input[type=range]{width:100%;accent-color:#b77bff;height:28px}
+  .qiymat{float:right;color:#d7b4ff}
+  .royxat div{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:15px}
+  .royxat div span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .royxat button{background:none;border:none;color:#ff8a8a;font-size:20px}
+  .izoh{color:var(--xira);font-size:13px;text-align:center;margin-top:6px;line-height:1.4}
+  .asosiy{display:block;width:100%;padding:17px;border:none;border-radius:20px;font:700 19px system-ui,sans-serif;color:#fff;
+    background:linear-gradient(110deg,#6f5cff,#c45cff 60%,#ff6fb5);box-shadow:0 0 24px rgba(190,100,255,.45);margin-top:4px}
+  .asosiy:active{transform:scale(.98)}
+  .ikkinchi{display:block;width:100%;padding:16px;border-radius:20px;font:700 18px system-ui,sans-serif;color:#fff;
+    background:rgba(255,255,255,.05);border:1.6px solid var(--chiziq);margin-top:12px}
+  .ogoh{background:rgba(255,80,100,.14);border:1.5px solid #ff7a8a;color:#ffd5da;border-radius:16px;padding:12px;font-size:15px;
+    margin-bottom:14px;display:none}
+  .jarayon{height:14px;border-radius:9px;background:rgba(255,255,255,.1);overflow:hidden;margin:22px 0 10px}
+  .jarayon i{display:block;height:100%;width:0;background:linear-gradient(90deg,#4fc8ff,#c06cff,#ff6fb5);transition:width .2s;
+    box-shadow:0 0 12px #c06cff}
+  .markaz{text-align:center;padding-top:40px}
+  .katta{font-size:76px;margin:20px 0 10px}
+  .markaz p{color:#d6daf5;font-size:17px;line-height:1.5;margin:10px 0 24px}
+
+  /* ---------- profil ---------- */
+  .avatar{width:110px;height:110px;border-radius:50%;margin:6px auto 12px;display:flex;align-items:center;justify-content:center;
+    font-size:46px;font-weight:800;background:linear-gradient(135deg,#ffae4a,#ff5f8f);background-size:cover;background-position:center;
+    box-shadow:0 0 0 3px rgba(255,190,110,.8),0 0 30px rgba(255,150,60,.45)}
+  .p-ism{text-align:center;font-size:24px;font-weight:800}
+  .p-user{text-align:center;color:var(--xira);margin:4px 0 20px}
+  .stat{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+  .stat div{background:rgba(14,18,44,.55);border:1.5px solid var(--chiziq);border-radius:18px;padding:14px 6px;text-align:center}
+  .stat b{display:block;font-size:26px;background:linear-gradient(110deg,#7fd8ff,#d7a4ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .stat span{font-size:12px;color:var(--xira)}
+  .tarix div{display:flex;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.07);font-size:15px}
+  .tarix div:last-child{border:none}
+  .tarix small{color:var(--xira);white-space:nowrap}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <linearGradient id="g-audio" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fb2ff"/><stop offset="1" stop-color="#e07bff"/></linearGradient>
+    <linearGradient id="g-video" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8ff0ff"/><stop offset="1" stop-color="#4f8bff"/></linearGradient>
+    <linearGradient id="g-profil" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd36b"/><stop offset="1" stop-color="#ff7a59"/></linearGradient>
+  </defs>
+</svg>
+
+<!-- ============ BOSH MENYU ============ -->
+<section class="ekran faol" id="bosh">
+  <div class="sarlavha-rasm"></div>
+  <h1>Montajchi</h1>
+  <p class="user">Montaj_qiluvchi_bot</p>
+
+  <button class="menyu m-audio" data-ochish="audioMenyu">
+    <svg class="ikon" viewBox="0 0 64 64" fill="none" stroke="url(#g-audio)" stroke-width="4" stroke-linecap="round">
+      <path d="M10 38v-6a22 22 0 0 1 44 0v6"/><rect x="8" y="36" width="10" height="18" rx="5" fill="url(#g-audio)" stroke="none"/>
+      <rect x="46" y="36" width="10" height="18" rx="5" fill="url(#g-audio)" stroke="none"/>
+      <path d="M25 42v6M29 37v16M33 40v10M37 35v20M41 43v4" stroke-width="2.6"/>
+    </svg>
+    <b>Audio montaj</b><span class="str">›</span>
+  </button>
+
+  <button class="menyu m-video" data-ochish="videoMenyu">
+    <svg class="ikon" viewBox="0 0 64 64" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 22 46 14l1.5 7L8 29z" fill="#2b3550" stroke="#c9d6ff" stroke-width="2"/>
+      <path d="M14 20.5l5 6.5M24 18.5l5 6.5M34 16.5l5 6.5" stroke="#fff" stroke-width="3"/>
+      <rect x="6" y="29" width="40" height="27" rx="5" fill="url(#g-video)" opacity=".9"/>
+      <path d="M22 36v13l11-6.5z" fill="#fff"/>
+      <path d="M46 38l12-7v23l-12-7z" fill="url(#g-video)"/>
+    </svg>
+    <b>Video montaj</b><span class="str">›</span>
+  </button>
+
+  <button class="menyu m-profil" data-ochish="profil">
+    <svg class="ikon" viewBox="0 0 64 64" fill="none" stroke="url(#g-profil)" stroke-width="3.5" stroke-linecap="round">
+      <circle cx="30" cy="32" r="24"/><circle cx="30" cy="26" r="8" fill="url(#g-profil)" stroke="none"/>
+      <path d="M15 48c3-8 9-11 15-11s12 3 15 11" fill="url(#g-profil)" stroke="none"/>
+      <circle cx="49" cy="47" r="8" fill="#3a2230" stroke="url(#g-profil)" stroke-width="3"/>
+      <circle cx="49" cy="47" r="2.6" fill="url(#g-profil)" stroke="none"/>
+    </svg>
+    <b>Mening profilim</b><span class="str">›</span>
+  </button>
+</section>
+
+<!-- ============ AUDIO MENYU ============ -->
+<section class="ekran" id="audioMenyu">
+  <div class="tepa"><button class="orqa" data-orqa="bosh">←</button><h2>🎧 Audio montaj</h2></div>
+  <button class="menyu m-audio kichik-m" data-ochish="audio"><span class="ikon">🎚️</span><b>Ulash va effektlar<small>Bir nechta audioni ulash, balandlik, tezlik</small></b><span class="str">›</span></button>
+  <button class="menyu m-audio kichik-m" data-ochish="qirqish" data-tur="audio"><span class="ikon">✂️</span><b>Audioni qirqish<small>Kerakli qismini kesib olish</small></b><span class="str">›</span></button>
+  <button class="menyu m-audio kichik-m" data-ochish="mp3" data-ota="audioMenyu"><span class="ikon">🎵</span><b>Videodan MP3<small>Videoning ovozini ajratib olish</small></b><span class="str">›</span></button>
+</section>
+
+<!-- ============ VIDEO MENYU ============ -->
+<section class="ekran" id="videoMenyu">
+  <div class="tepa"><button class="orqa" data-orqa="bosh">←</button><h2>🎬 Video montaj</h2></div>
+  <button class="menyu m-video kichik-m" data-ochish="qirqish" data-tur="video"><span class="ikon">✂️</span><b>Videoni qirqish<small>Boshlanish va tugash joyini tanlang</small></b><span class="str">›</span></button>
+  <button class="menyu m-video kichik-m" data-ochish="musiqa"><span class="ikon">🎶</span><b>Musiqa qo'shish<small>Videoga fon musiqasi qo'yish</small></b><span class="str">›</span></button>
+  <button class="menyu m-video kichik-m" data-ochish="format"><span class="ikon">📐</span><b>Siqish va format<small>9:16 Reels, 1:1, 16:9, hajmni kichraytirish</small></b><span class="str">›</span></button>
+  <button class="menyu m-video kichik-m" data-ochish="mp3" data-ota="videoMenyu"><span class="ikon">🎵</span><b>Videodan MP3<small>Ovozni alohida fayl qilish</small></b><span class="str">›</span></button>
+</section>
+
+<!-- ============ QIRQISH ============ -->
+<section class="ekran" id="qirqish">
+  <div class="tepa"><button class="orqa">←</button><h2 id="q-sarlavha">✂️ Qirqish</h2></div>
+  <div class="karta">
+    <div class="yorliq" id="q-yorliq">Fayl</div>
+    <label class="fayl"><input type="file" accept="video/*,audio/*" data-fayl="q1"><b>📁 Fayl tanlash</b></label>
+    <div id="q-oldindan"></div>
+  </div>
+  <div class="karta">
+    <div class="qator">
+      <div><div class="yorliq">Boshlanishi</div><input type="text" id="q-boshi" placeholder="0:00" inputmode="decimal">
+        <button class="kichik" data-joriy="q-boshi">⏱ Hozirgi joy</button></div>
+      <div><div class="yorliq">Tugashi</div><input type="text" id="q-oxiri" placeholder="oxirigacha" inputmode="decimal">
+        <button class="kichik" data-joriy="q-oxiri">⏱ Hozirgi joy</button></div>
+    </div>
+    <p class="izoh" id="q-uzunlik">Faylni o'ynatib, kerakli joyda «Hozirgi joy»ni bosing</p>
+  </div>
+  <div class="ogoh"></div>
+  <button class="asosiy" data-yuborish="qirqish">✂️ Qirqish</button>
+</section>
+
+<!-- ============ MP3 ============ -->
+<section class="ekran" id="mp3">
+  <div class="tepa"><button class="orqa">←</button><h2>🎵 Videodan MP3</h2></div>
+  <div class="karta">
+    <div class="yorliq">Video fayl</div>
+    <label class="fayl"><input type="file" accept="video/*" data-fayl="m1"><b>📁 Video tanlash</b></label>
+  </div>
+  <div class="karta">
+    <div class="yorliq">Sifati</div>
+    <div class="chips" data-nom="sifat"><button data-v="128">128 kbps</button><button data-v="192" class="tan">192 kbps</button><button data-v="320">320 kbps</button></div>
+  </div>
+  <div class="ogoh"></div>
+  <button class="asosiy" data-yuborish="mp3">🎵 MP3 qilish</button>
+</section>
+
+<!-- ============ MUSIQA ============ -->
+<section class="ekran" id="musiqa">
+  <div class="tepa"><button class="orqa">←</button><h2>🎶 Musiqa qo'shish</h2></div>
+  <div class="karta">
+    <div class="yorliq">1. Video</div>
+    <label class="fayl"><input type="file" accept="video/*" data-fayl="mu1"><b>📁 Video tanlash</b></label>
+    <div class="yorliq" style="margin-top:14px">2. Musiqa</div>
+    <label class="fayl"><input type="file" accept="audio/*" data-fayl="mu2"><b>🎵 Musiqa tanlash</b></label>
+  </div>
+  <div class="karta">
+    <div class="yorliq">Videoning o'z ovozi</div>
+    <div class="chips" data-nom="rejim"><button data-v="aralash" class="tan">Musiqa bilan aralashsin</button><button data-v="almashtirish">O'chirilsin</button></div>
+    <div class="yorliq" style="margin-top:16px">Musiqa balandligi <span class="qiymat" id="v-musiqa">60%</span></div>
+    <input type="range" min="0" max="200" value="60" data-slider="musiqa">
+    <div id="asl-blok"><div class="yorliq">Asl ovoz balandligi <span class="qiymat" id="v-asl">100%</span></div>
+    <input type="range" min="0" max="200" value="100" data-slider="asl"></div>
+    <p class="izoh">Musiqa qisqa bo'lsa, video oxirigacha takrorlanadi</p>
+  </div>
+  <div class="ogoh"></div>
+  <button class="asosiy" data-yuborish="musiqa">🎶 Qo'shish</button>
+</section>
+
+<!-- ============ FORMAT ============ -->
+<section class="ekran" id="format">
+  <div class="tepa"><button class="orqa">←</button><h2>📐 Siqish va format</h2></div>
+  <div class="karta">
+    <div class="yorliq">Video fayl</div>
+    <label class="fayl"><input type="file" accept="video/*" data-fayl="f1"><b>📁 Video tanlash</b></label>
+  </div>
+  <div class="karta">
+    <div class="yorliq">O'lcham</div>
+    <div class="chips" data-nom="nisbat"><button data-v="asl" class="tan">Asl</button><button data-v="9:16">9:16 Reels</button><button data-v="1:1">1:1</button><button data-v="16:9">16:9 YouTube</button></div>
+    <div id="joylash-blok" style="display:none">
+      <div class="yorliq" style="margin-top:16px">Video sig'masa</div>
+      <div class="chips" data-nom="joylash"><button data-v="kesish" class="tan">Kesish</button><button data-v="fon">Xira fon</button><button data-v="qora">Qora chiziq</button></div>
+    </div>
+    <div class="yorliq" style="margin-top:16px">Sifat (hajm)</div>
+    <div class="chips" data-nom="sifat"><button data-v="yuqori">Yuqori</button><button data-v="orta" class="tan">O'rta</button><button data-v="past">Kichik hajm</button></div>
+  </div>
+  <div class="ogoh"></div>
+  <button class="asosiy" data-yuborish="format">📐 Tayyorlash</button>
+</section>
+
+<!-- ============ AUDIO ULASH ============ -->
+<section class="ekran" id="audio">
+  <div class="tepa"><button class="orqa">←</button><h2>🎚️ Ulash va effektlar</h2></div>
+  <div class="karta">
+    <div class="yorliq">Audio fayllar (ketma-ket ulanadi, 6 tagacha)</div>
+    <label class="fayl"><input type="file" accept="audio/*,video/*" multiple data-fayl="a"><b>➕ Audio qo'shish</b></label>
+    <div class="royxat" id="a-royxat"></div>
+  </div>
+  <div class="karta">
+    <div class="yorliq">Balandlik <span class="qiymat" id="v-baland">100%</span></div>
+    <input type="range" min="0" max="300" value="100" data-slider="baland">
+    <div class="yorliq">Tezlik <span class="qiymat" id="v-tezlik">100%</span></div>
+    <input type="range" min="50" max="200" step="5" value="100" data-slider="tezlik">
+    <div class="yorliq">Boshida asta kuchayish <span class="qiymat" id="v-fade_in">0 s</span></div>
+    <input type="range" min="0" max="10" value="0" data-slider="fade_in">
+    <div class="yorliq">Oxirida asta so'nish <span class="qiymat" id="v-fade_out">0 s</span></div>
+    <input type="range" min="0" max="10" value="0" data-slider="fade_out">
+  </div>
+  <div class="ogoh"></div>
+  <button class="asosiy" data-yuborish="audio">🎚️ Montaj qilish</button>
+</section>
+
+<!-- ============ PROFIL ============ -->
+<section class="ekran" id="profil">
+  <div class="tepa"><button class="orqa" data-orqa="bosh">←</button><h2>👤 Mening profilim</h2></div>
+  <div class="avatar" id="p-avatar">?</div>
+  <div class="p-ism" id="p-ism">Mehmon</div>
+  <div class="p-user" id="p-user"></div>
+  <div class="stat">
+    <div><b id="s-jami">0</b><span>Jami montaj</span></div>
+    <div><b id="s-video">0</b><span>Video</span></div>
+    <div><b id="s-audio">0</b><span>Audio</span></div>
+  </div>
+  <div class="karta">
+    <div class="yorliq">So'nggi montajlar</div>
+    <div class="tarix" id="p-tarix"><p class="izoh">Hali montaj qilmadingiz</p></div>
+  </div>
+</section>
+
+<!-- ============ YUKLANMOQDA ============ -->
+<section class="ekran" id="yuklash">
+  <div class="markaz"><div class="katta">⏳</div><h2>Yuklanmoqda…</h2>
+    <div class="jarayon"><i id="bar"></i></div><p id="foiz">0%</p></div>
+</section>
+
+<!-- ============ TAYYOR ============ -->
+<section class="ekran" id="tayyor">
+  <div class="markaz"><div class="katta">✅</div><h2>Qabul qilindi!</h2>
+    <p id="tayyor-matn">Tayyor fayl bir necha daqiqada shu bot chatiga keladi.</p>
+    <button class="asosiy" id="chatga">💬 Chatga qaytish</button>
+    <button class="ikkinchi" id="yana">🔁 Yana montaj</button></div>
+</section>
+
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#0f1c34'); tg.setBackgroundColor('#0f1c34'); } catch (e) {} }
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const MAX = 50 * 1024 * 1024;
+const fayllar = {};
+let audiolar = [];
+const ota = { audioMenyu: 'bosh', videoMenyu: 'bosh', profil: 'bosh', audio: 'audioMenyu', musiqa: 'videoMenyu', format: 'videoMenyu', qirqish: 'videoMenyu', mp3: 'videoMenyu' };
+let joriy = 'bosh';
+
+function ochish(id) {
+  $$('.ekran').forEach(e => e.classList.toggle('faol', e.id === id));
+  joriy = id; window.scrollTo(0, 0);
+  if (id === 'profil') profilChiz();
+  if (tg) (['bosh', 'yuklash', 'tayyor'].includes(id) ? tg.BackButton.hide() : tg.BackButton.show());
+}
+const orqaga = () => ochish(ota[joriy] || 'bosh');
+if (tg) tg.BackButton.onClick(orqaga);
+$$('.orqa').forEach(b => b.onclick = orqaga);
+$$('[data-ochish]').forEach(b => b.onclick = () => {
+  const id = b.dataset.ochish;
+  if (b.dataset.ota) ota[id] = b.dataset.ota;
+  if (id === 'qirqish') qirqishTur(b.dataset.tur || 'video');
+  ochish(id);
+});
+$('#yana').onclick = () => ochish('bosh');
+$('#chatga').onclick = () => tg ? tg.close() : ochish('bosh');
+
+function qirqishTur(tur) {
+  ota.qirqish = tur === 'audio' ? 'audioMenyu' : 'videoMenyu';
+  $('#q-sarlavha').textContent = tur === 'audio' ? '✂️ Audioni qirqish' : '✂️ Videoni qirqish';
+  $('#q-yorliq').textContent = tur === 'audio' ? 'Audio fayl' : 'Video fayl';
+  $('#qirqish [data-fayl]').accept = tur === 'audio' ? 'audio/*' : 'video/*';
+}
+
+// chips
+$$('.chips').forEach(c => c.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $$('button', c).forEach(x => x.classList.toggle('tan', x === b));
+  if (c.dataset.nom === 'nisbat') $('#joylash-blok').style.display = b.dataset.v === 'asl' ? 'none' : 'block';
+  if (c.dataset.nom === 'rejim') $('#asl-blok').style.opacity = b.dataset.v === 'aralash' ? 1 : .35;
+}));
+const chip = (ekran, nom) => $(`#${ekran} .chips[data-nom="${nom}"] .tan`).dataset.v;
+$$('[data-slider]').forEach(s => {
+  const yoz = () => { const n = s.dataset.slider; $('#v-' + n).textContent = s.value + (n.startsWith('fade') ? ' s' : '%'); };
+  s.oninput = yoz; yoz();
+});
+const slider = n => $(`[data-slider="${n}"]`).value;
+function ogoh(ekran, matn) { const o = $(`#${ekran} .ogoh`); o.textContent = matn || ''; o.style.display = matn ? 'block' : 'none'; }
+const hajmMB = f => (f.size / 1048576).toFixed(1) + ' MB';
+
+// fayllar
+$$('[data-fayl]').forEach(inp => inp.onchange = () => {
+  const kalit = inp.dataset.fayl, ekran = inp.closest('.ekran').id;
+  ogoh(ekran, '');
+  const tanlangan = [...inp.files]; if (!tanlangan.length) return;
+  const katta = tanlangan.find(f => f.size > MAX);
+  if (katta) { ogoh(ekran, `«${katta.name}» ${hajmMB(katta)} — 50 MB dan katta. Kichikroq fayl tanlang.`); inp.value = ''; return; }
+  if (kalit === 'a') { audiolar = audiolar.concat(tanlangan).slice(0, 6); inp.value = ''; royxat(); return; }
+  const f = tanlangan[0]; fayllar[kalit] = f;
+  const label = inp.parentElement; label.classList.add('tanlangan');
+  label.querySelector('b').textContent = '✔ ' + f.name + ' · ' + hajmMB(f);
+  if (kalit === 'q1') oldindan(f);
+});
+function oldindan(f) {
+  const joy = $('#q-oldindan'); joy.innerHTML = '';
+  const el = document.createElement(f.type.startsWith('audio') ? 'audio' : 'video');
+  el.controls = true; el.playsInline = true; el.preload = 'metadata'; el.src = URL.createObjectURL(f); el.id = 'q-media';
+  el.onloadedmetadata = () => { if (isFinite(el.duration)) $('#q-uzunlik').textContent = 'Uzunligi: ' + vaqtYoz(el.duration); };
+  joy.appendChild(el);
+}
+function vaqtYoz(s) { const m = Math.floor(s / 60), sek = s % 60; return m + ':' + (sek < 10 ? '0' : '') + sek.toFixed(1).replace(/\.0$/, ''); }
+$$('[data-joriy]').forEach(b => b.onclick = () => {
+  const m = $('#q-media'); if (!m) return ogoh('qirqish', 'Avval fayl tanlang.');
+  $('#' + b.dataset.joriy).value = vaqtYoz(m.currentTime);
+});
+function royxat() {
+  const r = $('#a-royxat'); r.innerHTML = '';
+  audiolar.forEach((f, i) => {
+    const d = document.createElement('div');
+    d.innerHTML = `<b>${i + 1}.</b><span></span><small>${hajmMB(f)}</small><button>✕</button>`;
+    d.querySelector('span').textContent = f.name;
+    d.querySelector('button').onclick = () => { audiolar.splice(i, 1); royxat(); };
+    r.appendChild(d);
+  });
+}
+
+// ---------- profil va tarix (Telegram CloudStorage) ----------
+const NOMI = { qirqish: '✂️ Qirqish', mp3: '🎵 MP3', musiqa: '🎶 Musiqa', format: '📐 Format', audio: '🎚️ Audio ulash' };
+const VIDEO_AMAL = ['musiqa', 'format'];
+let tarix = [];
+function saqla() {
+  const s = JSON.stringify(tarix.slice(0, 15));
+  try { localStorage.setItem('mj_tarix', s); } catch (e) {}
+  try { tg && tg.CloudStorage && tg.CloudStorage.setItem('tarix', s); } catch (e) {}
+}
+function yukla() {
+  try { tarix = JSON.parse(localStorage.getItem('mj_tarix') || '[]'); } catch (e) { tarix = []; }
+  try {
+    tg && tg.CloudStorage && tg.CloudStorage.getItem('tarix', (err, v) => {
+      if (!err && v) { try { const t = JSON.parse(v); if (t.length >= tarix.length) tarix = t; } catch (e) {} }
+      if (joriy === 'profil') profilChiz();
+    });
+  } catch (e) {}
+}
+function profilChiz() {
+  const u = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+  const av = $('#p-avatar');
+  if (u) {
+    $('#p-ism').textContent = [u.first_name, u.last_name].filter(Boolean).join(' ');
+    $('#p-user').textContent = (u.username ? '@' + u.username + ' · ' : '') + 'ID ' + u.id;
+    av.textContent = (u.first_name || '?')[0].toUpperCase();
+    if (u.photo_url) { av.style.backgroundImage = `url("${u.photo_url}")`; av.textContent = ''; }
+  } else { $('#p-user').textContent = 'Telegram orqali oching'; }
+  const video = tarix.filter(t => VIDEO_AMAL.includes(t.a) || t.t === 'video').length;
+  $('#s-jami').textContent = tarix.length; $('#s-video').textContent = video; $('#s-audio').textContent = tarix.length - video;
+  const el = $('#p-tarix');
+  if (!tarix.length) { el.innerHTML = '<p class="izoh">Hali montaj qilmadingiz</p>'; return; }
+  el.innerHTML = '';
+  tarix.slice(0, 10).forEach(t => {
+    const d = document.createElement('div'), sana = new Date(t.v);
+    d.innerHTML = `<span></span><small>${sana.toLocaleDateString('uz')} ${sana.toTimeString().slice(0, 5)}</small>`;
+    d.querySelector('span').textContent = (NOMI[t.a] || t.a) + (t.n ? ' · ' + t.n : '');
+    el.appendChild(d);
+  });
+}
+yukla();
+
+// ---------- yuborish ----------
+$$('[data-yuborish]').forEach(b => b.onclick = () => {
+  const amal = b.dataset.yuborish; let fl = [], params = {};
+  if (amal === 'qirqish') { fl = [fayllar.q1]; params = { boshi: $('#q-boshi').value, oxiri: $('#q-oxiri').value }; }
+  if (amal === 'mp3') { fl = [fayllar.m1]; params = { sifat: chip('mp3', 'sifat') }; }
+  if (amal === 'musiqa') { fl = [fayllar.mu1, fayllar.mu2]; params = { rejim: chip('musiqa', 'rejim'), musiqa: slider('musiqa'), asl: slider('asl') }; }
+  if (amal === 'format') { fl = [fayllar.f1]; params = { nisbat: chip('format', 'nisbat'), joylash: chip('format', 'joylash'), sifat: chip('format', 'sifat') }; }
+  if (amal === 'audio') { fl = audiolar; params = { baland: slider('baland'), tezlik: slider('tezlik'), fade_in: slider('fade_in'), fade_out: slider('fade_out') }; }
+  if (!fl.length || fl.some(f => !f)) return ogoh(amal, amal === 'musiqa' ? 'Video va musiqani tanlang.' : 'Avval fayl tanlang.');
+  if (!tg || !tg.initData) return ogoh(amal, "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
+  yuborish(amal, fl, params);
+});
+function yuborish(amal, fl, params) {
+  const fd = new FormData();
+  fd.append('initData', tg.initData); fd.append('amal', amal); fd.append('params', JSON.stringify(params));
+  fl.forEach((f, i) => fd.append('fayl' + i, f, f.name));
+  ochish('yuklash'); $('#bar').style.width = '0'; $('#foiz').textContent = '0%';
+  const x = new XMLHttpRequest(); x.open('POST', '/api/montaj');
+  x.upload.onprogress = e => { if (e.lengthComputable) { const p = Math.round(e.loaded / e.total * 100);
+    $('#bar').style.width = p + '%'; $('#foiz').textContent = p + '%' + (p === 100 ? ' · tekshirilmoqda…' : ''); } };
+  x.onload = () => {
+    let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
+    if (x.status === 200 && d.ok) {
+      const tur = amal === 'qirqish' && fl[0].type.startsWith('audio') ? 'audio' : (amal === 'qirqish' ? 'video' : '');
+      tarix.unshift({ a: amal, t: tur, n: (fl[0].name || '').slice(0, 28), v: Date.now() }); saqla();
+      $('#tayyor-matn').textContent = d.navbat > 0
+        ? `Navbatda ${d.navbat} ta ish bor. Tayyor fayl chatga keladi — sahifani yopishingiz mumkin.`
+        : 'Tayyor fayl bir necha daqiqada shu bot chatiga keladi. Sahifani yopishingiz mumkin.';
+      ochish('tayyor'); tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
+    } else { ochish(amal); ogoh(amal, '❌ ' + (d.xato || "Server javob bermadi. Birozdan keyin qayta urinib ko'ring.")); }
+  };
+  x.onerror = () => { ochish(amal); ogoh(amal, "❌ Internet aloqasi uzildi. Qayta urinib ko'ring."); };
+  x.send(fd);
+}
+</script>
+</body>
+</html>
