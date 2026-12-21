@@ -319,3 +319,52 @@ async def jimlikni_kes(kirish, chiqish, max_sek=420):
 def vaqt_yoz(s):
     s = max(0, int(round(s)))
     return f"{s // 60}:{s % 60:02d}"
+
+
+# =====================================================================
+#  MUSIQA KAYFIYATI: "kayfiyatli" (quvnoq, kayfiyat ulashadigan) yoki
+#  "tasirli" (sokin, mayus, ta'sirlantiradigan). AI bo'lmasa — tovush tahlili.
+# =====================================================================
+async def kayfiyat_tahlil(path):
+    """Ohang tahlili: temp (BPM), zarb aniqligi, yorqinlik -> ('kayfiyatli'|'tasirli', ma'lumot)"""
+    import numpy as np
+    m = await malumot(path)
+    bosh = max(0.0, (m["dur"] or 0) * 0.25 - 5)
+    p = await asyncio.create_subprocess_exec(
+        FFMPEG, "-hide_banner", "-ss", f"{bosh:.1f}", "-t", "45", "-i", path, "-vn", "-ac", "1",
+        "-ar", "11025", "-f", "s16le", "-", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    raw, _ = await asyncio.wait_for(p.communicate(), 120)
+    x = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768
+    if len(x) < 11025 * 8:
+        return "tasirli", {}
+    sr, n, hop = 11025, 1024, 256
+    fr = np.lib.stride_tricks.sliding_window_view(x, n)[::hop] * np.hanning(n)
+    mag = np.abs(np.fft.rfft(fr, axis=1))
+    rms = np.sqrt((fr ** 2).mean(axis=1)) + 1e-9
+    freqs = np.fft.rfftfreq(n, 1 / sr)
+    markaz = float((mag * freqs).sum(1).mean() / (mag.sum(1).mean() + 1e-9))
+    lm = np.log1p(mag * 10)
+    flux = np.maximum(lm[1:] - lm[:-1], 0).sum(1)
+    zarb_kuchi = float(flux.mean() / (lm.sum(1).mean() + 1e-9))   # ohang qanchalik "urg'uli"
+    flux = flux - np.convolve(flux, np.ones(16) / 16, mode="same")
+    flux = np.maximum(flux, 0)
+    fps = sr / hop
+    ac = np.correlate(flux, flux, mode="full")[len(flux) - 1:]
+    lo, hi = int(fps * 60 / 180), int(fps * 60 / 70)
+    lag = lo + int(np.argmax(ac[lo:hi]))
+    bpm = 60 * fps / lag
+    if bpm < 85 and ac[lag // 2] > 0.6 * ac[lag]:
+        bpm *= 2
+    aniqlik = float(ac[lag] / (ac[0] + 1e-9))           # zarb qanchalik aniq (raqs, ritm)
+    zarbdor = float(np.percentile(flux, 95) / (flux.mean() + 1e-9))
+    dinamika = float(np.std(20 * np.log10(rms)))
+    ball = 0.0
+    if zarb_kuchi < 0.05:            # deyarli urg'usiz, cho'ziq ohang — sokin/ta'sirli
+        aniqlik, ball = aniqlik * 0.3, -1.0
+    ball += 1.2 if bpm >= 108 else (0.5 if bpm >= 96 else -0.6)
+    ball += 1.0 if aniqlik > 0.28 else (0.3 if aniqlik > 0.18 else -0.4)
+    ball += 0.6 if markaz > 1700 else (-0.8 if markaz < 900 else 0)
+    ball += 0.4 if zarbdor > 4.5 else 0
+    ball -= 0.4 if dinamika > 7 else 0
+    return ("kayfiyatli" if ball >= 1.3 else "tasirli"), {
+        "bpm": round(bpm), "aniqlik": round(aniqlik, 2), "markaz": round(markaz), "zarb": round(zarb_kuchi, 4), "ball": round(ball, 2)}

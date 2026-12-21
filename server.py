@@ -241,6 +241,8 @@ async def api_musiqa(request):
             d = await tg_saqla(s, user["id"], path, nom)
             if d:
                 d["d"] = round(m["dur"])
+                if maydon.get("tur", "fon") == "fon":
+                    d["k"] = await kayfiyat_aniqla(s, path)
                 natija.append(d)
             else:
                 natija.append({"xato": f"«{nom}» saqlanmadi"})
@@ -330,6 +332,65 @@ def gemini_chegara_fn(s):
     return fn
 
 
+KAYFIYAT_PROMPT = """Listen to this music fragment and classify its MOOD for a spoken greeting video.
+Answer "kayfiyatli" if it is upbeat, joyful, cheerful, festive, energetic — music that lifts the mood.
+Answer "tasirli" if it is touching, emotional, sentimental, calm, slow, melancholic or sad.
+JSON only: {"kayfiyat": "kayfiyatli" | "tasirli"}"""
+
+
+async def kayfiyat_aniqla(s, path):
+    """AI (Gemini) bo'lsa — tinglab aniqlaydi, aks holda ohang tahlili (temp, ritm, yorqinlik)."""
+    if GEMINI_KEY:
+        try:
+            m = await M.malumot(path)
+            bosh = max(0.0, (m["dur"] or 0) * 0.25 - 5)
+            kichik = path + ".k.mp3"
+            await M.ishga(["-ss", f"{bosh:.1f}", "-t", "40", "-i", path, "-vn", "-ac", "1",
+                           "-ar", "16000", "-b:a", "48k", kichik], timeout=120)
+            with open(kichik, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode()
+            body = {"contents": [{"parts": [{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+                                            {"text": KAYFIYAT_PROMPT}]}],
+                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0}}
+            url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+                   f"{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}")
+            async with s.post(url, json=body, timeout=ClientTimeout(total=90)) as r:
+                d = await r.json()
+            matn = d["candidates"][0]["content"]["parts"][0]["text"]
+            k = json.loads(matn[matn.find("{"):matn.rfind("}") + 1]).get("kayfiyat", "")
+            if k in ("kayfiyatli", "tasirli"):
+                return k
+        except Exception:
+            log.exception("Gemini kayfiyat")
+    try:
+        return (await M.kayfiyat_tahlil(path))[0]
+    except Exception:
+        log.exception("Kayfiyat tahlili")
+        return "tasirli"
+
+
+async def api_kayfiyat(request):
+    """Eski yuklangan fon musiqalarning kayfiyatini aniqlash (har safar 8 tagacha)."""
+    try:
+        d = await request.json()
+    except Exception:
+        return web.json_response({"ok": False})
+    user = tekshir_initdata(d.get("initData", ""))
+    if not user:
+        return web.json_response({"ok": False})
+    s, natija = request.app["s"], {}
+    papka = tempfile.mkdtemp(prefix="kf_")
+    try:
+        for i, f in enumerate((d.get("fayllar") or [])[:8]):
+            try:
+                natija[f] = await kayfiyat_aniqla(s, await tg_yukla(s, f, papka, f"k{i}"))
+            except Exception:
+                natija[f] = "tasirli"
+    finally:
+        shutil.rmtree(papka, ignore_errors=True)
+    return web.json_response({"ok": True, "kayfiyat": natija})
+
+
 async def jamendo_qoshiq(s, papka):
     """Litsenziyali (Creative Commons) bayram qo'shig'i — JAMENDO_CLIENT_ID bo'lsa."""
     if not JAMENDO_ID:
@@ -369,7 +430,13 @@ async def api_ai_montaj(request):
         shutil.rmtree(papka, ignore_errors=True)
         return xato_javob(e)
 
-    tanlov = random.sample(fonlar, 3) if len(fonlar) >= 3 else fonlar
+    # 1-qism (tanishuv) — kayfiyat ulashadigan musiqa; 2- va 3-qism — ta'sirli musiqalar
+    kayf = [x for x in fonlar if x.get("k") == "kayfiyatli"]
+    tasir = [x for x in fonlar if x.get("k") != "kayfiyatli"]
+    birinchi = random.choice(kayf or fonlar)
+    qolgan = [x for x in tasir if x is not birinchi] or [x for x in fonlar if x is not birinchi] or [birinchi]
+    random.shuffle(qolgan)
+    tanlov = [birinchi] + (qolgan * 2)[:2]
     qoshiq_tanlov = random.choice(qoshiqlar) if (p.get("qoshiq", True) and qoshiqlar) else None
     s, ovoz = request.app["s"], fayllar[0][0]
 
@@ -555,6 +622,7 @@ def main():
     app.router.add_post("/api/musiqa", api_musiqa)
     app.router.add_post("/api/ai_montaj", api_ai_montaj)
     app.router.add_post("/api/holat", api_holat)
+    app.router.add_post("/api/kayfiyat", api_kayfiyat)
     app.router.add_get("/api/eshit", api_eshit)
     app.router.add_post("/api/qayta", api_qayta)
     app.on_startup.append(boshlash)
