@@ -174,6 +174,15 @@
   .ss-t button{padding:9px 12px;border-radius:12px;border:1.5px solid var(--chiziq);background:rgba(255,255,255,.05);color:#fff;
     font:600 13px system-ui,sans-serif;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .ss-t button.tan{background:linear-gradient(110deg,#4fc8ff,#6f5cff);border-color:transparent}
+  .fonlar{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .fonlar button{aspect-ratio:9/13;border-radius:14px;border:2px solid transparent;color:#fff;font:700 11px system-ui,sans-serif;
+    display:flex;align-items:flex-end;justify-content:center;padding:6px 3px;text-align:center;line-height:1.2;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);position:relative;overflow:hidden}
+  .fonlar button::before{content:"";position:absolute;inset:0;background:
+    radial-gradient(circle at 25% 30%,var(--n) 0 9%,transparent 10%),radial-gradient(circle at 70% 55%,var(--n) 0 6%,transparent 7%),
+    radial-gradient(circle at 40% 75%,var(--n) 0 7%,transparent 8%);opacity:.55;filter:blur(1.5px)}
+  .fonlar button span{position:relative}
+  .fonlar button.tan{border-color:#fff;box-shadow:0 0 14px rgba(255,255,255,.45)}
 </style>
 </head>
 <body>
@@ -436,12 +445,20 @@
     <p class="izoh">Rasmlar yuklangan tartibda ko'rsatiladi. Video uzunligi audioga teng bo'ladi — rasm kam bo'lsa takrorlanadi.</p>
   </div>
   <div class="karta">
-    <div class="yorliq">3. Video o'lchami</div>
+    <div class="yorliq">3. Uslub</div>
+    <div class="chips" data-nom="uslub"><button data-v="kartochka" class="tan">✨ Animatsion kartochka</button><button data-v="klassik">🎞 Klassik (to'liq ekran)</button></div>
+    <div id="ss-fon-blok">
+      <div class="yorliq" style="margin-top:16px">Fon</div>
+      <div class="fonlar" id="ss-fonlar"></div>
+    </div>
+  </div>
+  <div class="karta">
+    <div class="yorliq">4. Video o'lchami</div>
     <div class="chips" data-nom="nisbat"><button data-v="9:16" class="tan">9:16 Reels / Status</button><button data-v="16:9">16:9 YouTube</button><button data-v="1:1">1:1</button></div>
   </div>
   <div class="ogoh"></div>
   <button class="asosiy pulsar" id="ss-boshla">🎬 Video tayyorlash</button>
-  <p class="izoh" style="margin-top:10px">Har bir rasm xira fonda, sekin harakatda, chiroyli o'tishlar bilan ko'rsatiladi. Tayyor video chatga va «Tayyor montajlar»ga keladi.</p>
+  <p class="izoh" style="margin-top:10px" id="ss-uslub-izoh">Rasmlar ramkali kartochka bo'lib chiroyli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi, ustida yaltiroq zarralar. Tayyor video chatga va «Tayyor montajlar»ga keladi.</p>
 </section>
 
 <!-- ============ TOIFA TANLASH OYNASI ============ -->
@@ -913,6 +930,34 @@ function ssChiz() {
     r.appendChild(d);
   });
 }
+// fon mavzulari (serverdagi animatsiya.py bilan bir xil nomlar)
+const FONLAR = [['oltin', '✨ Oltin kecha', '#3a2014', '#0e0a07', '#ffb43c'], ['pushti', '🌸 Pushti bayram', '#962878', '#461238', '#ff8cc8'],
+  ['tun', '🌙 Tungi osmon', '#141e46', '#080a19', '#a0b4ff'], ['moviy', '💎 Moviy orzu', '#145a8c', '#0a1e3c', '#5adcff'],
+  ['qizil', '🌹 Qizil gul', '#6e1428', '#28060e', '#ff5a5a'], ['yashil', '🌿 Yashil bahor', '#1e6e46', '#0a2d19', '#c8e68c'],
+  ['aralash', '🎲 Har rasmga boshqa', '#5a2d82', '#14325a', '#ffd25a']];
+let ssMavzu = 'oltin';
+try { ssMavzu = localStorage.getItem('mj_fon') || 'oltin'; } catch (e) {}
+function fonlarChiz() {
+  const g = $('#ss-fonlar'); g.innerHTML = '';
+  FONLAR.forEach(([id, nom, a, b, n]) => {
+    const btn = document.createElement('button');
+    btn.style.background = id === 'aralash' ? `linear-gradient(135deg,#962878,#145a8c 50%,#1e6e46)` : `linear-gradient(180deg,${a},${b})`;
+    btn.style.setProperty('--n', n);
+    btn.innerHTML = `<span>${nom}</span>`;
+    if (id === ssMavzu) btn.classList.add('tan');
+    btn.onclick = () => { ssMavzu = id; try { localStorage.setItem('mj_fon', id); } catch (e) {} fonlarChiz(); };
+    g.appendChild(btn);
+  });
+}
+fonlarChiz();
+$('#slaydshou .chips[data-nom="uslub"]').addEventListener('click', () => setTimeout(() => {
+  const k = chip('slaydshou', 'uslub') === 'kartochka';
+  $('#ss-fon-blok').style.display = k ? 'block' : 'none';
+  $('#ss-uslub-izoh').textContent = k
+    ? "Rasmlar ramkali kartochka bo'lib chiroyli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi, ustida yaltiroq zarralar. Tayyor video chatga va «Tayyor montajlar»ga keladi."
+    : "Har bir rasm ekranni to'liq egallaydi, sekin suzadi va silliq o'tishlar bilan almashadi.";
+}, 0));
+
 // rasmni yuborishdan oldin kichraytiramiz (tez yuklanadi, telefon aylantirishi hisobga olinadi)
 async function rasmKichrayt(file, max = 1600) {
   try {
@@ -931,7 +976,7 @@ $('#ss-boshla').onclick = async () => {
   ochish('yuklash'); $('#bar').style.width = '0';
   const fd = new FormData();
   fd.append('initData', tg.initData);
-  fd.append('params', JSON.stringify(Object.assign({ nisbat: chip('slaydshou', 'nisbat') }, ssAudio ? { audio_f: ssAudio.f, audio_s: ssAudio.s } : {})));
+  fd.append('params', JSON.stringify(Object.assign({ nisbat: chip('slaydshou', 'nisbat'), uslub: chip('slaydshou', 'uslub'), mavzu: ssMavzu }, ssAudio ? { audio_f: ssAudio.f, audio_s: ssAudio.s } : {})));
   if (ssAudioFayl) fd.append('audio', ssAudioFayl, ssAudioFayl.name);
   for (let i = 0; i < ssRasmlar.length; i++) {
     $('#foiz').textContent = `Rasmlar tayyorlanmoqda… ${i + 1}/${ssRasmlar.length}`;

@@ -539,12 +539,18 @@ async def api_slaydshou(request):
         return xato_javob(e)
 
     s, nisbat = request.app["s"], p.get("nisbat", "9:16")
+    uslub, mavzu = p.get("uslub", "kartochka"), p.get("mavzu", "oltin")
 
     async def ish_fn():
         a = audio or await tg_yukla(s, audio_tg, papka, "audio_tg")
-        out, info = await M.slaydshou(rasmlar, a, papka, nisbat)
+        if uslub == "klassik":
+            out, info = await M.slaydshou(rasmlar, a, papka, nisbat)
+            qosh = "🎞 Klassik"
+        else:
+            out, info = await M.kartochkali_slaydshou(rasmlar, a, papka, nisbat, mavzu)
+            qosh = info.get("mavzu", "")
         return out, "video", (f"🎬 Slaydshou video tayyor!\n🖼 {len(rasmlar)} ta rasm · {info['slayd']} ta slayd · "
-                              f"⏱ {M.vaqt_yoz(info['dur'])} · {nisbat}")
+                              f"⏱ {M.vaqt_yoz(info['dur'])} · {nisbat} · {qosh}")
 
     navbat = kutayotganlar
     kutayotganlar += 1

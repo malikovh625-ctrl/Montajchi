@@ -428,6 +428,32 @@ def slayd_jadval(n_rasm, A, T=1.0, d_min=3.0, d_max=8.0, max_slot=45):
     return tartib, D
 
 
+async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="oltin", max_mb=46, fps=24):
+    """Namunadagidek: animatsion fon + uchib kiruvchi ramkali rasmlar + yaltiroq zarralar."""
+    import animatsiya as AN
+    if not rasmlar:
+        raise MontajXato("Kamida 1 ta rasm yuklang.")
+    ma = await malumot(audio)
+    if not ma["audio"]:
+        raise MontajXato("Audio faylda ovoz yo'q.")
+    A = ma["dur"]
+    if A < 3:
+        raise MontajXato("Audio juda qisqa.")
+    W, H = SLAYD_OLCHAM.get(nisbat, SLAYD_OLCHAM["9:16"])
+    O = 0.45
+    tartib, D = slayd_jadval(len(rasmlar), A, O, d_min=3.2, d_max=7.5, max_slot=90)
+    if len(tartib) == 1:
+        D = A
+    v_kbps = int(min(4500, max(700, (max_mb * 8192) / A - 170)))
+    out = os.path.join(papka, "slaydshou.mp4")
+    try:
+        await asyncio.to_thread(AN.render, rasmlar, audio, out, A, W, H, mavzu, fps, v_kbps, FFMPEG, tartib, D, O)
+    except Exception as e:
+        raise MontajXato("Video tayyorlanmadi. " + str(e)[-200:])
+    return out, {"slayd": len(tartib), "har_biri": round(D, 1), "dur": A, "W": W, "H": H,
+                 "mavzu": AN.MAVZULAR.get(mavzu, {}).get("nom", "🎲 Aralash")}
+
+
 async def slaydshou(rasmlar, audio, papka, nisbat="9:16", max_mb=46, fps=24):
     if not rasmlar:
         raise MontajXato("Kamida 1 ta rasm yuklang.")
