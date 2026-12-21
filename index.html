@@ -537,19 +537,22 @@ let musTab = 'fon';
 const CS = tg && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9') ? tg.CloudStorage : null;
 function lsOl() { try { return JSON.parse(localStorage.getItem('mj_kutubxona') || '[]'); } catch (e) { return []; } }
 function lsYoz() { try { localStorage.setItem('mj_kutubxona', JSON.stringify(kutubxona)); } catch (e) {} }
+let kutubxonaTayyor = false, kutubxonaKut = [];
+function kutubxonaBitdi() { kutubxonaTayyor = true; kutubxonaKut.splice(0).forEach(fn => fn()); }
 function kutubxonaYukla() {
   kutubxona = lsOl(); musSon();
-  if (!CS) return;
+  if (!CS) return kutubxonaBitdi();
+  setTimeout(kutubxonaBitdi, 4000);   // CloudStorage javob bermasa ham kutib qolmaslik uchun
   CS.getKeys((err, keys) => {
-    if (err || !keys) return;
+    if (err || !keys) return kutubxonaBitdi();
     const mk = keys.filter(k => k.startsWith('m_'));
-    if (!mk.length) { if (kutubxona.length) { kutubxona.forEach(x => CS.setItem(x.k, JSON.stringify({ f: x.f, n: x.n, t: x.t, d: x.d }))); } return; }
+    if (!mk.length) { if (kutubxona.length) { kutubxona.forEach(x => CS.setItem(x.k, JSON.stringify({ f: x.f, n: x.n, t: x.t, d: x.d, m: x.m }))); } return kutubxonaBitdi(); }
     const yangi = [], bolak = [];
     for (let i = 0; i < mk.length; i += 50) bolak.push(mk.slice(i, i + 50));
     let qoldi = bolak.length;
     bolak.forEach(b => CS.getItems(b, (e, obj) => {
       if (!e && obj) Object.entries(obj).forEach(([k, v]) => { try { yangi.push(Object.assign({ k }, JSON.parse(v))); } catch (x) {} });
-      if (--qoldi === 0) { yangi.sort((a, b) => a.k < b.k ? 1 : -1); kutubxona = yangi; lsYoz(); musSon(); if (joriy === 'musiqalarim') musChiz(); if (joriy === 'aiMontaj') aiChiz(); }
+      if (--qoldi === 0) { yangi.sort((a, b) => a.k < b.k ? 1 : -1); kutubxona = yangi; lsYoz(); musSon(); if (joriy === 'musiqalarim') musChiz(); if (joriy === 'aiMontaj') aiChiz(); kutubxonaBitdi(); }
     }));
   });
 }
@@ -728,10 +731,12 @@ tyYukla();
 
 // ---------- Audio yuklash va AI montaj ----------
 let ovoz = null;
+const qp = new URLSearchParams(location.search);
+let ovozTg = qp.get('ovoz') ? { f: qp.get('ovoz'), s: qp.get('s') || '', name: qp.get('n') || 'Chatdan yuborilgan ovoz' } : null;
 $('#ovoz-input').onchange = () => {
   const f = $('#ovoz-input').files[0]; ogoh('ovozYuklash', ''); if (!f) return;
   if (f.size > MAX) { ogoh('ovozYuklash', `${hajmMB(f)} — 50 MB dan katta.`); return; }
-  ovoz = f;
+  ovoz = f; ovozTg = null;
   const label = $('#ovoz-input').parentElement; label.classList.add('tanlangan');
   $('#ovoz-matn').textContent = '✔ ' + f.name + ' · ' + hajmMB(f);
   $('#am-ovoz').textContent = '✔ ' + f.name;
@@ -744,8 +749,9 @@ $('#ovoz-input').onchange = () => {
 $('#ovoz-davom').onclick = () => ovoz ? ochish('aiMontaj') : ogoh('ovozYuklash', 'Avval ovoz faylini tanlang.');
 function aiChiz() {
   const [nf, nq] = musSon();
-  $('#ai-ovoz').textContent = ovoz ? '✔ ' + ovoz.name : 'Ovoz hali yuklanmagan';
-  $('#ai-ovoz2').textContent = ovoz ? hajmMB(ovoz) + (ovoz.uzun ? ' · ' + vaqtYoz(ovoz.uzun) : '') : "«Audio yuklash» orqali tabrikni yuklang";
+  $('#ai-ovoz').textContent = ovoz ? '✔ ' + ovoz.name : (ovozTg ? '✔ ' + ovozTg.name : 'Ovoz hali yuklanmagan');
+  $('#ai-ovoz2').textContent = ovoz ? hajmMB(ovoz) + (ovoz.uzun ? ' · ' + vaqtYoz(ovoz.uzun) : '')
+    : (ovozTg ? 'Bot chatiga yuborilgan fayl' : "«Audio yuklash» orqali tabrikni yuklang");
   $('#ai-mus').textContent = `Fon musiqalar: ${nf} · Qo'shiqlar: ${nq}`;
   $('#ai-mus2').textContent = nf === 0 ? "Kamida 1 ta (yaxshisi 3 ta) fon musiqa yuklang"
     : nf < 3 ? `3 xil musiqa uchun yana ${3 - nf} ta fon musiqa qo'shing (hozircha takrorlanadi)`
@@ -754,12 +760,14 @@ function aiChiz() {
 }
 $('#ai-boshla').onclick = () => {
   ogoh('aiMontaj', '');
-  if (!ovoz) return ogoh('aiMontaj', "Avval «Audio yuklash» orqali tabrik ovozini yuklang.");
+  if (!ovoz && !ovozTg) return ogoh('aiMontaj', "Avval «Audio yuklash» orqali tabrik ovozini yuklang.");
   const fonlar = kutubxona.filter(x => x.t === 'fon').map(x => ({ f: x.f, n: x.n, k: x.m || '' }));
   if (!fonlar.length) return ogoh('aiMontaj', "«Mening profilim → Fon musiqalarim» bo'limiga fon musiqa yuklang.");
   if (!tg || !tg.initData) return ogoh('aiMontaj', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
   const qoshiqlar = kutubxona.filter(x => x.t === 'qoshiq').map(x => ({ f: x.f, n: x.n }));
-  yuborish('aiMontaj', [ovoz], { fonlar, qoshiqlar, qoshiq: chip('aiMontaj', 'qoshiq') === '1' }, '/api/ai_montaj');
+  const params = { fonlar, qoshiqlar, qoshiq: chip('aiMontaj', 'qoshiq') === '1' };
+  if (ovoz) return yuborish('aiMontaj', [ovoz], params, '/api/ai_montaj');
+  yuborish('aiMontaj', [], Object.assign(params, { ovoz_f: ovozTg.f, ovoz_s: ovozTg.s }), '/api/ai_montaj', ovozTg.name);
 };
 
 // ---------- yuborish ----------
@@ -774,7 +782,7 @@ $$('[data-yuborish]').forEach(b => b.onclick = () => {
   if (!tg || !tg.initData) return ogoh(amal, "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
   yuborish(amal, fl, params);
 });
-function yuborish(amal, fl, params, manzil = '/api/montaj') {
+function yuborish(amal, fl, params, manzil = '/api/montaj', nom = '') {
   const fd = new FormData();
   fd.append('initData', tg.initData); fd.append('amal', amal); fd.append('params', JSON.stringify(params));
   fl.forEach((f, i) => fd.append('fayl' + i, f, f.name));
@@ -785,9 +793,10 @@ function yuborish(amal, fl, params, manzil = '/api/montaj') {
   x.onload = () => {
     let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
     if (x.status === 200 && d.ok) {
-      const tur = amal === 'qirqish' && fl[0].type.startsWith('audio') ? 'audio' : (amal === 'qirqish' ? 'video' : '');
-      tarix.unshift({ a: amal, t: tur, n: (fl[0].name || '').slice(0, 28), v: Date.now() }); saqla();
-      if (d.ish) tyQosh({ i: d.ish, a: amal, n: (fl[0].name || '').slice(0, 40), v: Date.now(), h: 'kut' });
+      const tur = amal === 'qirqish' && fl[0] && fl[0].type.startsWith('audio') ? 'audio' : (amal === 'qirqish' ? 'video' : '');
+      const fnom = (fl[0] && fl[0].name) || nom;
+      tarix.unshift({ a: amal, t: tur, n: fnom.slice(0, 28), v: Date.now() }); saqla();
+      if (d.ish) tyQosh({ i: d.ish, a: amal, n: fnom.slice(0, 40), v: Date.now(), h: 'kut' });
       $('#tayyor-matn').textContent = d.navbat > 0
         ? `Navbatda ${d.navbat} ta ish bor. Tayyor fayl chatga keladi — sahifani yopishingiz mumkin.`
         : 'Tayyor fayl bir necha daqiqada shu bot chatiga keladi. Sahifani yopishingiz mumkin.';
@@ -798,6 +807,18 @@ function yuborish(amal, fl, params, manzil = '/api/montaj') {
   };
   x.onerror = () => { ochish(amal); ogoh(amal, "❌ Internet aloqasi uzildi. Qayta urinib ko'ring."); };
   x.send(fd);
+}
+
+// Chatdagi «Montaj qilish» tugmasi orqali ochilganda — darhol montajni boshlaymiz
+if (ovozTg) {
+  ota.aiMontaj = 'bosh';
+  ochish('aiMontaj');
+  const boshla = () => {
+    aiChiz();
+    if (!kutubxona.some(x => x.t === 'fon')) return ogoh('aiMontaj', "Montaj uchun avval «Fon musiqalarim» bo'limiga fon musiqa yuklang, keyin «Montajni boshlash»ni bosing.");
+    $('#ai-boshla').click();
+  };
+  kutubxonaTayyor ? boshla() : kutubxonaKut.push(boshla);
 }
 </script>
 </body>

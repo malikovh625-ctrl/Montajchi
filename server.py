@@ -114,9 +114,8 @@ async def webhook(request):
             tugma = {"text": "🎬 Montajchini ochish", "url": URL + "/"}
         await tg(request.app["s"], "sendMessage", chat_id=chat, text=SALOM, parse_mode="HTML",
                  reply_markup={"inline_keyboard": [[tugma]]})
-    elif chat and (msg.get("video") or msg.get("audio") or msg.get("document") or msg.get("voice")):
-        await tg(request.app["s"], "sendMessage", chat_id=chat, parse_mode="HTML",
-                 text="Faylni <b>Montajchi</b> oynasi orqali yuboring 👇 (pastdagi tugma)")
+    elif chat and any(msg.get(k) for k in ("voice", "audio", "video", "video_note", "document")):
+        await fayl_keldi(request.app["s"], msg)
     return web.Response(text="ok")
 
 
@@ -163,6 +162,36 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
         await tg(s, "sendMessage", chat_id=user_id, text="❌ Kutilmagan xato. Qaytadan urinib ko'ring.")
     finally:
         shutil.rmtree(papka, ignore_errors=True)
+
+
+# ---------------- Chatga yuborilgan fayl -> "Montaj qilish" tugmasi ----------------
+async def fayl_keldi(s, msg):
+    chat = msg["chat"]["id"]
+    obj, nom = None, "Ovoz"
+    for k, n in (("voice", "Ovozli xabar"), ("audio", None), ("video", None), ("video_note", "Dumaloq video"),
+                 ("document", None)):
+        if msg.get(k):
+            obj, nom = msg[k], n or msg[k].get("file_name") or msg[k].get("title") or "Fayl"
+            break
+    if obj is None:
+        return
+    if msg.get("document") and not str(obj.get("mime_type", "")).startswith(("audio/", "video/")):
+        await tg(s, "sendMessage", chat_id=chat, text="Montaj uchun audio, ovozli xabar yoki video yuboring 🎙")
+        return
+    if (obj.get("file_size") or 0) > TG_YUKLASH_MAX:
+        await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
+                 text="Bu fayl 20 MB dan katta — Telegram bot uni o'qiy olmaydi.\n"
+                      "Uni <b>Montajchi → Audio montaj → Audio yuklash</b> orqali yuboring (50 MB gacha).")
+        return
+    f = obj["file_id"]
+    from urllib.parse import quote
+    url = f"{URL}/?ovoz={quote(f)}&s={imzo(f)}&n={quote(nom[:40])}"
+    tugma = ({"text": "🤖 Montaj qilish", "web_app": {"url": url}} if msg["chat"].get("type") == "private"
+             else {"text": "🤖 Montaj qilish", "url": url})
+    await tg(s, "sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"], parse_mode="HTML",
+             text=f"🎙 <b>{nom[:40]}</b> qabul qilindi!\n\nMontajchi bot uni 3 qismga ajratib, fon musiqalaringizni "
+                  "qo'yadi va oxiriga qo'shiq ulaydi. Boshlash uchun tugmani bosing 👇",
+             reply_markup={"inline_keyboard": [[tugma]]})
 
 
 # ---------------- Montaj ishi ----------------
@@ -277,13 +306,13 @@ async def tg_saqla(s, chat_id, path, nom):
 async def tg_yukla(s, file_id, papka, nom):
     d = await tg(s, "getFile", file_id=file_id)
     if not d.get("ok"):
-        raise M.MontajXato("Fon musiqani Telegram'dan olib bo'lmadi. Uni qayta yuklang.")
+        raise M.MontajXato("Faylni Telegram'dan olib bo'lmadi. Uni qayta yuboring.")
     fp = d["result"]["file_path"]
     path = os.path.join(papka, nom + (os.path.splitext(fp)[1] or ".mp3"))
     async with s.get(f"https://api.telegram.org/file/bot{TOKEN}/{fp}",
                      timeout=ClientTimeout(total=300)) as r:
         if r.status != 200:
-            raise M.MontajXato("Fon musiqani yuklab bo'lmadi.")
+            raise M.MontajXato("Faylni yuklab bo'lmadi.")
         with open(path, "wb") as f:
             async for chunk in r.content.iter_chunked(1 << 16):
                 f.write(chunk)
@@ -419,9 +448,10 @@ async def api_ai_montaj(request):
     papka = tempfile.mkdtemp(prefix="ai_")
     try:
         fayllar, maydon, user = await formani_oqi(request, papka, max_fayl=1)
-        if not fayllar:
-            raise web.HTTPBadRequest(text="Avval «Audio yuklash» orqali ovozni yuklang.")
         p = json.loads(maydon.get("params") or "{}")
+        ovoz_tg = p.get("ovoz_f") if p.get("ovoz_f") and hmac.compare_digest(imzo(p["ovoz_f"]), p.get("ovoz_s", "")) else None
+        if not fayllar and not ovoz_tg:
+            raise web.HTTPBadRequest(text="Avval «Audio yuklash» orqali ovozni yuklang.")
         fonlar = [x for x in p.get("fonlar", []) if isinstance(x, dict) and x.get("f")][:500]
         qoshiqlar = [x for x in p.get("qoshiqlar", []) if isinstance(x, dict) and x.get("f")][:500]
         if not fonlar:
@@ -438,9 +468,10 @@ async def api_ai_montaj(request):
     random.shuffle(qolgan)
     tanlov = [birinchi] + (qolgan * 2)[:2]
     qoshiq_tanlov = random.choice(qoshiqlar) if (p.get("qoshiq", True) and qoshiqlar) else None
-    s, ovoz = request.app["s"], fayllar[0][0]
+    s, ovoz0 = request.app["s"], (fayllar[0][0] if fayllar else None)
 
     async def ish_fn():
+        ovoz = ovoz0 or await tg_yukla(s, ovoz_tg, papka, "ovoz")
         paths = [await tg_yukla(s, x["f"], papka, f"fon{i}") for i, x in enumerate(tanlov)]
         q_path, q_nom = None, None
         if qoshiq_tanlov:
