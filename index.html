@@ -141,6 +141,29 @@
   .aylana{display:inline-block;width:14px;height:14px;border:2px solid #ffd88a;border-top-color:transparent;border-radius:50%;
     animation:ayl 1s linear infinite;vertical-align:-2px;margin-right:4px}
   @keyframes ayl{to{transform:rotate(360deg)}}
+  .toifa-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .toifa-grid button{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 12px;border-radius:18px;text-align:left;
+    border:1.6px solid var(--chiziq);background:rgba(255,255,255,.05);color:#fff;font:700 15px system-ui,sans-serif;min-height:78px}
+  .toifa-grid button span{font-size:24px}
+  .toifa-grid button small{font-weight:500;font-size:12px;color:var(--xira)}
+  .toifa-grid button.tan{background:linear-gradient(120deg,rgba(255,157,74,.85),rgba(255,95,143,.85));border-color:transparent;
+    box-shadow:0 0 16px rgba(255,120,110,.45)}
+  .toifa-grid button.tan small{color:#fff}
+  .toifa-grid button.bosh{opacity:.55}
+  .tanlov{display:flex;align-items:center;gap:12px;width:100%;padding:14px;border-radius:18px;border:1.6px solid rgba(255,190,110,.7);
+    background:linear-gradient(110deg,rgba(170,120,50,.45),rgba(150,60,70,.4));color:#fff;font:inherit;text-align:left}
+  .tanlov b{flex:1;font-size:16px}.tanlov small{display:block;font-weight:500;font-size:13px;color:#ffe2c4;margin-top:2px}
+  .tanlov .e{font-size:28px}
+  .parda{position:fixed;inset:0;background:rgba(5,8,20,.72);z-index:50;display:none;align-items:flex-end;justify-content:center}
+  .parda.ochiq{display:flex}
+  .varaq{width:100%;max-width:520px;max-height:86vh;overflow:auto;background:#141a35;border-radius:24px 24px 0 0;padding:18px 16px 28px;
+    border-top:1.5px solid var(--chiziq);animation:chiq .25s ease}
+  @keyframes chiq{from{transform:translateY(40px);opacity:0}}
+  .varaq h3{font-size:19px;margin:2px 4px 4px}.varaq p{color:var(--xira);font-size:13.5px;margin:0 4px 14px}
+  .kt{border:none;border-radius:10px;padding:5px 9px;font:700 12px system-ui,sans-serif;color:#fff;white-space:nowrap;
+    background:linear-gradient(110deg,#ff9d4a,#ff5f8f)}
+  .kt.yoq{background:rgba(255,255,255,.1);color:#ffd88a}
+  .guruh{font-size:13px;color:#ffcf9a;font-weight:700;margin:14px 2px 2px}
 </style>
 </head>
 <body>
@@ -347,6 +370,10 @@
     <div id="ovoz-oldindan"></div>
     <p class="izoh">«Assalomu alaykum»dan boshlab, tanishuv, tabrik so'zlari va she'r bo'lgan yozuvni yuklang</p>
   </div>
+  <div class="karta">
+    <div class="yorliq">🎤 Oxiriga qo'yiladigan qo'shiq</div>
+    <button class="tanlov" id="toifa-ochish"><span class="e" id="tv-e">🎵</span><b id="tv-n">Qo'shiq tanlash<small>Kim uchun tabrik? Toifani tanlang</small></b><span class="str">›</span></button>
+  </div>
   <div class="ogoh"></div>
   <button class="asosiy" id="ovoz-davom">🤖 Montaj qilishga o'tish</button>
 </section>
@@ -369,7 +396,7 @@
     <div class="qadam"><i>3</i><p>Gapirilayotganda musiqa o'rtacha balandlikda turadi, pauzalarda ko'tariladi, musiqalar bir-birining ustiga silliq o'tadi</p></div>
     <div class="qadam"><i>4</i><p>Qismlar gap o'rtasidan emas, aynan <b>pauzalarda</b> almashadi</p></div>
     <div class="qadam"><i>5</i><p>Oxirida <b>qo'shiq</b> ulaydi</p></div>
-    <div class="yorliq" style="margin-top:12px">Oxirida qo'shiq</div>
+    <div class="yorliq" style="margin-top:12px">Oxirida qo'shiq <span class="qiymat" id="ai-toifa" style="cursor:pointer"></span></div>
     <div class="chips" data-nom="qoshiq"><button data-v="1" class="tan">Ha, qo'shilsin</button><button data-v="0">Kerak emas</button></div>
   </div>
   <div class="ogoh"></div>
@@ -381,6 +408,14 @@
   <div class="tepa"><button class="orqa">←</button><h2>📦 Tayyor montajlar</h2></div>
   <div id="ty-royxat"><p class="izoh">Hali montaj yo'q</p></div>
 </section>
+
+<!-- ============ TOIFA TANLASH OYNASI ============ -->
+<div class="parda" id="parda"><div class="varaq">
+  <h3 id="pr-sarlavha">🎤 Qo'shiq toifasi</h3>
+  <p id="pr-izoh">Kim uchun tabrik? Tanlangan toifadagi qo'shiqlaringizdan biri montaj oxiriga qo'yiladi.</p>
+  <div class="toifa-grid" id="pr-grid"></div>
+  <button class="ikkinchi" id="pr-yop">Yopish</button>
+</div></div>
 
 <!-- ============ YUKLANMOQDA ============ -->
 <section class="ekran" id="yuklash">
@@ -413,7 +448,8 @@ function ochish(id) {
   joriy = id; window.scrollTo(0, 0);
   if (id === 'profil') profilChiz();
   if (id === 'musiqalarim') musChiz();
-  if (id === 'aiMontaj') aiChiz();
+  if (id === 'aiMontaj') { aiChiz(); toifaChiz(); }
+  if (id === 'ovozYuklash') toifaChiz();
   if (id === 'tayyorlar') { tyChiz(); tekshir(); }
   if (tg) (['bosh', 'yuklash', 'tayyor'].includes(id) ? tg.BackButton.hide() : tg.BackButton.show());
 }
@@ -552,19 +588,26 @@ function kutubxonaYukla() {
     let qoldi = bolak.length;
     bolak.forEach(b => CS.getItems(b, (e, obj) => {
       if (!e && obj) Object.entries(obj).forEach(([k, v]) => { try { yangi.push(Object.assign({ k }, JSON.parse(v))); } catch (x) {} });
-      if (--qoldi === 0) { yangi.sort((a, b) => a.k < b.k ? 1 : -1); kutubxona = yangi; lsYoz(); musSon(); if (joriy === 'musiqalarim') musChiz(); if (joriy === 'aiMontaj') aiChiz(); kutubxonaBitdi(); }
+      if (--qoldi === 0) { yangi.sort((a, b) => a.k < b.k ? 1 : -1); kutubxona = yangi; lsYoz(); musSon(); if (typeof toifaChiz === 'function') toifaChiz(); if (joriy === 'musiqalarim') musChiz(); if (joriy === 'aiMontaj') aiChiz(); kutubxonaBitdi(); }
     }));
   });
 }
 function musQosh(x) {
   const k = 'm_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const item = { k, f: x.f, n: x.n, t: musTab, d: x.d || 0, m: x.k || '' };
+  const item = { k, f: x.f, n: x.n, t: musTab, d: x.d || 0, m: x.k || '', c: '' };
   kutubxona.unshift(item); lsYoz();
-  if (CS) CS.setItem(k, JSON.stringify({ f: item.f, n: item.n, t: item.t, d: item.d, m: item.m }));
+  if (CS) CS.setItem(k, JSON.stringify({ f: item.f, n: item.n, t: item.t, d: item.d, m: item.m, c: item.c }));
+  return item;
 }
 function musYangila(x) {
   lsYoz();
-  if (CS) CS.setItem(x.k, JSON.stringify({ f: x.f, n: x.n, t: x.t, d: x.d, m: x.m }));
+  if (CS) CS.setItem(x.k, JSON.stringify({ f: x.f, n: x.n, t: x.t, d: x.d, m: x.m, c: x.c || '' }));
+}
+// yangi yuklangan qo'shiqlarni bittalab toifaga ajratish
+function toifagaAjrat(royxat) {
+  const x = royxat.shift(); if (!x) { musChiz(); toifaChiz(); return; }
+  pardaOch(`🎤 «${x.n}»`, "Bu qo'shiq qaysi toifaga tegishli?" + (royxat.length ? ` (yana ${royxat.length} ta qo'shiq)` : ''),
+    x.c, id => { x.c = id; musYangila(x); setTimeout(() => toifagaAjrat(royxat), 250); }, false);
 }
 let kfIshlayapti = false;
 function kayfiyatAniqla() {   // oldin yuklangan, kayfiyati noma'lum musiqalar uchun
@@ -598,15 +641,23 @@ function musChiz() {
   $('#mus-qosh-matn').textContent = musTab === 'fon' ? "➕ Fon musiqa qo'shish" : "➕ Qo'shiq qo'shish";
   $('#mus-izoh').textContent = musTab === 'fon'
     ? "Xohlagancha fon musiqa yuklang (20 MB gacha). Bot ohangini tinglab 😊 kayfiyatli yoki 🥺 ta'sirli deb ajratadi — belgini bosib o'zingiz ham o'zgartira olasiz."
-    : "Tabrik oxiriga qo'yiladigan qo'shiqlar. AI har safar shulardan birini tanlaydi.";
+    : "Qo'shiqlarni yuklang va toifaga ajrating (Tug'ilgan kun, Ona uchun…). Montajda tanlangan toifadagi qo'shiq oxiriga qo'yiladi.";
   const r = $('#mus-royxat'), list = kutubxona.filter(x => x.t === musTab);
+  if (musTab === 'qoshiq') list.sort((a, b) => TOIFALAR.findIndex(t => t[0] === a.c) - TOIFALAR.findIndex(t => t[0] === b.c));
   if (!list.length) { r.innerHTML = '<p class="izoh">Hali ' + (musTab === 'fon' ? 'fon musiqa' : "qo'shiq") + " yo'q</p>"; return; }
   r.innerHTML = '';
   list.forEach((x, i) => {
     const d = document.createElement('div');
-    d.innerHTML = `<span class="no">${musTab === 'fon' ? '🎼' : '🎤'}</span><span></span><small>${x.d ? vaqtYoz(x.d).replace(/\.\d$/, '') : ''}</small>${musTab === 'fon' ? '<button class="kf"></button>' : ''}<button class="och">✕</button>`;
+    d.innerHTML = `<span class="no">${musTab === 'fon' ? '🎼' : '🎤'}</span><span></span><small>${x.d ? vaqtYoz(x.d).replace(/\.\d$/, '') : ''}</small>${musTab === 'fon' ? '<button class="kf"></button>' : '<button class="kt"></button>'}<button class="och">✕</button>`;
     d.children[1].textContent = x.n;
     d.querySelector('.och').onclick = () => { if (confirm(`«${x.n}» o'chirilsinmi?`)) musOchir(x.k); };
+    const kt = d.querySelector('.kt');
+    if (kt) {
+      const t = toifaOl(x.c);
+      kt.textContent = t ? t[1] + ' ' + t[2].replace(' uchun', '') : '➕ Toifa';
+      if (!t) kt.classList.add('yoq');
+      kt.onclick = () => toifagaAjrat([x]);
+    }
     const kf = d.querySelector('.kf');
     if (kf) {
       kf.className = 'kf ' + (x.m === 'kayfiyatli' ? 'kf-k' : x.m === 'tasirli' ? 'kf-t' : 'kf-n');
@@ -632,7 +683,9 @@ $('#mus-input').onchange = () => {
     let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
     if (d.ok) {
       const xatolar = [];
-      d.musiqalar.forEach(m => m.f ? musQosh(m) : xatolar.push(m.xato));
+      const yangilar = [];
+      d.musiqalar.forEach(m => m.f ? yangilar.push(musQosh(m)) : xatolar.push(m.xato));
+      if (musTab === 'qoshiq' && yangilar.length) setTimeout(() => toifagaAjrat(yangilar.slice()), 300);
       if (xatolar.length) ogoh('musiqalarim', '⚠️ ' + xatolar.join(', '));
       tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
     } else ogoh('musiqalarim', '❌ ' + (d.xato || 'Server javob bermadi.'));
@@ -729,6 +782,54 @@ function tyChiz() {
 }
 tyYukla();
 
+// ---------- Qo'shiq toifalari ----------
+const TOIFALAR = [
+  ['tugilgan', '🎂', "Tug'ilgan kun"], ['ona', '🌷', 'Ona uchun'], ['dada', '👨', 'Dada uchun'],
+  ['dost', '🤝', "Do'stlar uchun"], ['amma', '👩', 'Amma, xola uchun'], ['amaki', '🧔', "Amaki, tog'a uchun"],
+  ['ayol', '💐', "Turmush o'rtog'im (ayol)"], ['erkak', '🤵', "Turmush o'rtog'im (erkak)"],
+  ['farzand', '👶', 'Farzandim uchun'], ['aka', '🧑', 'Akam uchun'], ['uka', '👦', 'Ukam uchun']];
+const toifaOl = id => TOIFALAR.find(t => t[0] === id);
+let tanlanganToifa = '';
+try { tanlanganToifa = localStorage.getItem('mj_toifa') || ''; } catch (e) {}
+const qoshiqSoni = id => kutubxona.filter(x => x.t === 'qoshiq' && (id ? x.c === id : true)).length;
+
+let pardaFn = null;
+function pardaOch(sarlavha, izoh, joriyId, tanlovFn, hammasi = true) {
+  $('#pr-sarlavha').textContent = sarlavha; $('#pr-izoh').textContent = izoh;
+  const g = $('#pr-grid'); g.innerHTML = '';
+  const qosh = (id, e, nom, sub) => {
+    const b = document.createElement('button');
+    b.innerHTML = `<span>${e}</span>${nom}<small>${sub}</small>`;
+    if (id === joriyId) b.classList.add('tan');
+    b.onclick = () => { pardaYop(); tanlovFn(id); };
+    g.appendChild(b);
+  };
+  if (hammasi) qosh('', '🎲', 'Istalgan', `Barcha qo'shiqlardan · ${qoshiqSoni('')} ta`);
+  TOIFALAR.forEach(([id, e, nom]) => {
+    const n = qoshiqSoni(id);
+    qosh(id, e, nom, hammasi ? (n ? `${n} ta qo'shiq` : "qo'shiq yo'q") : (n ? `${n} ta` : ''));
+    if (hammasi && !n) g.lastChild.classList.add('bosh');
+  });
+  $('#parda').classList.add('ochiq');
+}
+function pardaYop() { $('#parda').classList.remove('ochiq'); }
+$('#pr-yop').onclick = pardaYop;
+$('#parda').onclick = e => { if (e.target.id === 'parda') pardaYop(); };
+
+function toifaChiz() {
+  const t = toifaOl(tanlanganToifa), n = qoshiqSoni(tanlanganToifa);
+  $('#tv-e').textContent = t ? t[1] : '🎵';
+  $('#tv-n').innerHTML = (t ? t[2] : "Qo'shiq tanlash") + `<small>${t ? (n ? `${n} ta qo'shiqdan biri qo'yiladi` : "⚠️ Bu toifada qo'shiq yo'q — Fon musiqalarim → Qo'shiqlar") : (qoshiqSoni('') ? "Kim uchun tabrik? Toifani tanlang" : "Avval Fon musiqalarim → Qo'shiqlar bo'limiga qo'shiq yuklang")}</small>`;
+  const a = $('#ai-toifa'); if (a) a.textContent = t ? t[1] + ' ' + t[2] + ' ›' : "🎲 Istalgan ›";
+}
+function toifaTanlashOch() {
+  pardaOch("🎤 Qo'shiq toifasi", "Kim uchun tabrik? Tanlangan toifadagi qo'shiqlaringizdan biri montaj oxiriga qo'yiladi.",
+    tanlanganToifa, id => { tanlanganToifa = id; try { localStorage.setItem('mj_toifa', id); } catch (e) {} toifaChiz(); });
+}
+$('#toifa-ochish').onclick = toifaTanlashOch;
+$('#ai-toifa').onclick = toifaTanlashOch;
+toifaChiz();
+
 // ---------- Audio yuklash va AI montaj ----------
 let ovoz = null;
 const qp = new URLSearchParams(location.search);
@@ -764,7 +865,9 @@ $('#ai-boshla').onclick = () => {
   const fonlar = kutubxona.filter(x => x.t === 'fon').map(x => ({ f: x.f, n: x.n, k: x.m || '' }));
   if (!fonlar.length) return ogoh('aiMontaj', "«Mening profilim → Fon musiqalarim» bo'limiga fon musiqa yuklang.");
   if (!tg || !tg.initData) return ogoh('aiMontaj', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
-  const qoshiqlar = kutubxona.filter(x => x.t === 'qoshiq').map(x => ({ f: x.f, n: x.n }));
+  let qoshiqlar = kutubxona.filter(x => x.t === 'qoshiq' && (!tanlanganToifa || x.c === tanlanganToifa)).map(x => ({ f: x.f, n: x.n }));
+  if (tanlanganToifa && !qoshiqlar.length && chip('aiMontaj', 'qoshiq') === '1')
+    return ogoh('aiMontaj', `«${toifaOl(tanlanganToifa)[2]}» toifasida qo'shiq yo'q. Fon musiqalarim → Qo'shiqlar bo'limiga yuklang yoki boshqa toifani tanlang.`);
   const params = { fonlar, qoshiqlar, qoshiq: chip('aiMontaj', 'qoshiq') === '1' };
   if (ovoz) return yuborish('aiMontaj', [ovoz], params, '/api/ai_montaj');
   yuborish('aiMontaj', [], Object.assign(params, { ovoz_f: ovozTg.f, ovoz_s: ovozTg.s }), '/api/ai_montaj', ovozTg.name);
