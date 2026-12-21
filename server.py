@@ -497,6 +497,62 @@ async def api_ai_montaj(request):
     return web.json_response({"ok": True, "navbat": navbat, "ish": ish})
 
 
+# ---------------- Rasmlardan video (slaydshou) ----------------
+async def api_slaydshou(request):
+    global kutayotganlar
+    papka = tempfile.mkdtemp(prefix="ss_")
+    rasmlar, audio, maydon = [], None, {}
+    try:
+        reader = await request.multipart()
+        async for part in reader:
+            if part.filename:
+                if part.name == "audio":
+                    path, limit = os.path.join(papka, "audio" + (os.path.splitext(part.filename)[1][:6] or ".mp3")), MAX_MB
+                else:
+                    if len(rasmlar) >= 60:
+                        raise web.HTTPBadRequest(text="Ko'pi bilan 60 ta rasm.")
+                    path, limit = os.path.join(papka, f"rasm{len(rasmlar):02d}.jpg"), 15
+                hajm = 0
+                with open(path, "wb") as f:
+                    while chunk := await part.read_chunk(1 << 16):
+                        hajm += len(chunk)
+                        if hajm > limit * 1048576:
+                            raise web.HTTPBadRequest(text=f"«{part.filename}» juda katta.")
+                        f.write(chunk)
+                if part.name == "audio":
+                    audio = path
+                else:
+                    rasmlar.append(path)
+            else:
+                maydon[part.name] = (await part.text())[:20000]
+        user = tekshir_initdata(maydon.get("initData", ""))
+        if not user:
+            raise web.HTTPUnauthorized(text="Ilovani Telegram bot ichidan oching.")
+        p = json.loads(maydon.get("params") or "{}")
+        audio_tg = p.get("audio_f") if p.get("audio_f") and hmac.compare_digest(imzo(p["audio_f"]), p.get("audio_s", "")) else None
+        if not rasmlar:
+            raise web.HTTPBadRequest(text="Kamida 1 ta rasm yuklang.")
+        if not audio and not audio_tg:
+            raise web.HTTPBadRequest(text="Audio tanlang yoki yuklang.")
+    except Exception as e:
+        shutil.rmtree(papka, ignore_errors=True)
+        return xato_javob(e)
+
+    s, nisbat = request.app["s"], p.get("nisbat", "9:16")
+
+    async def ish_fn():
+        a = audio or await tg_yukla(s, audio_tg, papka, "audio_tg")
+        out, info = await M.slaydshou(rasmlar, a, papka, nisbat)
+        return out, "video", (f"🎬 Slaydshou video tayyor!\n🖼 {len(rasmlar)} ta rasm · {info['slayd']} ta slayd · "
+                              f"⏱ {M.vaqt_yoz(info['dur'])} · {nisbat}")
+
+    navbat = kutayotganlar
+    kutayotganlar += 1
+    ish = yangi_ish(user["id"])
+    asyncio.get_running_loop().create_task(navbatda(request.app, user["id"], ish_fn, papka, ish))
+    return web.json_response({"ok": True, "navbat": navbat, "ish": ish})
+
+
 async def api_montaj(request):
     global kutayotganlar
     papka = tempfile.mkdtemp(prefix="mj_")
@@ -646,13 +702,14 @@ def main():
         raise SystemExit("❗ BOT_TOKEN qo'yilmagan (Render → Environment).")
     log.info("ffmpeg: %s | AI: %s | Jamendo: %s", M.FFMPEG,
              GEMINI_MODEL if GEMINI_KEY else "yo'q (pauza usuli)", "bor" if JAMENDO_ID else "yo'q")
-    app = web.Application(client_max_size=(MAX_MB * 3 + 5) * 1048576)
+    app = web.Application(client_max_size=400 * 1048576)
     app.router.add_get("/", index)
     app.router.add_post("/tg", webhook)
     app.router.add_post("/api/montaj", api_montaj)
     app.router.add_post("/api/musiqa", api_musiqa)
     app.router.add_post("/api/ai_montaj", api_ai_montaj)
     app.router.add_post("/api/holat", api_holat)
+    app.router.add_post("/api/slaydshou", api_slaydshou)
     app.router.add_post("/api/kayfiyat", api_kayfiyat)
     app.router.add_get("/api/eshit", api_eshit)
     app.router.add_post("/api/qayta", api_qayta)

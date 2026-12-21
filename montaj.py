@@ -368,3 +368,146 @@ async def kayfiyat_tahlil(path):
     ball -= 0.4 if dinamika > 7 else 0
     return ("kayfiyatli" if ball >= 1.3 else "tasirli"), {
         "bpm": round(bpm), "aniqlik": round(aniqlik, 2), "markaz": round(markaz), "zarb": round(zarb_kuchi, 4), "ball": round(ball, 2)}
+
+
+# =====================================================================
+#  SLAYDSHOU: rasmlardan audio uzunligidagi chiroyli video
+#  — har bir rasm xira fonli kadrga joylanadi (yoki to'liq to'ldiriladi),
+#  — kadr sekin suzadi (Ken Burns), rasmlar orasida chiroyli o'tishlar,
+#  — boshida qorong'ilikdan chiqadi, oxirida asta so'nadi.
+# =====================================================================
+SLAYD_OLCHAM = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
+OTISHLAR = ["fade", "smoothleft", "dissolve", "smoothup", "circleopen", "fade", "smoothright", "radial", "smoothdown"]
+
+
+async def rasm_olchami(path):
+    _, err = await ishga(["-i", path], timeout=60)
+    m = re.search(r"Video: [^\n]*?(\d{2,5})x(\d{2,5})", err)
+    if not m:
+        raise MontajXato(f"Rasm o'qilmadi: {os.path.basename(path)}")
+    return int(m[1]), int(m[2])
+
+
+async def kadr_tayyorla(rasm, chiqish, cw, ch):
+    """Rasmni cw x ch kadrga joylaydi: nisbati yaqin bo'lsa to'liq to'ldiradi,
+    aks holda xira, qorong'ilashtirilgan fon ustida butun rasm ko'rinadi. Chetlari biroz soyali."""
+    w, h = await rasm_olchami(rasm)
+    yaqin = abs((w / h) / (cw / ch) - 1) < 0.28
+    if yaqin:
+        fg = f"[0:v]scale={cw}:{ch}:force_original_aspect_ratio=increase:flags=lanczos,crop={cw}:{ch},setsar=1[k]"
+    else:
+        kw, kh = cw // 8 * 2, ch // 8 * 2
+        w0, h0 = round(cw / 1.18), round(ch / 1.18)
+        fw, fh = (2 * w0 - cw) // 2 * 2, (2 * h0 - ch) // 2 * 2   # surilganda ham rasm to'liq ko'rinib tursin
+        fg = (f"[0:v]split[a][b];[a]scale={kw}:{kh}:force_original_aspect_ratio=increase,crop={kw}:{kh},"
+              f"boxblur=12:3,scale={cw}:{ch}:flags=bicubic,eq=brightness=-0.10:saturation=1.15[bg];"
+              f"[b]scale={fw}:{fh}:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
+              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[k]")
+    fg += ";[k]vignette=angle=PI/5.5,format=yuvj420p[o]"
+    kod, err = await ishga(["-i", rasm, "-filter_complex", fg, "-map", "[o]", "-frames:v", "1", "-q:v", "2", chiqish],
+                           timeout=120)
+    if kod != 0:
+        raise MontajXato(f"Rasmni tayyorlab bo'lmadi: {os.path.basename(rasm)}")
+    return chiqish
+
+
+def slayd_jadval(n_rasm, A, T=1.0, d_min=3.0, d_max=8.0, max_slot=45):
+    """Har bir slayd davomiyligi: sum(D) - (n-1)*T = A. Rasm kam bo'lsa takrorlanadi, ko'p bo'lsa saralanadi."""
+    n = n_rasm
+    D = (A + (n - 1) * T) / n
+    if D > d_max:                      # rasm kam — aylana bo'ylab takrorlaymiz
+        n = min(max_slot, max(n, int((A - T) // (d_max - T)) + 1))
+    elif D < d_min:                    # rasm juda ko'p — teng oraliqda tanlaymiz
+        n = max(1, min(max_slot, int((A - T) // (d_min - T)) + 1))
+    n = min(n, max_slot)
+    D = (A + (n - 1) * T) / n
+    if n_rasm >= n:
+        tartib = [round(i * (n_rasm - 1) / max(1, n - 1)) for i in range(n)] if n > 1 else [0]
+    else:
+        tartib = [i % n_rasm for i in range(n)]
+    return tartib, D
+
+
+async def slaydshou(rasmlar, audio, papka, nisbat="9:16", max_mb=46, fps=24):
+    if not rasmlar:
+        raise MontajXato("Kamida 1 ta rasm yuklang.")
+    ma = await malumot(audio)
+    if not ma["audio"]:
+        raise MontajXato("Audio faylda ovoz yo'q.")
+    A = ma["dur"]
+    if A < 3:
+        raise MontajXato("Audio juda qisqa.")
+    W, H = SLAYD_OLCHAM.get(nisbat, SLAYD_OLCHAM["9:16"])
+    CW, CH = int(W * 1.18) // 2 * 2, int(H * 1.18) // 2 * 2
+    T = 1.0 if len(rasmlar) > 1 else 0.0
+
+    kadrlar = []
+    for i, r in enumerate(rasmlar):
+        kadrlar.append(await kadr_tayyorla(r, os.path.join(papka, f"kadr{i}.jpg"), CW, CH))
+
+    tartib, D = slayd_jadval(len(kadrlar), A, T if T else 1.0)
+    if len(kadrlar) == 1:
+        tartib, D, T = [0], A, 0.0
+    n = len(tartib)
+    mx, my = CW - W, CH - H
+    # harakat yo'nalishlari: (x0, y0) -> (x1, y1) — kadr ichida sekin suzish
+    yol = [((0, my / 2), (mx, my / 2)), ((mx, my / 2), (0, my / 2)), ((mx / 2, 0), (mx / 2, my)),
+           ((mx / 2, my), (mx / 2, 0)), ((0, 0), (mx, my)), ((mx, my), (0, 0)), ((mx, 0), (0, my)), ((0, my), (mx, 0))]
+    v_kbps = int(min(4500, max(600, (max_mb * 8192) / A - 170)))     # Telegram 50 MB chegarasi
+    enc = ["-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-crf", "21",
+           "-maxrate", f"{v_kbps}k", "-bufsize", f"{v_kbps * 2}k", "-pix_fmt", "yuv420p", "-r", str(fps),
+           "-g", str(fps * 4), "-threads", "2"]
+    S = lambda k: k * (D - T)                        # k-slaydning umumiy boshlanish vaqti
+    oxir_fr = round(A * fps)
+
+    # Xotira tejash: video 5 slayddan iborat bo'laklarda tayyorlanadi, keyin qayta kodlamasdan ulanadi.
+    BOLAK = 5
+    bolaklar = []
+    for j, i0 in enumerate(range(0, n, BOLAK)):
+        i1 = min(n - 1, i0 + BOLAK - 1)
+        g0 = round((S(i0) + (T if j else 0)) * fps)                 # bo'lak boshlanishi (kadr)
+        g1 = round((S(i1 + 1) + T) * fps) if i1 + 1 < n else oxir_fr
+        g1 = min(g1, oxir_fr)
+        if g1 <= g0:
+            continue
+        slaydlar = list(range(i0, min(n, i1 + 2)))                 # keyingi bo'lakning birinchi slaydi — o'tish uchun
+        args, fg = [], []
+        for q, k in enumerate(slaydlar):
+            boshlash = T if (q == 0 and j) else 0.0                 # oldingi bo'lakda ko'rsatilgan qism
+            uzun = D - boshlash
+            args += ["-i", kadrlar[tartib[k]]]
+            (x0, y0), (x1, y1) = yol[k % len(yol)]
+            fg.append(f"[{q}:v]format=yuv420p,loop=loop={int((uzun + 0.1) * fps) + 1}:size=1:start=0,setpts=N/{fps}/TB,"
+                      f"crop={W}:{H}:x='{x0:.1f}+({x1 - x0:.1f})*(t+{boshlash})/{D:.3f}':"
+                      f"y='{y0:.1f}+({y1 - y0:.1f})*(t+{boshlash})/{D:.3f}',setsar=1,settb=AVTB,fps={fps}[s{q}]")
+        oldingi, vaqt = "s0", D - (T if j else 0)
+        for q in range(1, len(slaydlar)):
+            k = slaydlar[q]
+            fg.append(f"[{oldingi}][s{q}]xfade=transition={OTISHLAR[(k - 1) % len(OTISHLAR)]}:duration={T}:"
+                      f"offset={vaqt - T:.3f}[x{q}]")
+            oldingi, vaqt = f"x{q}", vaqt + D - T
+        son = g1 - g0
+        filt = f"[{oldingi}]trim=end_frame={son},setpts=N/{fps}/TB"
+        if g0 == 0:
+            filt += ",fade=t=in:st=0:d=1"
+        fo = (A - 1.8) - g0 / fps
+        if fo < son / fps:
+            filt += f",fade=t=out:st={max(0.0, fo):.3f}:d=1.8"
+        fg.append(filt + "[v]")
+        chiq = os.path.join(papka, f"bolak{j:03d}.mp4")
+        kod, err = await ishga([*args, "-filter_complex", ";".join(fg), "-map", "[v]", *enc, "-an", chiq], timeout=3600)
+        if kod != 0 or not os.path.exists(chiq):
+            raise MontajXato("Video tayyorlanmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
+        bolaklar.append(chiq)
+
+    royxat = os.path.join(papka, "bolaklar.txt")
+    with open(royxat, "w") as f:
+        f.writelines(f"file '{os.path.basename(p)}'\n" for p in bolaklar)
+    out = os.path.join(papka, "slaydshou.mp4")
+    kod, err = await ishga(["-f", "concat", "-safe", "0", "-i", royxat, "-i", audio, "-map", "0:v", "-map", "1:a",
+                            "-c:v", "copy", "-af", f"afade=t=out:st={max(0, A - 1.8):.3f}:d=1.8",
+                            "-c:a", "aac", "-b:a", "160k", "-t", f"{A:.3f}", "-movflags", "+faststart", out],
+                           timeout=600)
+    if kod != 0 or not os.path.exists(out):
+        raise MontajXato("Video ulanmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
+    return out, {"slayd": n, "har_biri": round(D, 1), "dur": A, "W": W, "H": H}

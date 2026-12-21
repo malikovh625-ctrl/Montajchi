@@ -164,6 +164,16 @@
     background:linear-gradient(110deg,#ff9d4a,#ff5f8f)}
   .kt.yoq{background:rgba(255,255,255,.1);color:#ffd88a}
   .guruh{font-size:13px;color:#ffcf9a;font-weight:700;margin:14px 2px 2px}
+  .rasmlar{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
+  .rasmlar div{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:#000}
+  .rasmlar img{width:100%;height:100%;object-fit:cover}
+  .rasmlar button{position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;border:none;background:rgba(0,0,0,.65);
+    color:#fff;font-size:13px}
+  .rasmlar i{position:absolute;left:4px;bottom:3px;font-style:normal;font-size:11px;font-weight:700;text-shadow:0 1px 3px #000}
+  .ss-t{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  .ss-t button{padding:9px 12px;border-radius:12px;border:1.5px solid var(--chiziq);background:rgba(255,255,255,.05);color:#fff;
+    font:600 13px system-ui,sans-serif;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ss-t button.tan{background:linear-gradient(110deg,#4fc8ff,#6f5cff);border-color:transparent}
 </style>
 </head>
 <body>
@@ -224,6 +234,7 @@
 <!-- ============ VIDEO MENYU ============ -->
 <section class="ekran" id="videoMenyu">
   <div class="tepa"><button class="orqa" data-orqa="bosh">←</button><h2>🎬 Video montaj</h2></div>
+  <button class="menyu m-video kichik-m pulsar" data-ochish="slaydshou" data-ota="videoMenyu"><span class="ikon">🎞️</span><b>Rasmlardan video<small>Audio va rasmlarni yuklang — chiroyli slaydshou tayyor</small></b><span class="str">›</span></button>
   <button class="menyu m-video kichik-m" data-ochish="qirqish" data-tur="video"><span class="ikon">✂️</span><b>Videoni qirqish<small>Boshlanish va tugash joyini tanlang</small></b><span class="str">›</span></button>
   <button class="menyu m-video kichik-m" data-ochish="musiqa"><span class="ikon">🎶</span><b>Musiqa qo'shish<small>Videoga fon musiqasi qo'yish</small></b><span class="str">›</span></button>
   <button class="menyu m-video kichik-m" data-ochish="format"><span class="ikon">📐</span><b>Siqish va format<small>9:16 Reels, 1:1, 16:9, hajmni kichraytirish</small></b><span class="str">›</span></button>
@@ -409,6 +420,30 @@
   <div id="ty-royxat"><p class="izoh">Hali montaj yo'q</p></div>
 </section>
 
+<!-- ============ RASMLARDAN VIDEO ============ -->
+<section class="ekran" id="slaydshou">
+  <div class="tepa"><button class="orqa">←</button><h2>🎞️ Rasmlardan video</h2></div>
+  <div class="karta">
+    <div class="yorliq">1. Audio</div>
+    <div class="holat" id="ss-audio-holat" style="display:none;margin-bottom:10px"><b>🎵</b><div><div id="ss-audio-nom"></div><small class="izoh" style="margin:0" id="ss-audio-izoh"></small></div></div>
+    <label class="fayl"><input type="file" accept="audio/*,video/*" id="ss-audio-input"><b id="ss-audio-matn">🎵 Audio yuklash</b></label>
+    <div id="ss-tayyorlar"></div>
+  </div>
+  <div class="karta">
+    <div class="yorliq">2. Rasmlar <span class="qiymat" id="ss-son">0 ta</span></div>
+    <label class="fayl"><input type="file" accept="image/*" multiple id="ss-rasm-input"><b>🖼️ Galereyadan rasm qo'shish</b></label>
+    <div class="rasmlar" id="ss-rasmlar"></div>
+    <p class="izoh">Rasmlar yuklangan tartibda ko'rsatiladi. Video uzunligi audioga teng bo'ladi — rasm kam bo'lsa takrorlanadi.</p>
+  </div>
+  <div class="karta">
+    <div class="yorliq">3. Video o'lchami</div>
+    <div class="chips" data-nom="nisbat"><button data-v="9:16" class="tan">9:16 Reels / Status</button><button data-v="16:9">16:9 YouTube</button><button data-v="1:1">1:1</button></div>
+  </div>
+  <div class="ogoh"></div>
+  <button class="asosiy pulsar" id="ss-boshla">🎬 Video tayyorlash</button>
+  <p class="izoh" style="margin-top:10px">Har bir rasm xira fonda, sekin harakatda, chiroyli o'tishlar bilan ko'rsatiladi. Tayyor video chatga va «Tayyor montajlar»ga keladi.</p>
+</section>
+
 <!-- ============ TOIFA TANLASH OYNASI ============ -->
 <div class="parda" id="parda"><div class="varaq">
   <h3 id="pr-sarlavha">🎤 Qo'shiq toifasi</h3>
@@ -440,7 +475,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const MAX = 50 * 1024 * 1024;
 const fayllar = {};
 let audiolar = [];
-const ota = { tayyorlar: 'audioMenyu', musiqalarim: 'profil', ovozYuklash: 'audioMenyu', aiMontaj: 'audioMenyu', audioMenyu: 'bosh', videoMenyu: 'bosh', profil: 'bosh', audio: 'audioMenyu', musiqa: 'videoMenyu', format: 'videoMenyu', qirqish: 'videoMenyu', mp3: 'videoMenyu' };
+const ota = { slaydshou: 'videoMenyu', tayyorlar: 'audioMenyu', musiqalarim: 'profil', ovozYuklash: 'audioMenyu', aiMontaj: 'audioMenyu', audioMenyu: 'bosh', videoMenyu: 'bosh', profil: 'bosh', audio: 'audioMenyu', musiqa: 'videoMenyu', format: 'videoMenyu', qirqish: 'videoMenyu', mp3: 'videoMenyu' };
 let joriy = 'bosh';
 
 function ochish(id) {
@@ -450,6 +485,7 @@ function ochish(id) {
   if (id === 'musiqalarim') musChiz();
   if (id === 'aiMontaj') { aiChiz(); toifaChiz(); }
   if (id === 'ovozYuklash') toifaChiz();
+  if (id === 'slaydshou') ssChiz();
   if (id === 'tayyorlar') { tyChiz(); tekshir(); }
   if (tg) (['bosh', 'yuklash', 'tayyor'].includes(id) ? tg.BackButton.hide() : tg.BackButton.show());
 }
@@ -527,7 +563,7 @@ function royxat() {
 }
 
 // ---------- profil va tarix (Telegram CloudStorage) ----------
-const NOMI = { aiMontaj: '🤖 AI tabrik', qirqish: '✂️ Qirqish', mp3: '🎵 MP3', musiqa: '🎶 Musiqa', format: '📐 Format', audio: '🎚️ Audio ulash' };
+const NOMI = { slaydshou: '🎬 Slaydshou', aiMontaj: '🤖 AI tabrik', qirqish: '✂️ Qirqish', mp3: '🎵 MP3', musiqa: '🎶 Musiqa', format: '📐 Format', audio: '🎚️ Audio ulash' };
 const VIDEO_AMAL = ['musiqa', 'format'];
 let tarix = [];
 function saqla() {
@@ -773,6 +809,12 @@ function tyChiz() {
         body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, turi: x.turi, izoh: x.c }) })
         .then(r => r.json()).then(d => { qay.textContent = d.ok ? '✔ Yuborildi' : '❌ Bo\'lmadi'; });
       tug.append(esh, qay);
+      if (x.turi !== 'video') {
+        const vid = document.createElement('button'); vid.textContent = '🎬 Video qilish'; vid.style.flex = '1 1 100%';
+        vid.className = 'asos';
+        vid.onclick = () => { ssAudio = { f: x.f, s: x.s, name: x.n || 'Tayyor montaj', i: x.i }; ssAudioFayl = null; ota.slaydshou = 'tayyorlar'; ochish('slaydshou'); };
+        tug.style.flexWrap = 'wrap'; tug.appendChild(vid);
+      }
     }
     const och = document.createElement('button'); och.textContent = '🗑'; och.style.flex = '0 0 54px';
     och.onclick = () => { if (confirm("Ro'yxatdan o'chirilsinmi?")) tyOchir(x.i); };
@@ -829,6 +871,89 @@ function toifaTanlashOch() {
 $('#toifa-ochish').onclick = toifaTanlashOch;
 $('#ai-toifa').onclick = toifaTanlashOch;
 toifaChiz();
+
+// ---------- Rasmlardan video (slaydshou) ----------
+let ssAudio = null, ssAudioFayl = null, ssRasmlar = [];
+$('#ss-audio-input').onchange = () => {
+  const f = $('#ss-audio-input').files[0]; ogoh('slaydshou', ''); if (!f) return;
+  if (f.size > MAX) { ogoh('slaydshou', `${hajmMB(f)} — 50 MB dan katta.`); return; }
+  ssAudioFayl = f; ssAudio = null; ssChiz();
+};
+$('#ss-rasm-input').onchange = () => {
+  const yangi = [...$('#ss-rasm-input').files]; $('#ss-rasm-input').value = ''; ogoh('slaydshou', '');
+  ssRasmlar = ssRasmlar.concat(yangi.map(f => ({ f, url: URL.createObjectURL(f) }))).slice(0, 60);
+  if (ssRasmlar.length >= 60) ogoh('slaydshou', "Ko'pi bilan 60 ta rasm.");
+  ssChiz();
+};
+function ssChiz() {
+  const h = $('#ss-audio-holat'), lb = $('#ss-audio-input').parentElement;
+  if (ssAudio || ssAudioFayl) {
+    h.style.display = 'flex';
+    $('#ss-audio-nom').textContent = '✔ ' + (ssAudio ? ssAudio.name : ssAudioFayl.name);
+    $('#ss-audio-izoh').textContent = ssAudio ? 'Tayyor montajdan' : hajmMB(ssAudioFayl);
+    $('#ss-audio-matn').textContent = '🔄 Boshqa audio yuklash';
+  } else { h.style.display = 'none'; $('#ss-audio-matn').textContent = '🎵 Audio yuklash'; }
+  lb.classList.toggle('tanlangan', !!ssAudioFayl);
+  // tayyor audio montajlardan tanlash
+  const ta = tayyorlar.filter(x => x.h === 'tayyor' && x.f && x.turi !== 'video').slice(0, 8), joy = $('#ss-tayyorlar');
+  joy.innerHTML = ta.length ? '<p class="izoh" style="text-align:left;margin-top:12px">yoki tayyor montajdan tanlang:</p><div class="ss-t"></div>' : '';
+  ta.forEach(x => {
+    const b = document.createElement('button'); b.textContent = (NOMI[x.a] || '🎵') + ' · ' + (x.n || '');
+    if (ssAudio && ssAudio.i === x.i) b.classList.add('tan');
+    b.onclick = () => { ssAudio = { f: x.f, s: x.s, name: x.n || 'Tayyor montaj', i: x.i }; ssAudioFayl = null; ssChiz(); };
+    joy.querySelector('.ss-t').appendChild(b);
+  });
+  // rasmlar
+  $('#ss-son').textContent = ssRasmlar.length + ' ta';
+  const r = $('#ss-rasmlar'); r.innerHTML = '';
+  ssRasmlar.forEach((x, i) => {
+    const d = document.createElement('div');
+    d.innerHTML = `<img src="${x.url}"><i>${i + 1}</i><button>✕</button>`;
+    d.querySelector('button').onclick = () => { URL.revokeObjectURL(x.url); ssRasmlar.splice(i, 1); ssChiz(); };
+    r.appendChild(d);
+  });
+}
+// rasmni yuborishdan oldin kichraytiramiz (tez yuklanadi, telefon aylantirishi hisobga olinadi)
+async function rasmKichrayt(file, max = 1600) {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return await new Promise(res => c.toBlob(b => res(b || file), 'image/jpeg', 0.88));
+  } catch (e) { return file; }
+}
+$('#ss-boshla').onclick = async () => {
+  ogoh('slaydshou', '');
+  if (!ssAudio && !ssAudioFayl) return ogoh('slaydshou', 'Avval audio yuklang yoki tayyor montajdan tanlang.');
+  if (!ssRasmlar.length) return ogoh('slaydshou', "Galereyadan kamida 1 ta rasm qo'shing.");
+  if (!tg || !tg.initData) return ogoh('slaydshou', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
+  ochish('yuklash'); $('#bar').style.width = '0';
+  const fd = new FormData();
+  fd.append('initData', tg.initData);
+  fd.append('params', JSON.stringify(Object.assign({ nisbat: chip('slaydshou', 'nisbat') }, ssAudio ? { audio_f: ssAudio.f, audio_s: ssAudio.s } : {})));
+  if (ssAudioFayl) fd.append('audio', ssAudioFayl, ssAudioFayl.name);
+  for (let i = 0; i < ssRasmlar.length; i++) {
+    $('#foiz').textContent = `Rasmlar tayyorlanmoqda… ${i + 1}/${ssRasmlar.length}`;
+    fd.append('rasm', await rasmKichrayt(ssRasmlar[i].f), `rasm${i}.jpg`);
+  }
+  const nom = ssAudio ? ssAudio.name : ssAudioFayl.name;
+  const x = new XMLHttpRequest(); x.open('POST', '/api/slaydshou');
+  x.upload.onprogress = e => { if (e.lengthComputable) { const p = Math.round(e.loaded / e.total * 100);
+    $('#bar').style.width = p + '%'; $('#foiz').textContent = 'Yuklanmoqda… ' + p + '%'; } };
+  x.onload = () => {
+    let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
+    if (x.status === 200 && d.ok) {
+      tarix.unshift({ a: 'slaydshou', t: 'video', n: nom.slice(0, 28), v: Date.now() }); saqla();
+      if (d.ish) tyQosh({ i: d.ish, a: 'slaydshou', n: nom.slice(0, 40), v: Date.now(), h: 'kut' });
+      $('#tayyor-matn').textContent = (d.navbat > 0 ? `Navbatda ${d.navbat} ta ish bor. ` : '') +
+        "🎬 Video tayyorlanmoqda. Uzunligiga qarab bir necha daqiqadan ko'proq vaqt olishi mumkin — sahifani yopsangiz ham video chatga keladi.";
+      ochish('tayyor'); tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
+    } else { ochish('slaydshou'); ogoh('slaydshou', '❌ ' + (d.xato || "Server javob bermadi. Qayta urinib ko'ring.")); }
+  };
+  x.onerror = () => { ochish('slaydshou'); ogoh('slaydshou', "❌ Internet aloqasi uzildi. Qayta urinib ko'ring."); };
+  x.send(fd);
+};
 
 // ---------- Audio yuklash va AI montaj ----------
 let ovoz = null;
