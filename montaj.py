@@ -254,43 +254,66 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         t1, t2 = oddiy_chegaralar(dur, pz)
         usul = "pauza"
 
-    L, TAIL, X = 2.0, 2.5, 0.8            # musiqa oldidan kirish, oxirgi dum, o'tish (soniya)
+    L, TAIL, X = 2.0, 3.0, 2.0            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)
     oxir = dur + L + TAIL
     qismlar = [(0.0, t1 + L), (t1 + L, t2 + L), (t2 + L, oxir)]
 
+    # musiqalar boshidagi/oxiridagi jimlikni olib tashlaymiz — o'tishda "teshik" qolmasin
+    tozalar = []
+    for i, f in enumerate(mus):
+        tozalar.append(await jimlikni_kes(f, os.path.join(papka, f"toza{i}.m4a")))
     args = ["-i", ovoz]
-    for f in mus:
+    for f in tozalar:
         args += ["-stream_loop", "-1", "-i", f]
     q_dur = 0.0
     if qoshiq:
-        q_dur = min((await malumot(qoshiq))["dur"] or qoshiq_max, qoshiq_max)
+        qoshiq = await jimlikni_kes(qoshiq, os.path.join(papka, "toza_q.m4a"), max_sek=qoshiq_max)
+        q_dur = (await malumot(qoshiq))["dur"] or qoshiq_max
         args += ["-i", qoshiq]
 
     fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
     fg = [f"[0:a]{fmt},highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100,"
           f"adelay={int(L * 1000)}:all=1,apad=pad_dur={TAIL},asetpts=N/SR/TB[ov]",
-          "[ov]asplit=2[ov1][ovsc]"]
+          "[ov]anull[ov1]"]
     for i, (a, b) in enumerate(qismlar):
-        bosh = max(0.0, a - X / 2) if i else 0.0
-        uzun = (b - bosh) + (X / 2 if i < 2 else 0)
-        fo_st = max(0.0, uzun - (X if i < 2 else 2.0))
-        fg.append(f"[{i + 1}:a]{fmt},atrim=0:{uzun:.3f},asetpts=PTS-STARTPTS,"
-                  f"afade=t=in:st=0:d={X if i else 1.2},afade=t=out:st={fo_st:.3f}:d={X if i < 2 else 2.0},"
+        # keyingi musiqa chegaradan 1.2 s oldin kiradi va 2 s davomida oldingisi ustiga qo'yiladi
+        bosh = max(0.0, a - 1.2) if i else 0.0
+        uzun = (b + (X - 1.2 if i < 2 else 0)) - bosh
+        fo = X if i < 2 else 2.5
+        fg.append(f"[{i + 1}:a]{fmt},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,"
+                  f"atrim=0:{uzun:.3f},asetpts=PTS-STARTPTS,"
+                  f"afade=t=in:st=0:d={X if i else 1.0}:curve=qsin,"
+                  f"afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo}:curve=qsin,"
                   f"adelay={int(bosh * 1000)}:all=1,asetpts=N/SR/TB[m{i}]")
-    fg.append("[m0][m1][m2]amix=inputs=3:duration=longest:normalize=0,volume=0.55[fon]")
-    # ovoz eshitilganda musiqa o'zi pasayadi (ducking), pauzalarda yana ko'tariladi
-    fg.append("[fon][ovsc]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=450:makeup=1[fond]")
+    # Musiqa balandligi: gapirilganda O'RTACHA (ovozdan ~10 dB past), pauzalarda va boshida/oxirida baland.
+    # Kompressor o'rniga aniq jadval — pauzalar ma'lum, shuning uchun o'tishlar silliq va oldindan aytib bo'ladigan.
+    G_NUTQ, G_PAUZA, RAMPA = 0.32, 0.72, 0.35
+    oraliqlar = [(-5.0, L - 0.15)] + [(a + L, b + L) for a, b in pz if b - a >= 0.6][:120] + [(dur + L + 0.1, oxir + 30)]
+    yig = "+".join(f"clip(min(t-{a:.2f}\\,{b:.2f}-t)/{RAMPA}\\,0\\,1)" for a, b in oraliqlar)
+    vol = f"{G_NUTQ}+{G_PAUZA - G_NUTQ}*min(1\\,{yig})"
+    fg.append(f"[m0][m1][m2]amix=inputs=3:duration=longest:normalize=0,volume=volume={vol}:eval=frame[fond]")
     fg.append(f"[ov1][fond]amix=inputs=2:duration=longest:normalize=0,atrim=0:{oxir:.3f}[nutq]")
     if qoshiq:
-        fg.append(f"[4:a]{fmt},atrim=0:{q_dur:.3f},asetpts=PTS-STARTPTS,"
-                  f"afade=t=out:st={max(0.0, q_dur - 4):.3f}:d=4,volume=0.9[qo]")
-        fg.append("[nutq][qo]acrossfade=d=2.5:c1=tri:c2=tri,alimiter=limit=0.95[out]")
+        fg.append(f"[4:a]{fmt},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100,atrim=0:{q_dur:.3f},"
+                  f"asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, q_dur - 4):.3f}:d=4[qo]")
+        fg.append("[nutq][qo]acrossfade=d=3:c1=qsin:c2=qsin,alimiter=limit=0.95[out]")
     else:
         fg.append("[nutq]alimiter=limit=0.95[out]")
     out = os.path.join(papka, "tabrik_montaj.mp3")
     args += ["-filter_complex", ";".join(fg), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "192k", out]
     await bajar(args, out)
     return out, {"t1": t1, "t2": t2, "dur": dur, "usul": usul, "izoh": izoh, "qoshiq": bool(qoshiq)}
+
+
+async def jimlikni_kes(kirish, chiqish, max_sek=420):
+    """Musiqaning boshidagi va oxiridagi jimlikni kesadi (eng ko'pi max_sek soniya)."""
+    af = ("silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse,"
+          "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse")
+    kod, _ = await ishga(["-t", str(max_sek), "-i", kirish, "-vn", "-af", af,
+                          "-c:a", "aac", "-b:a", "192k", chiqish], timeout=300)
+    if kod == 0 and os.path.exists(chiqish) and os.path.getsize(chiqish) > 1000:
+        return chiqish
+    return kirish
 
 
 def vaqt_yoz(s):

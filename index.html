@@ -122,6 +122,22 @@
     background:linear-gradient(110deg,#4fc8ff,#c06cff);vertical-align:middle}
   .pulsar{animation:pulsar 2s ease-in-out infinite}
   @keyframes pulsar{50%{box-shadow:0 0 34px rgba(190,100,255,.8)}}
+  .ty{background:rgba(14,18,44,.55);border:1.5px solid var(--chiziq);border-radius:20px;padding:14px;margin-bottom:12px}
+  .ty-bosh{display:flex;align-items:center;gap:10px}
+  .ty-bosh b{flex:1;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ty-bosh small{color:var(--xira);font-size:12px;white-space:nowrap}
+  .belgi{display:inline-block;padding:3px 9px;border-radius:9px;font-size:12px;font-weight:700}
+  .b-tayyor{background:rgba(80,220,140,.18);color:#8ff0b8}.b-kut{background:rgba(255,200,80,.16);color:#ffd88a}
+  .b-xato{background:rgba(255,90,110,.18);color:#ffb3bd}.b-chat{background:rgba(150,170,255,.16);color:#c7d0ff}
+  .ty pre{white-space:pre-wrap;font:13px/1.45 system-ui,sans-serif;color:#cfd4f5;margin:10px 0 4px}
+  .ty audio,.ty video{margin-top:10px}
+  .ty-tug{display:flex;gap:8px;margin-top:10px}
+  .ty-tug button{flex:1;padding:10px;border-radius:12px;border:1.5px solid var(--chiziq);background:rgba(255,255,255,.05);
+    color:#fff;font:600 14px system-ui,sans-serif}
+  .ty-tug button.asos{background:linear-gradient(110deg,#6f5cff,#c45cff);border-color:transparent}
+  .aylana{display:inline-block;width:14px;height:14px;border:2px solid #ffd88a;border-top-color:transparent;border-radius:50%;
+    animation:ayl 1s linear infinite;vertical-align:-2px;margin-right:4px}
+  @keyframes ayl{to{transform:rotate(360deg)}}
 </style>
 </head>
 <body>
@@ -176,10 +192,7 @@
   <div class="tepa"><button class="orqa" data-orqa="bosh">←</button><h2>🎧 Audio montaj</h2></div>
   <button class="menyu m-audio kichik-m" data-ochish="ovozYuklash"><span class="ikon">🎙️</span><b>Audio yuklash<small id="am-ovoz">Montaj qilinadigan tabrik ovozini yuklang</small></b><span class="str">›</span></button>
   <button class="menyu m-audio kichik-m pulsar" data-ochish="aiMontaj"><span class="ikon">🤖</span><b>Montaj qilish <span class="ai-belgi">AI</span><small>Sun'iy intellekt 3 xil fon musiqa va qo'shiq qo'yadi</small></b><span class="str">›</span></button>
-  <p class="yorliq" style="margin:18px 4px 10px">Qo'shimcha asboblar</p>
-  <button class="menyu m-audio kichik-m" data-ochish="audio"><span class="ikon">🎚️</span><b>Ulash va effektlar<small>Bir nechta audioni ulash, balandlik, tezlik</small></b><span class="str">›</span></button>
-  <button class="menyu m-audio kichik-m" data-ochish="qirqish" data-tur="audio"><span class="ikon">✂️</span><b>Audioni qirqish<small>Kerakli qismini kesib olish</small></b><span class="str">›</span></button>
-  <button class="menyu m-audio kichik-m" data-ochish="mp3" data-ota="audioMenyu"><span class="ikon">🎵</span><b>Videodan MP3<small>Videoning ovozini ajratib olish</small></b><span class="str">›</span></button>
+  <button class="menyu m-audio kichik-m" data-ochish="tayyorlar"><span class="ikon">📦</span><b>Tayyor montajlar<small id="am-tayyor">Tayyorlangan tabriklaringiz shu yerda</small></b><span class="str">›</span></button>
 </section>
 
 <!-- ============ VIDEO MENYU ============ -->
@@ -359,6 +372,12 @@
   <button class="asosiy pulsar" id="ai-boshla">🤖 Montajni boshlash</button>
 </section>
 
+<!-- ============ TAYYOR MONTAJLAR ============ -->
+<section class="ekran" id="tayyorlar">
+  <div class="tepa"><button class="orqa">←</button><h2>📦 Tayyor montajlar</h2></div>
+  <div id="ty-royxat"><p class="izoh">Hali montaj yo'q</p></div>
+</section>
+
 <!-- ============ YUKLANMOQDA ============ -->
 <section class="ekran" id="yuklash">
   <div class="markaz"><div class="katta">⏳</div><h2>Yuklanmoqda…</h2>
@@ -370,6 +389,7 @@
   <div class="markaz"><div class="katta">✅</div><h2>Qabul qilindi!</h2>
     <p id="tayyor-matn">Tayyor fayl bir necha daqiqada shu bot chatiga keladi.</p>
     <button class="asosiy" id="chatga">💬 Chatga qaytish</button>
+    <button class="ikkinchi" id="ty-otish">📦 Tayyor montajlar</button>
     <button class="ikkinchi" id="yana">🔁 Yana montaj</button></div>
 </section>
 
@@ -381,7 +401,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const MAX = 50 * 1024 * 1024;
 const fayllar = {};
 let audiolar = [];
-const ota = { musiqalarim: 'profil', ovozYuklash: 'audioMenyu', aiMontaj: 'audioMenyu', audioMenyu: 'bosh', videoMenyu: 'bosh', profil: 'bosh', audio: 'audioMenyu', musiqa: 'videoMenyu', format: 'videoMenyu', qirqish: 'videoMenyu', mp3: 'videoMenyu' };
+const ota = { tayyorlar: 'audioMenyu', musiqalarim: 'profil', ovozYuklash: 'audioMenyu', aiMontaj: 'audioMenyu', audioMenyu: 'bosh', videoMenyu: 'bosh', profil: 'bosh', audio: 'audioMenyu', musiqa: 'videoMenyu', format: 'videoMenyu', qirqish: 'videoMenyu', mp3: 'videoMenyu' };
 let joriy = 'bosh';
 
 function ochish(id) {
@@ -390,6 +410,7 @@ function ochish(id) {
   if (id === 'profil') profilChiz();
   if (id === 'musiqalarim') musChiz();
   if (id === 'aiMontaj') aiChiz();
+  if (id === 'tayyorlar') { tyChiz(); tekshir(); }
   if (tg) (['bosh', 'yuklash', 'tayyor'].includes(id) ? tg.BackButton.hide() : tg.BackButton.show());
 }
 const orqaga = () => ochish(ota[joriy] || 'bosh');
@@ -403,6 +424,7 @@ $$('[data-ochish]').forEach(b => b.onclick = () => {
   ochish(id);
 });
 $('#yana').onclick = () => ochish('bosh');
+$('#ty-otish').onclick = () => ochish('tayyorlar');
 $('#chatga').onclick = () => tg ? tg.close() : ochish('bosh');
 
 function qirqishTur(tur) {
@@ -592,6 +614,92 @@ $('#mus-input').onchange = () => {
 };
 kutubxonaYukla();
 
+// ---------- Tayyor montajlar (Telegram CloudStorage, kalit t_<ish>) ----------
+let tayyorlar = [];
+function tyLsYoz() { try { localStorage.setItem('mj_tayyor', JSON.stringify(tayyorlar.slice(0, 60))); } catch (e) {} }
+function tyYukla() {
+  try { tayyorlar = JSON.parse(localStorage.getItem('mj_tayyor') || '[]'); } catch (e) { tayyorlar = []; }
+  tySon();
+  if (!CS) return tekshir();
+  CS.getKeys((err, keys) => {
+    if (err || !keys) return;
+    const tk = keys.filter(k => k.startsWith('t_')); if (!tk.length) return tekshir();
+    const yig = [], bolak = []; for (let i = 0; i < tk.length; i += 50) bolak.push(tk.slice(i, i + 50));
+    let qoldi = bolak.length;
+    bolak.forEach(b => CS.getItems(b, (e, obj) => {
+      if (!e && obj) Object.values(obj).forEach(v => { try { yig.push(JSON.parse(v)); } catch (x) {} });
+      if (--qoldi === 0) { yig.sort((a, b) => b.v - a.v); tayyorlar = yig; tyLsYoz(); tySon(); if (joriy === 'tayyorlar') tyChiz(); tekshir(); }
+    }));
+  });
+}
+function tySaqla(x) {
+  tyLsYoz();
+  if (CS) CS.setItem('t_' + x.i, JSON.stringify(Object.assign({}, x, { c: (x.c || '').slice(0, 1000) })));
+}
+function tyQosh(x) { tayyorlar.unshift(x); tySaqla(x); tySon(); setTimeout(tekshir, 4000); }
+function tyOchir(i) { tayyorlar = tayyorlar.filter(x => x.i !== i); tyLsYoz(); if (CS) CS.removeItem('t_' + i); tyChiz(); tySon(); }
+function tySon() {
+  const kut = tayyorlar.filter(x => x.h === 'kut').length, tay = tayyorlar.filter(x => x.h === 'tayyor' || x.h === 'chat').length;
+  $('#am-tayyor').textContent = kut ? `⏳ ${kut} ta tayyorlanmoqda · ${tay} ta tayyor` : (tay ? `${tay} ta tayyor montaj` : 'Tayyorlangan tabriklaringiz shu yerda');
+}
+let tekshirTimer = null;
+function tekshir() {
+  clearTimeout(tekshirTimer);
+  const kut = tayyorlar.filter(x => x.h === 'kut');
+  if (!kut.length || !tg || !tg.initData) return;
+  fetch('/api/holat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initData: tg.initData, ishlar: kut.map(x => x.i) }) })
+    .then(r => r.json()).then(d => {
+      if (!d.ok) return;
+      let ozg = false;
+      kut.forEach(x => {
+        const r = d.ishlar[x.i]; if (!r) return;
+        if (r.holat === 'tayyor') { Object.assign(x, { h: r.f ? 'tayyor' : 'chat', f: r.f, s: r.s, turi: r.turi, c: r.izoh }); tySaqla(x); ozg = true;
+          if (joriy === 'tayyor') { $('#tayyor-matn').textContent = '✅ Montaj tayyor! Uni chatda yoki «Tayyor montajlar»da tinglashingiz mumkin.'; tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } }
+        else if (r.holat === 'xato') { Object.assign(x, { h: 'xato', c: r.xato }); tySaqla(x); ozg = true; }
+        else if (r.holat === 'nomalum') { x.h = 'chat'; tySaqla(x); ozg = true; }
+      });
+      if (ozg) { tySon(); if (joriy === 'tayyorlar') tyChiz(); }
+    }).catch(() => {}).finally(() => {
+      if (tayyorlar.some(x => x.h === 'kut')) tekshirTimer = setTimeout(tekshir, 5000);
+    });
+}
+function tyChiz() {
+  const r = $('#ty-royxat');
+  if (!tayyorlar.length) { r.innerHTML = "<p class='izoh'>Hali montaj yo'q. «Montaj qilish» orqali birinchi tabrikni tayyorlang.</p>"; return; }
+  r.innerHTML = '';
+  tayyorlar.forEach(x => {
+    const el = document.createElement('div'); el.className = 'ty';
+    const sana = new Date(x.v), belgi = { tayyor: ['b-tayyor', '✅ Tayyor'], kut: ['b-kut', '<span class="aylana"></span>Tayyorlanmoqda'],
+      xato: ['b-xato', '❌ Xato'], chat: ['b-chat', '📩 Chatda'] }[x.h] || ['b-chat', ''];
+    el.innerHTML = `<div class="ty-bosh"><b></b><span class="belgi ${belgi[0]}">${belgi[1]}</span></div>
+      <div class="ty-bosh" style="margin-top:4px"><small>${sana.toLocaleDateString('uz')} ${sana.toTimeString().slice(0, 5)}</small></div>
+      <pre></pre><div class="joy"></div><div class="ty-tug"></div>`;
+    el.querySelector('b').textContent = (NOMI[x.a] || '🎬 Montaj') + (x.n ? ' · ' + x.n : '');
+    el.querySelector('pre').textContent = x.h === 'kut' ? 'Tayyor bo\'lishi bilan shu yerda va chatda paydo bo\'ladi…' : (x.c || '');
+    const tug = el.querySelector('.ty-tug');
+    if (x.h === 'tayyor' && x.f) {
+      const esh = document.createElement('button'); esh.className = 'asos'; esh.textContent = '▶ Tinglash';
+      esh.onclick = () => {
+        const joy = el.querySelector('.joy'); joy.innerHTML = '';
+        const m = document.createElement(x.turi === 'video' ? 'video' : 'audio');
+        m.controls = true; m.playsInline = true; m.src = `/api/eshit?f=${encodeURIComponent(x.f)}&s=${x.s}`; joy.appendChild(m); m.play().catch(() => {});
+        esh.remove();
+      };
+      const qay = document.createElement('button'); qay.textContent = '📩 Chatga yuborish';
+      qay.onclick = () => fetch('/api/qayta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, turi: x.turi, izoh: x.c }) })
+        .then(r => r.json()).then(d => { qay.textContent = d.ok ? '✔ Yuborildi' : '❌ Bo\'lmadi'; });
+      tug.append(esh, qay);
+    }
+    const och = document.createElement('button'); och.textContent = '🗑'; och.style.flex = '0 0 54px';
+    och.onclick = () => { if (confirm("Ro'yxatdan o'chirilsinmi?")) tyOchir(x.i); };
+    tug.appendChild(och);
+    r.appendChild(el);
+  });
+}
+tyYukla();
+
 // ---------- Audio yuklash va AI montaj ----------
 let ovoz = null;
 $('#ovoz-input').onchange = () => {
@@ -651,6 +759,7 @@ function yuborish(amal, fl, params, manzil = '/api/montaj') {
     if (x.status === 200 && d.ok) {
       const tur = amal === 'qirqish' && fl[0].type.startsWith('audio') ? 'audio' : (amal === 'qirqish' ? 'video' : '');
       tarix.unshift({ a: amal, t: tur, n: (fl[0].name || '').slice(0, 28), v: Date.now() }); saqla();
+      if (d.ish) tyQosh({ i: d.ish, a: amal, n: (fl[0].name || '').slice(0, 40), v: Date.now(), h: 'kut' });
       $('#tayyor-matn').textContent = d.navbat > 0
         ? `Navbatda ${d.navbat} ta ish bor. Tayyor fayl chatga keladi — sahifani yopishingiz mumkin.`
         : 'Tayyor fayl bir necha daqiqada shu bot chatiga keladi. Sahifani yopishingiz mumkin.';

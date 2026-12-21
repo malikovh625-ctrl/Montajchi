@@ -76,7 +76,11 @@ async def tg_fayl(session, chat_id, path, turi, caption):
             async with session.post(f"{API}/sendDocument", data=form,
                                     timeout=ClientTimeout(total=600)) as r:
                 d = await r.json()
-    return d.get("ok", False)
+    if not d.get("ok"):
+        return None
+    m = d["result"]
+    obj = m.get("audio") or m.get("video") or m.get("document") or {}
+    return obj.get("file_id") or "ok"
 
 
 def tekshir_initdata(init_data):
@@ -116,23 +120,46 @@ async def webhook(request):
     return web.Response(text="ok")
 
 
+# ---------------- Ishlar ro'yxati (Tayyor montajlar uchun) ----------------
+ISHLAR = {}   # ish_id -> {"uid", "holat": navbat|ishlanmoqda|tayyor|xato, "f", "turi", "izoh", "xato", "vaqt"}
+
+
+def yangi_ish(uid):
+    ish = os.urandom(6).hex()
+    ISHLAR[ish] = {"uid": uid, "holat": "navbat", "vaqt": time.time()}
+    eski = [k for k, v in ISHLAR.items() if time.time() - v["vaqt"] > 3 * 86400]
+    for k in eski:
+        ISHLAR.pop(k, None)
+    return ish
+
+
+def imzo(file_id):
+    return hmac.new(TOKEN.encode(), file_id.encode(), hashlib.sha256).hexdigest()[:20]
+
+
 # ---------------- Navbat ----------------
-async def navbatda(app, user_id, ish_fn, papka):
+async def navbatda(app, user_id, ish_fn, papka, ish=None):
     """ish_fn() -> (fayl, turi, izoh). Bitta-bitta bajariladi, natija chatga yuboriladi."""
     global kutayotganlar
     s = app["s"]
+    rec = ISHLAR.get(ish, {})
     try:
         async with NAVBAT:
             kutayotganlar -= 1
+            rec["holat"] = "ishlanmoqda"
             out, turi, caption = await ish_fn()
             if os.path.getsize(out) > TG_MAX:
                 raise M.MontajXato("Tayyor fayl 50 MB dan katta bo'ldi. Qisqaroq fayl yuboring.")
-            if not await tg_fayl(s, user_id, out, turi, caption):
+            fid = await tg_fayl(s, user_id, out, turi, caption)
+            if not fid:
                 raise M.MontajXato("Faylni yuborib bo'lmadi.")
+            rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=caption)
     except M.MontajXato as e:
+        rec.update(holat="xato", xato=str(e))
         await tg(s, "sendMessage", chat_id=user_id, text=f"❌ {e}")
     except Exception:
         log.exception("Ishda xato")
+        rec.update(holat="xato", xato="Kutilmagan xato")
         await tg(s, "sendMessage", chat_id=user_id, text="❌ Kutilmagan xato. Qaytadan urinib ko'ring.")
     finally:
         shutil.rmtree(papka, ignore_errors=True)
@@ -143,44 +170,26 @@ NOMLAR = {"qirqish": "✂️ Qirqildi", "mp3": "🎵 MP3 tayyor", "musiqa": "�
           "format": "📐 Format tayyor", "audio": "🎧 Audio montaj tayyor"}
 
 
-async def ish(app, user_id, amal, p, fayllar, papka):
-    global kutayotganlar
-    s = app["s"]
-    try:
-        async with NAVBAT:
-            kutayotganlar -= 1
-            if amal == "qirqish":
-                out, turi = await M.qirqish(fayllar[0], papka, p.get("boshi"), p.get("oxiri"))
-            elif amal == "mp3":
-                out, turi = await M.mp3(fayllar[0], papka, p.get("sifat", "192"))
-            elif amal == "musiqa":
-                if len(fayllar) < 2:
-                    raise M.MontajXato("Video va musiqa faylini tanlang.")
-                out, turi = await M.musiqa(fayllar[0], fayllar[1], papka, p.get("rejim", "aralash"),
-                                           int(p.get("musiqa", 60)), int(p.get("asl", 100)))
-            elif amal == "format":
-                out, turi = await M.format_siqish(fayllar[0], papka, p.get("nisbat", "asl"),
-                                                  p.get("joylash", "kesish"), p.get("sifat", "orta"))
-            elif amal == "audio":
-                out, turi = await M.audio_montaj(fayllar, papka, int(p.get("baland", 100)),
-                                                 float(p.get("fade_in", 0)), float(p.get("fade_out", 0)),
-                                                 int(p.get("tezlik", 100)))
-            else:
-                raise M.MontajXato("Noma'lum amal.")
-            hajm = os.path.getsize(out)
-            if hajm > TG_MAX:
-                raise M.MontajXato(f"Tayyor fayl {hajm // 1048576} MB bo'ldi. Telegram bot 50 MB "
-                                   "gacha yubora oladi. Qisqaroq qism yoki «Siqish»ni tanlang.")
-            ok = await tg_fayl(s, user_id, out, turi, f"{NOMLAR[amal]} · Montajchi 🎬")
-            if not ok:
-                raise M.MontajXato("Faylni yuborib bo'lmadi.")
-    except M.MontajXato as e:
-        await tg(s, "sendMessage", chat_id=user_id, text=f"❌ {e}")
-    except Exception:
-        log.exception("Ishda xato")
-        await tg(s, "sendMessage", chat_id=user_id, text="❌ Kutilmagan xato. Qaytadan urinib ko'ring.")
-    finally:
-        shutil.rmtree(papka, ignore_errors=True)
+async def oddiy_ish(amal, p, fayllar, papka):
+    if amal == "qirqish":
+        out, turi = await M.qirqish(fayllar[0], papka, p.get("boshi"), p.get("oxiri"))
+    elif amal == "mp3":
+        out, turi = await M.mp3(fayllar[0], papka, p.get("sifat", "192"))
+    elif amal == "musiqa":
+        if len(fayllar) < 2:
+            raise M.MontajXato("Video va musiqa faylini tanlang.")
+        out, turi = await M.musiqa(fayllar[0], fayllar[1], papka, p.get("rejim", "aralash"),
+                                   int(p.get("musiqa", 60)), int(p.get("asl", 100)))
+    elif amal == "format":
+        out, turi = await M.format_siqish(fayllar[0], papka, p.get("nisbat", "asl"),
+                                          p.get("joylash", "kesish"), p.get("sifat", "orta"))
+    elif amal == "audio":
+        out, turi = await M.audio_montaj(fayllar, papka, int(p.get("baland", 100)),
+                                         float(p.get("fade_in", 0)), float(p.get("fade_out", 0)),
+                                         int(p.get("tezlik", 100)))
+    else:
+        raise M.MontajXato("Noma'lum amal.")
+    return out, turi, f"{NOMLAR[amal]} · Montajchi 🎬"
 
 
 async def formani_oqi(request, papka, max_fayl=6, max_mb=MAX_MB):
@@ -385,8 +394,9 @@ async def api_ai_montaj(request):
 
     navbat = kutayotganlar
     kutayotganlar += 1
-    request.app.loop.create_task(navbatda(request.app, user["id"], ish_fn, papka))
-    return web.json_response({"ok": True, "navbat": navbat})
+    ish = yangi_ish(user["id"])
+    asyncio.get_running_loop().create_task(navbatda(request.app, user["id"], ish_fn, papka, ish))
+    return web.json_response({"ok": True, "navbat": navbat, "ish": ish})
 
 
 async def api_montaj(request):
@@ -428,8 +438,69 @@ async def api_montaj(request):
         return web.json_response({"ok": False, "xato": "Yuklashda xato."})
     navbat = kutayotganlar
     kutayotganlar += 1
-    request.app.loop.create_task(ish(request.app, user["id"], maydon.get("amal"), p, fayllar, papka))
-    return web.json_response({"ok": True, "navbat": navbat})
+    ish = yangi_ish(user["id"])
+    amal = maydon.get("amal")
+    asyncio.get_running_loop().create_task(navbatda(
+        request.app, user["id"], lambda: oddiy_ish(amal, p, fayllar, papka), papka, ish))
+    return web.json_response({"ok": True, "navbat": navbat, "ish": ish})
+
+
+async def api_holat(request):
+    try:
+        d = await request.json()
+    except Exception:
+        return web.json_response({"ok": False})
+    user = tekshir_initdata(d.get("initData", ""))
+    if not user:
+        return web.json_response({"ok": False, "xato": "Ilovani Telegram bot ichidan oching."})
+    javob = {}
+    for ish in (d.get("ishlar") or [])[:100]:
+        r = ISHLAR.get(ish)
+        if not r or r["uid"] != user["id"]:
+            javob[ish] = {"holat": "nomalum"}
+            continue
+        x = {"holat": r["holat"]}
+        if r["holat"] == "tayyor":
+            x.update(f=r.get("f", ""), turi=r.get("turi"), izoh=r.get("izoh", ""),
+                     s=imzo(r["f"]) if r.get("f") else "")
+        if r["holat"] == "xato":
+            x["xato"] = r.get("xato", "")
+        javob[ish] = x
+    return web.json_response({"ok": True, "ishlar": javob})
+
+
+async def api_eshit(request):
+    """Tayyor montajni Mini App ichida tinglash/ko'rish (Telegram'dan oqim)."""
+    f, sig = request.query.get("f", ""), request.query.get("s", "")
+    if not f or not hmac.compare_digest(imzo(f), sig):
+        return web.Response(status=403)
+    s = request.app["s"]
+    d = await tg(s, "getFile", file_id=f)
+    if not d.get("ok"):
+        return web.Response(status=404, text="Fayl juda katta yoki topilmadi — chatdan tinglang.")
+    fp = d["result"]["file_path"]
+    tur = "video/mp4" if fp.lower().endswith((".mp4", ".mov")) else "audio/mpeg"
+    javob = web.StreamResponse(headers={"Content-Type": tur, "Cache-Control": "private, max-age=86400"})
+    await javob.prepare(request)
+    async with s.get(f"https://api.telegram.org/file/bot{TOKEN}/{fp}", timeout=ClientTimeout(total=600)) as r:
+        async for chunk in r.content.iter_chunked(1 << 16):
+            await javob.write(chunk)
+    await javob.write_eof()
+    return javob
+
+
+async def api_qayta(request):
+    d = await request.json()
+    user = tekshir_initdata(d.get("initData", ""))
+    f = d.get("f", "")
+    if not user or not f or not hmac.compare_digest(imzo(f), d.get("s", "")):
+        return web.json_response({"ok": False})
+    s = request.app["s"]
+    method, field = ("sendVideo", "video") if d.get("turi") == "video" else ("sendAudio", "audio")
+    r = await tg(s, method, chat_id=user["id"], **{field: f}, caption=(d.get("izoh") or "")[:1024])
+    if not r.get("ok"):
+        r = await tg(s, "sendDocument", chat_id=user["id"], document=f)
+    return web.json_response({"ok": bool(r.get("ok"))})
 
 
 async def index(request):
@@ -440,7 +511,7 @@ async def index(request):
 async def boshlash(app):
     app["s"] = ClientSession(timeout=ClientTimeout(total=60))
     # Telegram sozlamalari fonda bajariladi — port darhol ochiladi va Render deployni tugatadi
-    app["sozlash"] = asyncio.get_event_loop().create_task(telegram_sozla(app))
+    app["sozlash"] = asyncio.get_running_loop().create_task(telegram_sozla(app))
 
 
 async def telegram_sozla(app):
@@ -483,6 +554,9 @@ def main():
     app.router.add_post("/api/montaj", api_montaj)
     app.router.add_post("/api/musiqa", api_musiqa)
     app.router.add_post("/api/ai_montaj", api_ai_montaj)
+    app.router.add_post("/api/holat", api_holat)
+    app.router.add_get("/api/eshit", api_eshit)
+    app.router.add_post("/api/qayta", api_qayta)
     app.on_startup.append(boshlash)
     app.on_cleanup.append(tugatish)
     log.info("Server %s-portda ishga tushmoqda…", PORT)
