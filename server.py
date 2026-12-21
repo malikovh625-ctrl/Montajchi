@@ -1,0 +1,493 @@
+"""
+Montajchi — Telegram bot + Mini App server (Render uchun).
+
+Environment:
+  BOT_TOKEN   — @BotFather bergan token (majburiy)
+  PUBLIC_URL  — ixtiyoriy; Render'da RENDER_EXTERNAL_URL o'zi qo'yiladi
+"""
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import os
+import random
+import base64
+import shutil
+import tempfile
+import time
+from urllib.parse import parse_qsl
+
+from aiohttp import web, ClientSession, FormData, ClientTimeout
+
+import montaj as M
+
+TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+URL = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+PORT = int(os.environ.get("PORT", 10000))
+API = f"https://api.telegram.org/bot{TOKEN}"
+MAX_MB = 50                      # bitta faylning eng katta hajmi
+TG_MAX = 49 * 1024 * 1024        # Telegram bot 50 MB gacha yubora oladi
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+JAMENDO_ID = os.environ.get("JAMENDO_CLIENT_ID", "").strip()
+TG_YUKLASH_MAX = 20 * 1024 * 1024  # bot Telegram'dan 20 MB gacha fayl yuklab oladi
+MAXFIY = hashlib.sha256((TOKEN + "wh").encode()).hexdigest()[:32]
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
+log = logging.getLogger("montajchi")
+NAVBAT = asyncio.Semaphore(1)    # bepul serverda bir vaqtda bitta ish
+kutayotganlar = 0
+
+SALOM = ("🎬 <b>Montajchi</b> — audio va videolarni tez montaj qiluvchi bot!\n\n"
+         "✂️ Videoni qirqish\n🎵 Videodan MP3 ajratish\n🎶 Videoga musiqa qo'shish\n"
+         "📐 Siqish va format (9:16, 1:1, 16:9)\n🎧 Audio montaj\n\n"
+         "Boshlash uchun pastdagi <b>Montajchi</b> tugmasini bosing 👇")
+
+
+# ---------------- Telegram ----------------
+async def tg(session, method, **params):
+    async with session.post(f"{API}/{method}", json=params) as r:
+        d = await r.json()
+        if not d.get("ok"):
+            log.warning("%s: %s", method, d)
+        return d
+
+
+async def tg_fayl(session, chat_id, path, turi, caption):
+    method, field = ("sendVideo", "video") if turi == "video" else ("sendAudio", "audio")
+    form = FormData()
+    form.add_field("chat_id", str(chat_id))
+    form.add_field("caption", caption)
+    if turi == "video":
+        form.add_field("supports_streaming", "true")
+    with open(path, "rb") as f:
+        form.add_field(field, f, filename=os.path.basename(path))
+        async with session.post(f"{API}/{method}", data=form,
+                                timeout=ClientTimeout(total=600)) as r:
+            d = await r.json()
+    if not d.get("ok"):  # video bo'lib ketmasa, hujjat qilib yuboramiz
+        form = FormData()
+        form.add_field("chat_id", str(chat_id))
+        form.add_field("caption", caption)
+        with open(path, "rb") as f:
+            form.add_field("document", f, filename=os.path.basename(path))
+            async with session.post(f"{API}/sendDocument", data=form,
+                                    timeout=ClientTimeout(total=600)) as r:
+                d = await r.json()
+    return d.get("ok", False)
+
+
+def tekshir_initdata(init_data):
+    """Telegram Mini App ma'lumotini tekshiradi -> user dict yoki None."""
+    try:
+        d = dict(parse_qsl(init_data, strict_parsing=True))
+    except ValueError:
+        return None
+    h = d.pop("hash", None)
+    if not h:
+        return None
+    satr = "\n".join(f"{k}={v}" for k, v in sorted(d.items()))
+    secret = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+    if not hmac.compare_digest(hmac.new(secret, satr.encode(), hashlib.sha256).hexdigest(), h):
+        return None
+    if time.time() - int(d.get("auth_date", 0)) > 86400:
+        return None
+    return json.loads(d.get("user", "{}")) or None
+
+
+async def webhook(request):
+    if request.headers.get("X-Telegram-Bot-Api-Secret-Token") != MAXFIY:
+        return web.Response(status=403)
+    upd = await request.json()
+    msg = upd.get("message") or {}
+    chat = (msg.get("chat") or {}).get("id")
+    if chat and (msg.get("text") or "").startswith(("/start", "/yordam", "/help")):
+        if msg["chat"].get("type") == "private":
+            tugma = {"text": "🎬 Montajchini ochish", "web_app": {"url": URL + "/"}}
+        else:
+            tugma = {"text": "🎬 Montajchini ochish", "url": URL + "/"}
+        await tg(request.app["s"], "sendMessage", chat_id=chat, text=SALOM, parse_mode="HTML",
+                 reply_markup={"inline_keyboard": [[tugma]]})
+    elif chat and (msg.get("video") or msg.get("audio") or msg.get("document") or msg.get("voice")):
+        await tg(request.app["s"], "sendMessage", chat_id=chat, parse_mode="HTML",
+                 text="Faylni <b>Montajchi</b> oynasi orqali yuboring 👇 (pastdagi tugma)")
+    return web.Response(text="ok")
+
+
+# ---------------- Navbat ----------------
+async def navbatda(app, user_id, ish_fn, papka):
+    """ish_fn() -> (fayl, turi, izoh). Bitta-bitta bajariladi, natija chatga yuboriladi."""
+    global kutayotganlar
+    s = app["s"]
+    try:
+        async with NAVBAT:
+            kutayotganlar -= 1
+            out, turi, caption = await ish_fn()
+            if os.path.getsize(out) > TG_MAX:
+                raise M.MontajXato("Tayyor fayl 50 MB dan katta bo'ldi. Qisqaroq fayl yuboring.")
+            if not await tg_fayl(s, user_id, out, turi, caption):
+                raise M.MontajXato("Faylni yuborib bo'lmadi.")
+    except M.MontajXato as e:
+        await tg(s, "sendMessage", chat_id=user_id, text=f"❌ {e}")
+    except Exception:
+        log.exception("Ishda xato")
+        await tg(s, "sendMessage", chat_id=user_id, text="❌ Kutilmagan xato. Qaytadan urinib ko'ring.")
+    finally:
+        shutil.rmtree(papka, ignore_errors=True)
+
+
+# ---------------- Montaj ishi ----------------
+NOMLAR = {"qirqish": "✂️ Qirqildi", "mp3": "🎵 MP3 tayyor", "musiqa": "🎶 Musiqa qo'shildi",
+          "format": "📐 Format tayyor", "audio": "🎧 Audio montaj tayyor"}
+
+
+async def ish(app, user_id, amal, p, fayllar, papka):
+    global kutayotganlar
+    s = app["s"]
+    try:
+        async with NAVBAT:
+            kutayotganlar -= 1
+            if amal == "qirqish":
+                out, turi = await M.qirqish(fayllar[0], papka, p.get("boshi"), p.get("oxiri"))
+            elif amal == "mp3":
+                out, turi = await M.mp3(fayllar[0], papka, p.get("sifat", "192"))
+            elif amal == "musiqa":
+                if len(fayllar) < 2:
+                    raise M.MontajXato("Video va musiqa faylini tanlang.")
+                out, turi = await M.musiqa(fayllar[0], fayllar[1], papka, p.get("rejim", "aralash"),
+                                           int(p.get("musiqa", 60)), int(p.get("asl", 100)))
+            elif amal == "format":
+                out, turi = await M.format_siqish(fayllar[0], papka, p.get("nisbat", "asl"),
+                                                  p.get("joylash", "kesish"), p.get("sifat", "orta"))
+            elif amal == "audio":
+                out, turi = await M.audio_montaj(fayllar, papka, int(p.get("baland", 100)),
+                                                 float(p.get("fade_in", 0)), float(p.get("fade_out", 0)),
+                                                 int(p.get("tezlik", 100)))
+            else:
+                raise M.MontajXato("Noma'lum amal.")
+            hajm = os.path.getsize(out)
+            if hajm > TG_MAX:
+                raise M.MontajXato(f"Tayyor fayl {hajm // 1048576} MB bo'ldi. Telegram bot 50 MB "
+                                   "gacha yubora oladi. Qisqaroq qism yoki «Siqish»ni tanlang.")
+            ok = await tg_fayl(s, user_id, out, turi, f"{NOMLAR[amal]} · Montajchi 🎬")
+            if not ok:
+                raise M.MontajXato("Faylni yuborib bo'lmadi.")
+    except M.MontajXato as e:
+        await tg(s, "sendMessage", chat_id=user_id, text=f"❌ {e}")
+    except Exception:
+        log.exception("Ishda xato")
+        await tg(s, "sendMessage", chat_id=user_id, text="❌ Kutilmagan xato. Qaytadan urinib ko'ring.")
+    finally:
+        shutil.rmtree(papka, ignore_errors=True)
+
+
+async def formani_oqi(request, papka, max_fayl=6, max_mb=MAX_MB):
+    """multipart: fayllar papkaga yoziladi -> (fayllar[(path, asl_nom)], maydonlar, user)"""
+    fayllar, maydon = [], {}
+    reader = await request.multipart()
+    async for part in reader:
+        if part.filename:
+            if len(fayllar) >= max_fayl:
+                raise web.HTTPBadRequest(text=f"Ko'pi bilan {max_fayl} ta fayl.")
+            ext = os.path.splitext(part.filename)[1][:6] or ".bin"
+            path = os.path.join(papka, f"in{len(fayllar)}{ext}")
+            hajm = 0
+            with open(path, "wb") as f:
+                while chunk := await part.read_chunk(1 << 16):
+                    hajm += len(chunk)
+                    if hajm > max_mb * 1048576:
+                        raise web.HTTPBadRequest(text=f"«{part.filename}» {max_mb} MB dan katta.")
+                    f.write(chunk)
+            fayllar.append((path, part.filename))
+        else:
+            maydon[part.name] = (await part.text())[:200000]
+    user = tekshir_initdata(maydon.get("initData", ""))
+    if not user:
+        raise web.HTTPUnauthorized(text="Ilovani Telegram bot ichidan oching.")
+    return fayllar, maydon, user
+
+
+def xato_javob(e):
+    if isinstance(e, web.HTTPException):
+        return web.json_response({"ok": False, "xato": e.text})
+    log.exception("So'rovda xato")
+    return web.json_response({"ok": False, "xato": "Yuklashda xato."})
+
+
+# ---------------- Fon musiqalarim (fayllar Telegram'da saqlanadi) ----------------
+async def api_musiqa(request):
+    papka = tempfile.mkdtemp(prefix="mm_")
+    try:
+        fayllar, maydon, user = await formani_oqi(request, papka, max_fayl=20, max_mb=20)
+        if not fayllar:
+            raise web.HTTPBadRequest(text="Musiqa tanlanmadi.")
+        s, natija = request.app["s"], []
+        for path, nom in fayllar:
+            m = await M.malumot(path)
+            if not m["audio"]:
+                natija.append({"xato": f"«{nom}» audio emas"})
+                continue
+            d = await tg_saqla(s, user["id"], path, nom)
+            if d:
+                d["d"] = round(m["dur"])
+                natija.append(d)
+            else:
+                natija.append({"xato": f"«{nom}» saqlanmadi"})
+        return web.json_response({"ok": True, "musiqalar": natija})
+    except Exception as e:
+        return xato_javob(e)
+    finally:
+        shutil.rmtree(papka, ignore_errors=True)
+
+
+async def tg_saqla(s, chat_id, path, nom):
+    """Faylni foydalanuvchi chatiga yuborib file_id oladi, xabarni o'chiradi (chat toza qoladi)."""
+    for method, field in (("sendAudio", "audio"), ("sendDocument", "document")):
+        form = FormData()
+        form.add_field("chat_id", str(chat_id))
+        form.add_field("disable_notification", "true")
+        if field == "audio":
+            form.add_field("title", os.path.splitext(nom)[0][:60])
+        with open(path, "rb") as f:
+            form.add_field(field, f, filename=nom)
+            async with s.post(f"{API}/{method}", data=form, timeout=ClientTimeout(total=300)) as r:
+                d = await r.json()
+        if d.get("ok"):
+            msg = d["result"]
+            obj = msg.get("audio") or msg.get("document") or msg.get("voice") or {}
+            if obj.get("file_id"):
+                await tg(s, "deleteMessage", chat_id=chat_id, message_id=msg["message_id"])
+                return {"f": obj["file_id"], "n": os.path.splitext(nom)[0][:60]}
+    return None
+
+
+async def tg_yukla(s, file_id, papka, nom):
+    d = await tg(s, "getFile", file_id=file_id)
+    if not d.get("ok"):
+        raise M.MontajXato("Fon musiqani Telegram'dan olib bo'lmadi. Uni qayta yuklang.")
+    fp = d["result"]["file_path"]
+    path = os.path.join(papka, nom + (os.path.splitext(fp)[1] or ".mp3"))
+    async with s.get(f"https://api.telegram.org/file/bot{TOKEN}/{fp}",
+                     timeout=ClientTimeout(total=300)) as r:
+        if r.status != 200:
+            raise M.MontajXato("Fon musiqani yuklab bo'lmadi.")
+        with open(path, "wb") as f:
+            async for chunk in r.content.iter_chunked(1 << 16):
+                f.write(chunk)
+    return path
+
+
+# ---------------- AI: nutqni tushunib 3 qismga ajratish ----------------
+PROMPT = """You are a professional audio editor for spoken greetings (usually in Uzbek).
+Listen to the recording: understand the WORDS and feel the INTONATION.
+Split it into exactly 3 consecutive parts:
+ 1) Introduction — the greeting ("Assalomu alaykum" etc.) and the speaker introducing themselves / whom they greet.
+ 2) Part two — the first main block: congratulation words or a poem.
+ 3) Part three — the next block (a poem or closing wishes) that differs from part two in words and tone.
+Boundaries MUST be placed inside one of these detected pauses (seconds, start-end):
+{pauzalar}
+Total duration: {dur:.1f} s.
+Answer with JSON only:
+{{"t1": <end of part 1, seconds>, "t2": <end of part 2, seconds>,
+  "izoh": "<very short Uzbek description: 1-qism ..., 2-qism ..., 3-qism ...>"}}"""
+
+
+def gemini_chegara_fn(s):
+    if not GEMINI_KEY:
+        return None
+
+    async def fn(path, dur, pz):
+        kichik = path + ".ai.mp3"
+        await M.ishga(["-i", path, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", kichik], timeout=300)
+        with open(kichik, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+        royxat = "\n".join(f" - {a:.2f}-{b:.2f}" for a, b in pz[:150]) or " (no clear pauses)"
+        body = {"contents": [{"parts": [
+                    {"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+                    {"text": PROMPT.format(pauzalar=royxat, dur=dur)}]}],
+                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}
+        url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+               f"{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}")
+        async with s.post(url, json=body, timeout=ClientTimeout(total=180)) as r:
+            d = await r.json()
+        if "candidates" not in d:
+            log.warning("Gemini javobi: %s", str(d)[:300])
+            return None
+        matn = d["candidates"][0]["content"]["parts"][0]["text"]
+        j = json.loads(matn[matn.find("{"):matn.rfind("}") + 1])
+        return float(j["t1"]), float(j["t2"]), str(j.get("izoh", ""))[:300]
+    return fn
+
+
+async def jamendo_qoshiq(s, papka):
+    """Litsenziyali (Creative Commons) bayram qo'shig'i — JAMENDO_CLIENT_ID bo'lsa."""
+    if not JAMENDO_ID:
+        return None, None
+    url = ("https://api.jamendo.com/v3.0/tracks/?format=json&limit=30&audiodownload_allowed=true"
+           f"&tags=happy+celebration&order=popularity_total&client_id={JAMENDO_ID}")
+    try:
+        async with s.get(url) as r:
+            d = await r.json()
+        t = random.choice(d.get("results") or [None])
+        if not t:
+            return None, None
+        path = os.path.join(papka, "qoshiq_jamendo.mp3")
+        async with s.get(t.get("audiodownload") or t["audio"], timeout=ClientTimeout(total=300)) as r:
+            with open(path, "wb") as f:
+                async for chunk in r.content.iter_chunked(1 << 16):
+                    f.write(chunk)
+        return path, f"{t['name']} — {t['artist_name']} (Jamendo, CC)"
+    except Exception:
+        log.exception("Jamendo")
+        return None, None
+
+
+async def api_ai_montaj(request):
+    global kutayotganlar
+    papka = tempfile.mkdtemp(prefix="ai_")
+    try:
+        fayllar, maydon, user = await formani_oqi(request, papka, max_fayl=1)
+        if not fayllar:
+            raise web.HTTPBadRequest(text="Avval «Audio yuklash» orqali ovozni yuklang.")
+        p = json.loads(maydon.get("params") or "{}")
+        fonlar = [x for x in p.get("fonlar", []) if isinstance(x, dict) and x.get("f")][:500]
+        qoshiqlar = [x for x in p.get("qoshiqlar", []) if isinstance(x, dict) and x.get("f")][:500]
+        if not fonlar:
+            raise web.HTTPBadRequest(text="«Mening profilim → Fon musiqalarim» bo'limiga kamida 1 ta fon musiqa yuklang.")
+    except Exception as e:
+        shutil.rmtree(papka, ignore_errors=True)
+        return xato_javob(e)
+
+    tanlov = random.sample(fonlar, 3) if len(fonlar) >= 3 else fonlar
+    qoshiq_tanlov = random.choice(qoshiqlar) if (p.get("qoshiq", True) and qoshiqlar) else None
+    s, ovoz = request.app["s"], fayllar[0][0]
+
+    async def ish_fn():
+        paths = [await tg_yukla(s, x["f"], papka, f"fon{i}") for i, x in enumerate(tanlov)]
+        q_path, q_nom = None, None
+        if qoshiq_tanlov:
+            q_path, q_nom = await tg_yukla(s, qoshiq_tanlov["f"], papka, "qoshiq"), qoshiq_tanlov.get("n", "Qo'shiq")
+        elif p.get("qoshiq", True):
+            q_path, q_nom = await jamendo_qoshiq(s, papka)
+        out, info = await M.ai_tabrik(ovoz, paths, q_path, papka, gemini_chegara_fn(s))
+        nomlar = [x.get("n", "Musiqa") for x in (tanlov * 3)[:3]]
+        L, v = 2.0, M.vaqt_yoz
+        caption = ("🤖 AI tabrik montaji tayyor!\n\n"
+                   f"1️⃣ Tanishuv  {v(0)}–{v(info['t1'] + L)} · 🎵 {nomlar[0]}\n"
+                   f"2️⃣ Tabrik  {v(info['t1'] + L)}–{v(info['t2'] + L)} · 🎵 {nomlar[1]}\n"
+                   f"3️⃣ Davomi  {v(info['t2'] + L)}–{v(info['dur'] + L)} · 🎵 {nomlar[2]}\n")
+        caption += f"🎤 Oxirida qo'shiq: {q_nom}\n" if q_path else ""
+        caption += ("\n🧠 " + info["izoh"]) if info["usul"] == "ai" and info["izoh"] else \
+                   ("\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi" if info["usul"] != "ai" else "")
+        return out, "audio", caption[:1024]
+
+    navbat = kutayotganlar
+    kutayotganlar += 1
+    request.app.loop.create_task(navbatda(request.app, user["id"], ish_fn, papka))
+    return web.json_response({"ok": True, "navbat": navbat})
+
+
+async def api_montaj(request):
+    global kutayotganlar
+    papka = tempfile.mkdtemp(prefix="mj_")
+    fayllar, maydon = [], {}
+    try:
+        reader = await request.multipart()
+        async for part in reader:
+            if part.filename:
+                if len(fayllar) >= 6:
+                    raise web.HTTPBadRequest(text="Ko'pi bilan 6 ta fayl.")
+                ext = os.path.splitext(part.filename)[1][:6] or ".bin"
+                path = os.path.join(papka, f"in{len(fayllar)}{ext}")
+                hajm = 0
+                with open(path, "wb") as f:
+                    while chunk := await part.read_chunk(1 << 16):
+                        hajm += len(chunk)
+                        if hajm > MAX_MB * 1048576:
+                            raise web.HTTPRequestEntityTooLarge(max_size=MAX_MB * 1048576,
+                                                                actual_size=hajm)
+                        f.write(chunk)
+                fayllar.append(path)
+            else:
+                maydon[part.name] = (await part.text())[:5000]
+        user = tekshir_initdata(maydon.get("initData", ""))
+        if not user:
+            raise web.HTTPUnauthorized(text="Ilovani Telegram bot ichidan oching.")
+        if not fayllar:
+            raise web.HTTPBadRequest(text="Fayl tanlanmadi.")
+        p = json.loads(maydon.get("params") or "{}")
+    except Exception as e:
+        shutil.rmtree(papka, ignore_errors=True)
+        if isinstance(e, web.HTTPRequestEntityTooLarge):
+            return web.json_response({"ok": False, "xato": f"Fayl {MAX_MB} MB dan katta."})
+        if isinstance(e, web.HTTPException):
+            return web.json_response({"ok": False, "xato": e.text})
+        log.exception("Yuklashda xato")
+        return web.json_response({"ok": False, "xato": "Yuklashda xato."})
+    navbat = kutayotganlar
+    kutayotganlar += 1
+    request.app.loop.create_task(ish(request.app, user["id"], maydon.get("amal"), p, fayllar, papka))
+    return web.json_response({"ok": True, "navbat": navbat})
+
+
+async def index(request):
+    return web.FileResponse(os.path.join(HERE, "index.html"),
+                            headers={"Cache-Control": "no-cache"})
+
+
+async def boshlash(app):
+    app["s"] = ClientSession(timeout=ClientTimeout(total=60))
+    # Telegram sozlamalari fonda bajariladi — port darhol ochiladi va Render deployni tugatadi
+    app["sozlash"] = asyncio.get_event_loop().create_task(telegram_sozla(app))
+
+
+async def telegram_sozla(app):
+    await asyncio.sleep(1)
+    if not URL:
+        log.warning("PUBLIC_URL topilmadi — webhook o'rnatilmadi")
+        return
+    s = app["s"]
+    try:
+        await _telegram_sozla(s)
+    except Exception:
+        log.exception("Telegram sozlashda xato")
+
+
+async def _telegram_sozla(s):
+    await tg(s, "setWebhook", url=URL + "/tg", secret_token=MAXFIY,
+             allowed_updates=["message"], drop_pending_updates=True)
+    await tg(s, "setChatMenuButton",
+             menu_button={"type": "web_app", "text": "Montajchi", "web_app": {"url": URL + "/"}})
+    await tg(s, "setMyCommands", commands=[{"command": "start", "description": "Montajchini ochish"}])
+    await tg(s, "setMyDescription", description=(
+        "🎬 Montajchi — videoni qirqish, MP3 ajratish, musiqa qo'shish, format (9:16) "
+        "va audio montaj. Boshlash uchun START ni bosing."))
+    await tg(s, "setMyShortDescription", short_description="Audio va videolarni tez montaj qiluvchi bot")
+    log.info("✅ Montajchi tayyor: %s", URL)
+
+
+async def tugatish(app):
+    await app["s"].close()
+
+
+def main():
+    if not TOKEN:
+        raise SystemExit("❗ BOT_TOKEN qo'yilmagan (Render → Environment).")
+    log.info("ffmpeg: %s | AI: %s | Jamendo: %s", M.FFMPEG,
+             GEMINI_MODEL if GEMINI_KEY else "yo'q (pauza usuli)", "bor" if JAMENDO_ID else "yo'q")
+    app = web.Application(client_max_size=(MAX_MB * 3 + 5) * 1048576)
+    app.router.add_get("/", index)
+    app.router.add_post("/tg", webhook)
+    app.router.add_post("/api/montaj", api_montaj)
+    app.router.add_post("/api/musiqa", api_musiqa)
+    app.router.add_post("/api/ai_montaj", api_ai_montaj)
+    app.on_startup.append(boshlash)
+    app.on_cleanup.append(tugatish)
+    log.info("Server %s-portda ishga tushmoqda…", PORT)
+    web.run_app(app, host="0.0.0.0", port=PORT, print=None)
+
+
+if __name__ == "__main__":
+    main()
