@@ -291,10 +291,17 @@
     background:rgba(255,255,255,.05);border:1.3px solid var(--chiziq);color:var(--matn);min-height:40px}
   .ak-tug button span{font-size:14px}
   .ak-tug .ak-asos{background:linear-gradient(135deg,#6f5cff,#c45cff);border:none}
+  .ak-tug .ak-video{grid-column:1/-1;order:5;background:linear-gradient(110deg,rgba(79,200,255,.18),rgba(192,108,255,.22));border-color:rgba(150,140,255,.45)}
   .ak-tug .ak-och{color:#ff8fa3;border-color:rgba(255,100,130,.35)}
   .ak-nom{display:flex;gap:6px}
   .ak-nom input{flex:1;min-width:0;background:rgba(255,255,255,.07);border:1.5px solid #c06cff;border-radius:10px;color:var(--matn);padding:8px 10px;font-size:15px;font-family:inherit}
   .ak-nom button{width:40px;border-radius:10px;border:none;background:linear-gradient(135deg,#3ccf8e,#4fc8ff);color:#fff;font-weight:800;font-size:17px}
+  .qr2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .qr2 .qr{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px 8px;margin:0;text-align:center;min-height:92px;position:relative}
+  .qr2 .qr b{font-size:15px}
+  .qr2 .qr .qr-b{position:absolute;top:8px;right:10px;font-size:15px;width:auto;height:auto;border:none}
+  .qr2 .qr:not(.tan) .qr-b::before{content:"";display:block;width:16px;height:16px;border-radius:50%;border:2px solid var(--chiziq)}
+  #qr-yuklash.ochiq{margin-top:10px}
 </style>
 </head>
 <body>
@@ -504,19 +511,13 @@
 
   <div class="karta">
     <div class="yorliq">2. Oxiridagi qo'shiq</div>
-    <div class="qr" data-r="avto"><span class="qr-b">✅</span><div><b>🤖 Avto qo'shiq</b><small>Sun'iy intellekt tabrikni tinglab, kimga atalganini (ona, dada, do'st…) tushunadi va bot bazasidan eng mos qo'shiqni qo'yadi</small></div></div>
-    <div class="qr" data-r="tanlash"><span class="qr-b"></span><div><b>🔍 Qo'shiq tanlash</b><small>Qo'shiqchi yoki qo'shiq nomi bo'yicha izlang</small></div></div>
-    <div class="qr-ich" id="qr-tanlash">
-      <div class="qidiruv"><span>🔎</span><input type="text" id="q-izla" placeholder="Qo'shiqchi yoki qo'shiq nomi…"><button id="q-izla-b">Izlash</button></div>
-      <div id="q-natija"></div>
+    <div class="qr2">
+      <div class="qr" data-r="avto"><span class="qr-b">✅</span><b>🤖 Avto qo'shiq</b></div>
+      <div class="qr" data-r="yuklash"><span class="qr-b"></span><b>📱 Qo'shiq yuklash</b></div>
     </div>
-    <div class="qr" data-r="yuklash"><span class="qr-b"></span><div><b>⬇️ Qo'shiq yuklash</b><small>Qo'shiq havolasini qo'ying yoki fayldan yuklang</small></div></div>
-    <div class="qr-ich" id="qr-yuklash">
-      <div class="qidiruv"><span>🔗</span><input type="text" id="q-havola" placeholder="Qo'shiq havolasi (mp3, m4a)…"><button id="q-havola-b">Yuklash</button></div>
-      <div class="yoki"><i></i>yoki<i></i></div>
-      <label class="pill"><input type="file" accept="audio/*" id="q-fayl"><span class="pill-i">📱</span>Telefondan qo'shiq tanlash</label>
-      <div id="q-yuklangan"></div>
-    </div>
+    <input type="file" accept="audio/*" id="q-fayl" style="display:none">
+    <div class="qr-ich" id="qr-yuklash"><div id="q-yuklangan"></div></div>
+    <div id="qr-tanlash" style="display:none"><input id="q-izla"><button id="q-izla-b"></button><div id="q-natija"></div><input id="q-havola"><button id="q-havola-b"></button></div>
   </div>
 
   <p class="izoh" id="ai-mus" style="margin:-4px 0 12px"></p>
@@ -1083,6 +1084,9 @@ function audioKarta(x) {
     });
   }
   tg2('✏️', 'Nomini o\'zgartirish', () => nomlash(w, x));
+  if (tayyor && x.f) tg2('🎬', 'Video yasash', () => {
+    ssYangi(); ssAudio = { f: x.f, s: x.s, name: toza(x.n), i: x.i, dur }; ota.slaydshou = 'tayyorlar'; ochish('slaydshou');
+  }, 'ak-video');
   tg2('🗑', "O'chirish", () => { if (confirm("Ro'yxatdan o'chirilsinmi?")) { if (pleerKim === x.i) { pleer.pause(); pleerKim = ''; } tyOchir(x.i); } }, 'ak-och');
   w.appendChild(tug);
   setTimeout(ijroBelgila);
@@ -1412,12 +1416,13 @@ let qoshiqRejim = 'avto', tanlanganQoshiq = null;
 function qrChiz() {
   $$('#aiMontaj .qr').forEach(q => { const t = q.dataset.r === qoshiqRejim; q.classList.toggle('tan', t); q.querySelector('.qr-b').textContent = t ? '✅' : ''; });
   $('#qr-tanlash').classList.toggle('ochiq', qoshiqRejim === 'tanlash');
-  $('#qr-yuklash').classList.toggle('ochiq', qoshiqRejim === 'yuklash');
+  $('#qr-yuklash').classList.toggle('ochiq', qoshiqRejim === 'yuklash' && !!$('#q-yuklangan').innerHTML);
 }
 $$('#aiMontaj .qr').forEach(q => q.onclick = () => {
+  if (q.dataset.r === 'yuklash' && qoshiqRejim === 'yuklash') return $('#q-fayl').click();
   if (qoshiqRejim !== q.dataset.r) tanlanganQoshiq = null;
   qoshiqRejim = q.dataset.r; qrChiz(); $('#q-natija').querySelectorAll('.qn').forEach(n => n.classList.remove('tan'));
-  if (qoshiqRejim === 'yuklash') $('#q-yuklangan').innerHTML = '';
+  if (qoshiqRejim === 'yuklash' && !tanlanganQoshiq) { $('#q-yuklangan').innerHTML = ''; $('#q-fayl').click(); }
 });
 qrChiz();
 function qatorQoshiq(x) {
@@ -1457,14 +1462,14 @@ function yuklanganKorsat(x) {
   tanlanganQoshiq = { f: x.f, s: x.s, nom: (x.ijrochi ? x.ijrochi + ' — ' : '') + x.nom };
   const joy = $('#q-yuklangan'); joy.innerHTML = '';
   const el = qatorQoshiq(Object.assign({}, x, { manba: 'baza' })); el.classList.add('tan'); el.querySelector('i').textContent = '✅ Tanlandi';
-  joy.appendChild(el);
+  joy.appendChild(el); qrChiz();
   $('#q-havola').value = (x.ijrochi ? x.ijrochi + ' — ' : '') + x.nom;
 }
 $('#q-havola-b').onclick = () => {
   const url = $('#q-havola').value.trim(); ogoh('aiMontaj', '');
   if (!/^https?:\/\//i.test(url)) return ogoh('aiMontaj', "Qo'shiq havolasini qo'ying (https:// bilan boshlanadi).");
   if (!tg || !tg.initData) return ogoh('aiMontaj', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
-  $('#q-yuklangan').innerHTML = '<p class="izoh"><span class="aylana"></span>Qo\'shiq yuklanmoqda…</p>';
+  $('#q-yuklangan').innerHTML = '<p class="izoh"><span class="aylana"></span>Qo\'shiq yuklanmoqda…</p>'; qrChiz();
   fetch('/api/qoshiq/havola', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: tg.initData, url }) })
     .then(x => x.json()).then(d => { if (d.ok) yuklanganKorsat(d.qoshiq); else { $('#q-yuklangan').innerHTML = ''; ogoh('aiMontaj', '❌ ' + d.xato); } })
     .catch(() => { $('#q-yuklangan').innerHTML = ''; ogoh('aiMontaj', '❌ Internet aloqasi uzildi.'); });
@@ -1473,7 +1478,7 @@ $('#q-fayl').onchange = () => {
   const f = $('#q-fayl').files[0]; $('#q-fayl').value = ''; ogoh('aiMontaj', ''); if (!f) return;
   if (f.size > 20 * 1048576) return ogoh('aiMontaj', "Qo'shiq 20 MB dan katta.");
   if (!tg || !tg.initData) return ogoh('aiMontaj', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
-  $('#q-yuklangan').innerHTML = '<p class="izoh"><span class="aylana"></span>Qo\'shiq yuklanmoqda…</p>';
+  $('#q-yuklangan').innerHTML = '<p class="izoh"><span class="aylana"></span>Qo\'shiq yuklanmoqda…</p>'; qrChiz();
   const fd = new FormData(); fd.append('initData', tg.initData); fd.append('fayl', f, f.name);
   fetch('/api/qoshiq/fayl', { method: 'POST', body: fd }).then(x => x.json())
     .then(d => { if (d.ok) yuklanganKorsat(d.qoshiq); else { $('#q-yuklangan').innerHTML = ''; ogoh('aiMontaj', '❌ ' + d.xato); } })
