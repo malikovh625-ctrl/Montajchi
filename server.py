@@ -199,6 +199,7 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
             rec["holat"] = "ishlanmoqda"
             rec.setdefault("foiz", 2)
             out, turi, caption = await ish_fn()
+            rec["mb"] = round(os.path.getsize(out) / 1048576, 1)
             katta = None
             if os.path.getsize(out) > TG_MAX:
                 # to'liq sifatli faylni saqlab, havola beramiz; chatga 50 MB ga sig'adigan nusxa
@@ -1055,7 +1056,7 @@ async def api_holat(request):
         x = {"holat": r["holat"], "foiz": r.get("foiz", 0), "bosqich": r.get("bosqich", "")}
         if r["holat"] == "tayyor":
             x.update(f=r.get("f", ""), turi=r.get("turi"), izoh=r.get("izoh", ""),
-                     s=imzo(r["f"]) if r.get("f") else "", manba=r.get("manba"))
+                     s=imzo(r["f"]) if r.get("f") else "", manba=r.get("manba"), mb=r.get("mb"))
             if r.get("katta"):
                 x.update(katta=f"/yukla/{r['katta']}", katta_mb=r.get("katta_mb"))
         if r["holat"] == "xato":
@@ -1092,6 +1093,25 @@ async def api_eshit(request):
             await javob.write(chunk)
     await javob.write_eof()
     return javob
+
+
+async def api_hajm(request):
+    """Eski tayyor fayllar hajmini (MB) Telegram'dan bilish."""
+    try:
+        d = await request.json()
+    except Exception:
+        return web.json_response({"ok": False})
+    if not tekshir_initdata(d.get("initData", "")):
+        return web.json_response({"ok": False})
+    javob = {}
+    s = request.app["s"]
+    for x in (d.get("fayllar") or [])[:20]:
+        f, sig = x.get("f", ""), x.get("s", "")
+        if not f or not hmac.compare_digest(imzo(f), sig):
+            continue
+        r = await tg(s, "getFile", file_id=f)
+        javob[f] = round(r["result"].get("file_size", 0) / 1048576, 1) if r.get("ok") else -1
+    return web.json_response({"ok": True, "hajm": javob})
 
 
 async def api_qayta(request):
@@ -1206,6 +1226,7 @@ def main():
     app.router.add_post("/api/qoshiq/royxat", api_qoshiq_royxat)
     app.router.add_get("/api/eshit", api_eshit)
     app.router.add_post("/api/qayta", api_qayta)
+    app.router.add_post("/api/hajm", api_hajm)
     app.router.add_get("/yukla/{nom}", yukla_katta)
     app.on_startup.append(boshlash)
     app.on_cleanup.append(tugatish)

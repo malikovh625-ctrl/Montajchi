@@ -268,6 +268,33 @@
   .ss-qosh-i{width:44px;height:44px;border-radius:14px;flex:none;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700;
     background:linear-gradient(135deg,#4fc8ff,#6f5cff);box-shadow:0 0 14px rgba(80,160,255,.4)}
   .ss-qosh span:last-child{font-weight:700;font-size:15.5px}.ss-qosh small{display:block;font-weight:500;font-size:12.5px;color:var(--xira);margin-top:2px}
+  .ak-wrap{background:var(--karta);border:1.5px solid var(--chiziq);border-radius:20px;padding:12px;margin-bottom:12px}
+  .ak{display:flex;align-items:center;gap:12px}
+  .ak-mat{flex:1;min-width:0}
+  .ak-mat b{display:block;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ak-mat small{color:var(--xira);font-size:12.5px}
+  .ak-mb{flex:none;font-size:12px;font-weight:700;color:#9fd8ff;background:rgba(79,200,255,.12);border:1px solid rgba(79,200,255,.3);padding:4px 9px;border-radius:999px}
+  .ak-ikon,.ss-m-i,.ss-tan-i{position:relative;cursor:pointer;transition:transform .15s}
+  .ak-ikon{width:48px;height:48px;border-radius:14px;flex:none;display:flex;align-items:center;justify-content:center;font-size:23px;
+    background:linear-gradient(135deg,rgba(192,108,255,.45),rgba(79,200,255,.4))}
+  [data-pk]:active{transform:scale(.92)}
+  [data-pk].ijroda{background:linear-gradient(135deg,#6f5cff,#c45cff)!important;box-shadow:0 0 0 3px rgba(192,108,255,.3),0 0 18px rgba(192,108,255,.6)}
+  .ak-tug [data-pk].ijroda{box-shadow:none}
+  [data-pk].ijroda::after{content:"";position:absolute;inset:-5px;border-radius:inherit;border:2px solid rgba(192,108,255,.5);animation:puls 1.4s infinite}
+  .ak-tug [data-pk].ijroda::after{display:none}
+  @keyframes puls{0%{opacity:1;transform:scale(.95)}100%{opacity:0;transform:scale(1.15)}}
+  .ak-bar,.ss-bar{height:4px;margin:10px 0 0}
+  .ss-bar{position:absolute;left:12px;right:12px;bottom:5px;margin:0;height:3px}
+  .ss-m{position:relative}
+  .ak-tug{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+  .ak-tug button{display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 6px;border-radius:12px;font-size:13px;font-weight:700;
+    background:rgba(255,255,255,.05);border:1.3px solid var(--chiziq);color:var(--matn);min-height:40px}
+  .ak-tug button span{font-size:14px}
+  .ak-tug .ak-asos{background:linear-gradient(135deg,#6f5cff,#c45cff);border:none}
+  .ak-tug .ak-och{color:#ff8fa3;border-color:rgba(255,100,130,.35)}
+  .ak-nom{display:flex;gap:6px}
+  .ak-nom input{flex:1;min-width:0;background:rgba(255,255,255,.07);border:1.5px solid #c06cff;border-radius:10px;color:var(--matn);padding:8px 10px;font-size:15px;font-family:inherit}
+  .ak-nom button{width:40px;border-radius:10px;border:none;background:linear-gradient(135deg,#3ccf8e,#4fc8ff);color:#fff;font-weight:800;font-size:17px}
 </style>
 </head>
 <body>
@@ -620,6 +647,7 @@ const ota = { slaydshou: 'videoMenyu', tayyorlar: 'audioMenyu', musiqalarim: 'pr
 let joriy = 'bosh';
 
 function ochish(id) {
+  if (typeof pleer !== 'undefined' && !pleer.paused) pleer.pause();
   $$('.ekran').forEach(e => e.classList.toggle('faol', e.id === id));
   joriy = id; window.scrollTo(0, 0);
   if (id === 'profil') profilChiz();
@@ -958,7 +986,7 @@ function tekshir() {
       let ozg = false;
       kut.forEach(x => {
         const r = d.ishlar[x.i]; if (!r) return;
-        if (r.holat === 'tayyor') { Object.assign(x, { h: (r.f || r.katta) ? 'tayyor' : 'chat', f: r.f, s: r.s, turi: r.turi, c: r.izoh, katta: r.katta || '', kmb: r.katta_mb || 0 });
+        if (r.holat === 'tayyor') { Object.assign(x, { h: (r.f || r.katta) ? 'tayyor' : 'chat', f: r.f, s: r.s, turi: r.turi, c: r.izoh, katta: r.katta || '', kmb: r.katta_mb || 0, hj: r.katta_mb || r.mb || 0 });
           if (r.manba) { const m = r.manba; x.mbr = m.rasmlar || []; x.mb = { ovoz: m.ovoz, audio: m.audio, nisbat: m.nisbat, uslub: m.uslub, mavzu: m.mavzu, rn: (m.rasmlar || []).length }; }
           tySaqla(x); ozg = true;
           if (joriy === 'tayyor') { $('#tayyor-matn').textContent = '✅ Montaj tayyor! Uni chatda yoki «Tayyor montajlar»da tinglashingiz mumkin.'; tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } }
@@ -979,36 +1007,94 @@ function tyChiz() {
     : "<p class='izoh'>Hali montaj yo'q. «Montaj qilish» orqali birinchi tabrikni tayyorlang.</p>"; return; }
   r.innerHTML = '';
   if (video) { list.forEach(x => r.appendChild(videoKarta(x))); return; }
-  list.forEach(x => {
-    const el = document.createElement('div'); el.className = 'ty';
-    const sana = new Date(x.v), belgi = { tayyor: ['b-tayyor', '✅ Tayyor'], kut: ['b-kut', '<span class="aylana"></span>Tayyorlanmoqda'],
-      xato: ['b-xato', '❌ Xato'], chat: ['b-chat', '📩 Chatda'] }[x.h] || ['b-chat', ''];
-    el.innerHTML = `<div class="ty-bosh"><b></b><span class="belgi ${belgi[0]}">${belgi[1]}</span></div>
-      <div class="ty-bosh" style="margin-top:4px"><small>${sana.toLocaleDateString('uz')} ${sana.toTimeString().slice(0, 5)}</small></div>
-      <pre></pre><div class="joy"></div><div class="ty-tug"></div>`;
-    el.querySelector('b').textContent = (NOMI[x.a] || '🎬 Montaj') + (x.n ? ' · ' + x.n : '');
-    el.querySelector('pre').textContent = x.h === 'kut' ? 'Tayyor bo\'lishi bilan shu yerda va chatda paydo bo\'ladi…' : (x.c || '');
-    const tug = el.querySelector('.ty-tug'); tug.style.flexWrap = 'wrap';
-    const tugma = (matn, fn, cls, keng) => { const b = document.createElement('button'); b.textContent = matn; if (cls) b.className = cls;
-      if (keng) b.style.flex = '1 1 100%'; b.onclick = () => fn(b); tug.appendChild(b); return b; };
-    if (x.h === 'tayyor' && (x.f || x.katta)) {
-      const vid = turiOl(x) === 'video';
-      tugma(vid ? "▶ Ko'rish" : '▶ Tinglash', b => {
-        const joy = el.querySelector('.joy'); joy.innerHTML = '';
-        const m = document.createElement(vid ? 'video' : 'audio');
-        m.controls = true; m.playsInline = true; m.src = x.katta ? location.origin + x.katta : eshitUrl(x.f, x.s); joy.appendChild(m); m.play().catch(() => {});
-        b.remove();
-      }, 'asos');
-      tugma(x.katta ? `💾 Saqlash (${Math.round(x.kmb)} MB)` : '💾 Saqlash', b => yuklabOl(x, b));
-      if ((x.a === 'aiMontaj' && x.mb && x.mb.ovoz) || (x.a === 'slaydshou' && x.mb && x.mb.audio)) tugma("✏️ O'zgartirish", () => ozgartir(x));
-      if (x.f) tugma('📩 Chatga', b => fetch('/api/qayta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, turi: x.turi, izoh: x.c }) })
-        .then(r => r.json()).then(d => { b.textContent = d.ok ? '✔ Yuborildi' : '❌ Bo\'lmadi'; }));
-      if (!vid) tugma('🎬 Video qilish', () => { ssYangi(); ssAudio = { f: x.f, s: x.s, name: x.n || 'Tayyor montaj', i: x.i }; ota.slaydshou = 'tayyorlar'; ochish('slaydshou'); }, 'asos', true);
-    }
-    const och = tugma('🗑', () => { if (confirm("Ro'yxatdan o'chirilsinmi?")) tyOchir(x.i); }); och.style.flex = '0 0 54px';
-    r.appendChild(el);
+  list.forEach(x => r.appendChild(audioKarta(x)));
+  hajmlarniOl(list);
+}
+// 🎧 Umumiy pleer: ikonka bosilganda eshitish / pauza
+const pleer = new Audio(); let pleerKim = '';
+pleer.preload = 'none';
+function ijroBelgila() {
+  document.querySelectorAll('[data-pk]').forEach(e => {
+    const men = e.dataset.pk === pleerKim, oyn = men && !pleer.paused;
+    e.classList.toggle('ijroda', oyn); e.classList.toggle('yuklanmoqda', men && oyn && pleer.readyState < 3);
+    const iz = e.querySelector('.pk-i'); if (iz) iz.textContent = oyn ? '⏸' : (e.dataset.belgi || '🎧');
+    if (e.tagName === 'BUTTON' && e.lastChild.nodeType === 3) e.lastChild.textContent = oyn ? 'Pauza' : 'Tinglash';
   });
+  document.querySelectorAll('[data-pbar]').forEach(e => {
+    const men = e.dataset.pbar === pleerKim && pleer.duration;
+    e.style.display = e.dataset.pbar === pleerKim && pleer.currentTime > 0 ? 'block' : 'none';
+    if (men) e.firstElementChild.style.width = (pleer.currentTime / pleer.duration * 100) + '%';
+  });
+}
+['play', 'pause', 'ended', 'timeupdate', 'waiting', 'playing'].forEach(h => pleer.addEventListener(h, ijroBelgila));
+function ijro(kalit, url) {
+  if (pleerKim === kalit && pleer.src) { pleer.paused ? pleer.play().catch(() => {}) : pleer.pause(); return; }
+  pleer.pause(); pleerKim = kalit; pleer.src = url; pleer.play().catch(() => { pleerKim = ''; ijroBelgila(); }); ijroBelgila();
+}
+function ijroTugma(el, kalit, urlFn, belgi) {
+  el.dataset.pk = kalit; el.dataset.belgi = belgi || '🎧';
+  el.onclick = e => { e.stopPropagation(); ijro(kalit, urlFn()); };
+}
+const audioUrl = x => x.katta ? location.origin + x.katta : eshitUrl(x.f, x.s);
+const toza = n => (n || 'Montaj').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/_/g, ' ');
+const davom = x => { const v = (x.c || '').match(/\d+:\d{2}/g); return x.dur || (v ? v[v.length - 1] : ''); };
+// eski fayllar hajmini serverdan bir marta so'raymiz
+function hajmlarniOl(list) {
+  const kerak = list.filter(x => x.f && x.s && !x.hj && !x.hjSorandi).slice(0, 20);
+  if (!kerak.length || !tg || !tg.initData) return;
+  kerak.forEach(x => x.hjSorandi = 1);
+  fetch('/api/hajm', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initData: tg.initData, fayllar: kerak.map(x => ({ f: x.f, s: x.s })) }) })
+    .then(r => r.json()).then(d => {
+      if (!d.ok) return;
+      kerak.forEach(x => { if (d.hajm[x.f] != null) { x.hj = d.hajm[x.f]; tySaqla(x); } });
+      if (joriy === 'tayyorlar') tyChiz();
+    }).catch(() => {});
+}
+function audioKarta(x) {
+  const w = document.createElement('div'); w.className = 'ak-wrap';
+  const sana = new Date(x.v), dur = davom(x), hj = x.hj > 0 ? x.hj : (x.kmb || 0);
+  const tayyor = x.h === 'tayyor' && (x.f || x.katta);
+  const pastki = x.h === 'kut' ? `Tayyorlanmoqda… ${x.foiz ? x.foiz + '%' : ''}` : x.h === 'xato' ? '❌ ' + (x.c || 'Xato') :
+    `${sana.toLocaleDateString('uz')}${dur ? ' · ⏱ ' + dur : ''}`;
+  w.innerHTML = `<div class="ak">
+      <div class="ak-ikon"><span class="pk-i">${x.h === 'kut' ? '<span class="aylana"></span>' : '🎧'}</span></div>
+      <div class="ak-mat"><b></b><small></small></div>
+      ${hj ? `<span class="ak-mb">${hj < 10 ? hj.toFixed(1) : Math.round(hj)} MB</span>` : ''}
+    </div>
+    <div class="jarayon ak-bar" data-pbar="${x.i}" style="display:none"><i></i></div>`;
+  w.querySelector('b').textContent = toza(x.n);
+  w.querySelector('small').textContent = pastki;
+  if (x.h === 'kut') { const p = document.createElement('div'); p.className = 'jarayon vk-bar'; p.innerHTML = `<i style="width:${x.foiz || 2}%"></i>`; w.appendChild(p); }
+  if (tayyor) ijroTugma(w.querySelector('.ak-ikon'), x.i, () => audioUrl(x));
+  const tug = document.createElement('div'); tug.className = 'ak-tug';
+  const tg2 = (belgi, matn, fn, cls) => { const b = document.createElement('button'); if (cls) b.className = cls;
+    b.innerHTML = `<span>${belgi}</span>${matn}`; b.onclick = () => fn(b); tug.appendChild(b); return b; };
+  if (tayyor) {
+    const t = tg2('▶', 'Tinglash', () => ijro(x.i, audioUrl(x)), 'ak-asos'); t.dataset.pk = x.i; t.dataset.belgi = '▶';
+    t.firstElementChild.className = 'pk-i';
+    tg2('📤', 'Botdan olish', b => {
+      b.disabled = true; b.lastChild.textContent = 'Yuborilmoqda…';
+      fetch('/api/qayta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, turi: x.turi || 'audio', izoh: '🎧 ' + toza(x.n) + (dur ? ' · ⏱ ' + dur : ''), katta: x.katta || '' }) })
+        .then(r => r.json()).then(d => { b.lastChild.textContent = d.ok ? 'Yuborildi ✔' : 'Bo\'lmadi'; b.disabled = false;
+          if (d.ok && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success'); })
+        .catch(() => { b.lastChild.textContent = 'Internet yo\'q'; b.disabled = false; });
+    });
+  }
+  tg2('✏️', 'Nomini o\'zgartirish', () => nomlash(w, x));
+  tg2('🗑', "O'chirish", () => { if (confirm("Ro'yxatdan o'chirilsinmi?")) { if (pleerKim === x.i) { pleer.pause(); pleerKim = ''; } tyOchir(x.i); } }, 'ak-och');
+  w.appendChild(tug);
+  setTimeout(ijroBelgila);
+  return w;
+}
+function nomlash(w, x) {
+  const mat = w.querySelector('.ak-mat'), eski = toza(x.n);
+  mat.innerHTML = '<div class="ak-nom"><input maxlength="60"><button>✓</button></div>';
+  const inp = mat.querySelector('input'), ok = mat.querySelector('button');
+  inp.value = eski; inp.focus(); inp.select();
+  const saqla = () => { const v = inp.value.trim(); if (v && v !== eski) { x.n = v; tySaqla(x); } tyChiz(); };
+  ok.onclick = saqla; inp.onkeydown = e => { if (e.key === 'Enter') saqla(); if (e.key === 'Escape') tyChiz(); };
 }
 // 🎬 Tayyor videolar: ixcham kartochka — nom, davomiylik, foiz, «Botdan yuborish» va «O'chirish»
 function videoKarta(x) {
@@ -1144,6 +1230,10 @@ function ssChiz() {
   const h = $('#ss-audio-holat'), lb = $('#ss-audio-input').parentElement;
   if (ssAudio || ssAudioFayl) {
     h.style.display = 'flex';
+    const ti = $('.ss-tan-i'); ti.innerHTML = '<span class="pk-i">🎧</span>';
+    if (ssAudio) ijroTugma(ti, ssAudio.i || 'ss-tan', () => audioUrl(ssAudio));
+    else { if (!ssAudioFayl._url) ssAudioFayl._url = URL.createObjectURL(ssAudioFayl); ijroTugma(ti, 'mahalliy', () => ssAudioFayl._url); }
+    setTimeout(ijroBelgila);
     $('#ss-audio-nom').textContent = ssAudio ? ssAudio.name : ssAudioFayl.name.replace(/\.[a-z0-9]{2,4}$/i, '');
     $('#ss-audio-izoh').textContent = ssAudio ? ('Tayyor montaj' + (ssAudio.dur ? ' · ⏱ ' + ssAudio.dur : '')) : 'Telefondan · ' + hajmMB(ssAudioFayl);
     $('#ss-audio-matn').textContent = 'Boshqa audio yuklash';
@@ -1157,6 +1247,10 @@ function ssChiz() {
     const b = document.createElement('div'); b.className = 'ss-m' + (ssAudio && ssAudio.i === x.i ? ' tan' : '');
     b.innerHTML = `<span class="ss-m-i">🎧</span><div><b></b><small>${dur ? '⏱ ' + dur + ' · ' : ''}${new Date(x.v).toLocaleDateString('uz')}</small></div><span class="ss-m-r"></span>`;
     b.querySelector('b').textContent = nom;
+    b.querySelector('.ss-m-i').innerHTML = '<span class="pk-i">🎧</span>';
+    ijroTugma(b.querySelector('.ss-m-i'), x.i, () => audioUrl(x));
+    b.appendChild(Object.assign(document.createElement('div'), { className: 'jarayon ss-bar' })).innerHTML = '<i></i>';
+    b.lastChild.dataset.pbar = x.i; b.lastChild.style.display = 'none';
     b.onclick = () => { ssAudio = { f: x.f, s: x.s, name: nom, i: x.i, dur }; ssAudioFayl = null; ssChiz(); };
     joy.appendChild(b);
   });
