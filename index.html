@@ -237,17 +237,14 @@
   <div class="tepa"><button class="orqa" data-orqa="bosh">←</button><h2>🎧 Audio montaj</h2></div>
   <button class="menyu m-audio kichik-m" data-ochish="ovozYuklash"><span class="ikon">🎙️</span><b>Audio yuklash<small id="am-ovoz">Montaj qilinadigan tabrik ovozini yuklang</small></b><span class="str">›</span></button>
   <button class="menyu m-audio kichik-m pulsar" data-ochish="aiMontaj"><span class="ikon">🤖</span><b>Montaj qilish<small>Montajchi bot hammasini o'zi qiladi</small></b><span class="str">›</span></button>
-  <button class="menyu m-audio kichik-m" data-ochish="tayyorlar"><span class="ikon">📦</span><b>Tayyor montajlar<small id="am-tayyor">Tayyorlangan tabriklaringiz shu yerda</small></b><span class="str">›</span></button>
+  <button class="menyu m-audio kichik-m" data-ochish="tayyorlar" data-filtr="audio"><span class="ikon">📦</span><b>Tayyor montajlar<small id="am-tayyor">Tayyorlangan tabriklaringiz shu yerda</small></b><span class="str">›</span></button>
 </section>
 
 <!-- ============ VIDEO MENYU ============ -->
 <section class="ekran" id="videoMenyu">
   <div class="tepa"><button class="orqa" data-orqa="bosh">←</button><h2>🎬 Video montaj</h2></div>
-  <button class="menyu m-video kichik-m pulsar" data-ochish="slaydshou" data-ota="videoMenyu"><span class="ikon">🎞️</span><b>Rasmlardan video<small>Audio va rasmlarni yuklang — chiroyli slaydshou tayyor</small></b><span class="str">›</span></button>
-  <button class="menyu m-video kichik-m" data-ochish="qirqish" data-tur="video"><span class="ikon">✂️</span><b>Videoni qirqish<small>Boshlanish va tugash joyini tanlang</small></b><span class="str">›</span></button>
-  <button class="menyu m-video kichik-m" data-ochish="musiqa"><span class="ikon">🎶</span><b>Musiqa qo'shish<small>Videoga fon musiqasi qo'yish</small></b><span class="str">›</span></button>
-  <button class="menyu m-video kichik-m" data-ochish="format"><span class="ikon">📐</span><b>Siqish va format<small>9:16 Reels, 1:1, 16:9, hajmni kichraytirish</small></b><span class="str">›</span></button>
-  <button class="menyu m-video kichik-m" data-ochish="mp3" data-ota="videoMenyu"><span class="ikon">🎵</span><b>Videodan MP3<small>Ovozni alohida fayl qilish</small></b><span class="str">›</span></button>
+  <button class="menyu m-video kichik-m pulsar" data-ochish="slaydshou" data-ota="videoMenyu"><span class="ikon">🎞️</span><b>Video yasash<small>Audio va rasmlardan chiroyli animatsion video</small></b><span class="str">›</span></button>
+  <button class="menyu m-video kichik-m" data-ochish="tayyorlar" data-filtr="video"><span class="ikon">📦</span><b>Tayyor videolar<small id="vm-tayyor">Tayyorlangan videolaringiz shu yerda</small></b><span class="str">›</span></button>
 </section>
 
 <!-- ============ QIRQISH ============ -->
@@ -425,13 +422,13 @@
 
 <!-- ============ TAYYOR MONTAJLAR ============ -->
 <section class="ekran" id="tayyorlar">
-  <div class="tepa"><button class="orqa">←</button><h2>📦 Tayyor montajlar</h2></div>
+  <div class="tepa"><button class="orqa">←</button><h2 id="ty-sarlavha">📦 Tayyor montajlar</h2></div>
   <div id="ty-royxat"><p class="izoh">Hali montaj yo'q</p></div>
 </section>
 
 <!-- ============ RASMLARDAN VIDEO ============ -->
 <section class="ekran" id="slaydshou">
-  <div class="tepa"><button class="orqa">←</button><h2>🎞️ Rasmlardan video</h2></div>
+  <div class="tepa"><button class="orqa">←</button><h2 id="ss-sarlavha">🎞️ Video yasash</h2></div>
   <div class="karta">
     <div class="yorliq">1. Audio</div>
     <div class="holat" id="ss-audio-holat" style="display:none;margin-bottom:10px"><b>🎵</b><div><div id="ss-audio-nom"></div><small class="izoh" style="margin:0" id="ss-audio-izoh"></small></div></div>
@@ -513,11 +510,13 @@ $$('[data-ochish]').forEach(b => b.onclick = () => {
   const id = b.dataset.ochish;
   if (['musiqalarim', 'ovozYuklash'].includes(id) && ['aiMontaj', 'profil'].includes(joriy)) ota[id] = joriy;
   if (b.dataset.ota) ota[id] = b.dataset.ota;
+  if (id === 'tayyorlar') { tyFiltr = b.dataset.filtr || 'audio'; ota.tayyorlar = tyFiltr === 'video' ? 'videoMenyu' : 'audioMenyu'; }
+  if (id === 'slaydshou' && b.dataset.ota) ssYangi();
   if (id === 'qirqish') qirqishTur(b.dataset.tur || 'video');
   ochish(id);
 });
 $('#yana').onclick = () => ochish('bosh');
-$('#ty-otish').onclick = () => ochish('tayyorlar');
+$('#ty-otish').onclick = () => { const v = (tayyorlar[0] && turiOl(tayyorlar[0]) === 'video'); tyFiltr = v ? 'video' : 'audio'; ota.tayyorlar = v ? 'videoMenyu' : 'audioMenyu'; ochish('tayyorlar'); };
 $('#chatga').onclick = () => tg ? tg.close() : ochish('bosh');
 
 function qirqishTur(tur) {
@@ -750,7 +749,10 @@ $('#mus-input').onchange = () => {
 kutubxonaYukla();
 
 // ---------- Tayyor montajlar (Telegram CloudStorage, kalit t_<ish>) ----------
-let tayyorlar = [];
+let tayyorlar = [], tyFiltr = 'audio';
+const VIDEO_AMALLAR = ['slaydshou', 'format', 'musiqa'];
+const turiOl = x => x.turi ? (x.turi === 'video' ? 'video' : 'audio') : (VIDEO_AMALLAR.includes(x.a) ? 'video' : 'audio');
+const eshitUrl = (f, s, yukla, nom) => location.origin + `/api/eshit?f=${encodeURIComponent(f)}&s=${s}` + (yukla ? `&yukla=1&nom=${encodeURIComponent(nom || 'montajchi')}` : '');
 function tyLsYoz() { try { localStorage.setItem('mj_tayyor', JSON.stringify(tayyorlar.slice(0, 60))); } catch (e) {} }
 function tyYukla() {
   try { tayyorlar = JSON.parse(localStorage.getItem('mj_tayyor') || '[]'); } catch (e) { tayyorlar = []; }
@@ -769,13 +771,39 @@ function tyYukla() {
 }
 function tySaqla(x) {
   tyLsYoz();
-  if (CS) CS.setItem('t_' + x.i, JSON.stringify(Object.assign({}, x, { c: (x.c || '').slice(0, 1000) })));
+  if (!CS) return;
+  const nusxa = Object.assign({}, x, { c: (x.c || '').slice(0, 900) });
+  delete nusxa.mbr;                                   // rasmlar ro'yxati alohida kalitlarda
+  CS.setItem('t_' + x.i, JSON.stringify(nusxa));
+  if (x.mbr && x.mbr.length && !x.mbrSaqlangan) {
+    for (let k = 0; k * 25 < x.mbr.length; k++) CS.setItem(`r_${x.i}_${k}`, JSON.stringify(x.mbr.slice(k * 25, k * 25 + 25)));
+    x.mbrSaqlangan = 1; tyLsYoz();
+  }
+}
+function rasmlarniOl(x) {           // o'zgartirish uchun saqlangan rasmlar (file_id + imzo)
+  return new Promise(res => {
+    if (x.mbr && x.mbr.length) return res(x.mbr);
+    if (!CS || !x.mb || !x.mb.rn) return res([]);
+    const keys = []; for (let k = 0; k * 25 < x.mb.rn; k++) keys.push(`r_${x.i}_${k}`);
+    CS.getItems(keys, (e, obj) => {
+      let r = []; if (!e && obj) keys.forEach(k => { try { r = r.concat(JSON.parse(obj[k] || '[]')); } catch (z) {} });
+      x.mbr = r; tyLsYoz(); res(r);
+    });
+  });
 }
 function tyQosh(x) { tayyorlar.unshift(x); tySaqla(x); tySon(); setTimeout(tekshir, 4000); }
-function tyOchir(i) { tayyorlar = tayyorlar.filter(x => x.i !== i); tyLsYoz(); if (CS) CS.removeItem('t_' + i); tyChiz(); tySon(); }
+function tyOchir(i) {
+  const x = tayyorlar.find(y => y.i === i);
+  tayyorlar = tayyorlar.filter(y => y.i !== i); tyLsYoz();
+  if (CS) { CS.removeItem('t_' + i); if (x && x.mb && x.mb.rn) for (let k = 0; k * 25 < x.mb.rn; k++) CS.removeItem(`r_${i}_${k}`); }
+  tyChiz(); tySon();
+}
 function tySon() {
-  const kut = tayyorlar.filter(x => x.h === 'kut').length, tay = tayyorlar.filter(x => x.h === 'tayyor' || x.h === 'chat').length;
-  $('#am-tayyor').textContent = kut ? `⏳ ${kut} ta tayyorlanmoqda · ${tay} ta tayyor` : (tay ? `${tay} ta tayyor montaj` : 'Tayyorlangan tabriklaringiz shu yerda');
+  [['audio', '#am-tayyor', 'tayyor montaj', 'Tayyorlangan tabriklaringiz shu yerda'], ['video', '#vm-tayyor', 'tayyor video', 'Tayyorlangan videolaringiz shu yerda']].forEach(([t, sel, nom, bosh]) => {
+    const l = tayyorlar.filter(x => turiOl(x) === t);
+    const kut = l.filter(x => x.h === 'kut').length, tay = l.filter(x => x.h === 'tayyor' || x.h === 'chat').length;
+    const el = $(sel); if (el) el.textContent = kut ? `⏳ ${kut} ta tayyorlanmoqda · ${tay} ta tayyor` : (tay ? `${tay} ta ${nom}` : bosh);
+  });
 }
 let tekshirTimer = null;
 function tekshir() {
@@ -789,7 +817,9 @@ function tekshir() {
       let ozg = false;
       kut.forEach(x => {
         const r = d.ishlar[x.i]; if (!r) return;
-        if (r.holat === 'tayyor') { Object.assign(x, { h: r.f ? 'tayyor' : 'chat', f: r.f, s: r.s, turi: r.turi, c: r.izoh }); tySaqla(x); ozg = true;
+        if (r.holat === 'tayyor') { Object.assign(x, { h: r.f ? 'tayyor' : 'chat', f: r.f, s: r.s, turi: r.turi, c: r.izoh });
+          if (r.manba) { const m = r.manba; x.mbr = m.rasmlar || []; x.mb = { ovoz: m.ovoz, audio: m.audio, nisbat: m.nisbat, uslub: m.uslub, mavzu: m.mavzu, rn: (m.rasmlar || []).length }; }
+          tySaqla(x); ozg = true;
           if (joriy === 'tayyor') { $('#tayyor-matn').textContent = '✅ Montaj tayyor! Uni chatda yoki «Tayyor montajlar»da tinglashingiz mumkin.'; tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } }
         else if (r.holat === 'xato') { Object.assign(x, { h: 'xato', c: r.xato }); tySaqla(x); ozg = true; }
         else if (r.holat === 'nomalum') { x.h = 'chat'; tySaqla(x); ozg = true; }
@@ -800,10 +830,13 @@ function tekshir() {
     });
 }
 function tyChiz() {
-  const r = $('#ty-royxat');
-  if (!tayyorlar.length) { r.innerHTML = "<p class='izoh'>Hali montaj yo'q. «Montaj qilish» orqali birinchi tabrikni tayyorlang.</p>"; return; }
+  const r = $('#ty-royxat'), video = tyFiltr === 'video';
+  $('#ty-sarlavha').textContent = video ? '📦 Tayyor videolar' : '📦 Tayyor montajlar';
+  const list = tayyorlar.filter(x => turiOl(x) === tyFiltr);
+  if (!list.length) { r.innerHTML = video ? "<p class='izoh'>Hali video yo'q. «Video yasash» orqali birinchi videoni tayyorlang.</p>"
+    : "<p class='izoh'>Hali montaj yo'q. «Montaj qilish» orqali birinchi tabrikni tayyorlang.</p>"; return; }
   r.innerHTML = '';
-  tayyorlar.forEach(x => {
+  list.forEach(x => {
     const el = document.createElement('div'); el.className = 'ty';
     const sana = new Date(x.v), belgi = { tayyor: ['b-tayyor', '✅ Tayyor'], kut: ['b-kut', '<span class="aylana"></span>Tayyorlanmoqda'],
       xato: ['b-xato', '❌ Xato'], chat: ['b-chat', '📩 Chatda'] }[x.h] || ['b-chat', ''];
@@ -812,32 +845,62 @@ function tyChiz() {
       <pre></pre><div class="joy"></div><div class="ty-tug"></div>`;
     el.querySelector('b').textContent = (NOMI[x.a] || '🎬 Montaj') + (x.n ? ' · ' + x.n : '');
     el.querySelector('pre').textContent = x.h === 'kut' ? 'Tayyor bo\'lishi bilan shu yerda va chatda paydo bo\'ladi…' : (x.c || '');
-    const tug = el.querySelector('.ty-tug');
+    const tug = el.querySelector('.ty-tug'); tug.style.flexWrap = 'wrap';
+    const tugma = (matn, fn, cls, keng) => { const b = document.createElement('button'); b.textContent = matn; if (cls) b.className = cls;
+      if (keng) b.style.flex = '1 1 100%'; b.onclick = () => fn(b); tug.appendChild(b); return b; };
     if (x.h === 'tayyor' && x.f) {
-      const esh = document.createElement('button'); esh.className = 'asos'; esh.textContent = '▶ Tinglash';
-      esh.onclick = () => {
+      const vid = turiOl(x) === 'video';
+      tugma(vid ? "▶ Ko'rish" : '▶ Tinglash', b => {
         const joy = el.querySelector('.joy'); joy.innerHTML = '';
-        const m = document.createElement(x.turi === 'video' ? 'video' : 'audio');
-        m.controls = true; m.playsInline = true; m.src = `/api/eshit?f=${encodeURIComponent(x.f)}&s=${x.s}`; joy.appendChild(m); m.play().catch(() => {});
-        esh.remove();
-      };
-      const qay = document.createElement('button'); qay.textContent = '📩 Chatga yuborish';
-      qay.onclick = () => fetch('/api/qayta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        const m = document.createElement(vid ? 'video' : 'audio');
+        m.controls = true; m.playsInline = true; m.src = eshitUrl(x.f, x.s); joy.appendChild(m); m.play().catch(() => {});
+        b.remove();
+      }, 'asos');
+      tugma('💾 Saqlash', b => yuklabOl(x, b));
+      if ((x.a === 'aiMontaj' && x.mb && x.mb.ovoz) || (x.a === 'slaydshou' && x.mb && x.mb.audio)) tugma("✏️ O'zgartirish", () => ozgartir(x));
+      tugma('📩 Chatga', b => fetch('/api/qayta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, turi: x.turi, izoh: x.c }) })
-        .then(r => r.json()).then(d => { qay.textContent = d.ok ? '✔ Yuborildi' : '❌ Bo\'lmadi'; });
-      tug.append(esh, qay);
-      if (x.turi !== 'video') {
-        const vid = document.createElement('button'); vid.textContent = '🎬 Video qilish'; vid.style.flex = '1 1 100%';
-        vid.className = 'asos';
-        vid.onclick = () => { ssAudio = { f: x.f, s: x.s, name: x.n || 'Tayyor montaj', i: x.i }; ssAudioFayl = null; ota.slaydshou = 'tayyorlar'; ochish('slaydshou'); };
-        tug.style.flexWrap = 'wrap'; tug.appendChild(vid);
-      }
+        .then(r => r.json()).then(d => { b.textContent = d.ok ? '✔ Yuborildi' : '❌ Bo\'lmadi'; }));
+      if (!vid) tugma('🎬 Video qilish', () => { ssYangi(); ssAudio = { f: x.f, s: x.s, name: x.n || 'Tayyor montaj', i: x.i }; ota.slaydshou = 'tayyorlar'; ochish('slaydshou'); }, 'asos', true);
     }
-    const och = document.createElement('button'); och.textContent = '🗑'; och.style.flex = '0 0 54px';
-    och.onclick = () => { if (confirm("Ro'yxatdan o'chirilsinmi?")) tyOchir(x.i); };
-    tug.appendChild(och);
+    const och = tugma('🗑', () => { if (confirm("Ro'yxatdan o'chirilsinmi?")) tyOchir(x.i); }); och.style.flex = '0 0 54px';
     r.appendChild(el);
   });
+}
+// 💾 telefonga saqlash
+function yuklabOl(x, b) {
+  const vid = turiOl(x) === 'video', nom = ((x.n || 'montajchi').replace(/\.[a-z0-9]+$/i, '') + (vid ? '_video' : '_montaj')).replace(/[^\w\-а-яёўқғҳ ]+/gi, '_');
+  const url = eshitUrl(x.f, x.s, true, nom), fayl = nom + (vid ? '.mp4' : '.mp3');
+  try {
+    if (tg && tg.downloadFile && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0')) {
+      tg.downloadFile({ url, file_name: fayl }, ok => { if (b) b.textContent = ok ? '✔ Saqlanmoqda' : '💾 Saqlash'; }); return;
+    }
+    if (tg && tg.openLink) { tg.openLink(url); return; }
+  } catch (e) {}
+  window.open(url, '_blank');
+}
+// ✏️ o'zgartirish: asl fayllar bilan qayta montaj
+async function ozgartir(x) {
+  if (x.a === 'aiMontaj') {
+    ovoz = null; ovozTg = { f: x.mb.ovoz.f, s: x.mb.ovoz.s, name: x.n || 'Oldingi ovoz' };
+    $('#am-ovoz').textContent = '✔ ' + ovozTg.name;
+    ota.aiMontaj = 'tayyorlar'; ochish('aiMontaj');
+    ogoh('aiMontaj', '');
+    $('#ai-ovoz2').textContent = "Oldingi montajning ovozi — qo'shiq toifasini yoki musiqalarni o'zgartirib, qayta boshlang";
+    return;
+  }
+  ssYangi();
+  ssAudio = { f: x.mb.audio.f, s: x.mb.audio.s, name: x.n || 'Oldingi audio', i: x.i };
+  const rs = await rasmlarniOl(x);
+  ssRasmlar = rs.map(r => ({ tg: r, url: eshitUrl(r.f, r.s) }));
+  chipQoy('slaydshou', 'uslub', x.mb.uslub || 'kartochka'); chipQoy('slaydshou', 'nisbat', x.mb.nisbat || '9:16');
+  ssMavzu = x.mb.mavzu || 'oltin'; fonlarChiz(); uslubIzoh();
+  $('#ss-sarlavha').textContent = "✏️ Videoni o'zgartirish";
+  ota.slaydshou = 'tayyorlar'; ochish('slaydshou');
+  if (!rs.length) ogoh('slaydshou', "Oldingi rasmlar topilmadi — rasmlarni qayta qo'shing.");
+}
+function chipQoy(ekran, nom, v) {
+  $$(`#${ekran} .chips[data-nom="${nom}"] button`).forEach(b => b.classList.toggle('tan', b.dataset.v === v));
 }
 tyYukla();
 
@@ -891,6 +954,11 @@ toifaChiz();
 
 // ---------- Rasmlardan video (slaydshou) ----------
 let ssAudio = null, ssAudioFayl = null, ssRasmlar = [];
+function ssYangi() {   // "Video yasash" yangidan ochilganda oldingi tanlovlarni tozalash
+  ssRasmlar.forEach(x => { if (x.f) URL.revokeObjectURL(x.url); });
+  ssRasmlar = []; ssAudio = null; ssAudioFayl = null;
+  const t = document.getElementById('ss-sarlavha'); if (t) t.textContent = '🎞️ Video yasash';
+}
 $('#ss-audio-input').onchange = () => {
   const f = $('#ss-audio-input').files[0]; ogoh('slaydshou', ''); if (!f) return;
   if (f.size > MAX) { ogoh('slaydshou', `${hajmMB(f)} — 50 MB dan katta.`); return; }
@@ -926,7 +994,7 @@ function ssChiz() {
   ssRasmlar.forEach((x, i) => {
     const d = document.createElement('div');
     d.innerHTML = `<img src="${x.url}"><i>${i + 1}</i><button>✕</button>`;
-    d.querySelector('button').onclick = () => { URL.revokeObjectURL(x.url); ssRasmlar.splice(i, 1); ssChiz(); };
+    d.querySelector('button').onclick = () => { if (x.f) URL.revokeObjectURL(x.url); ssRasmlar.splice(i, 1); ssChiz(); };
     r.appendChild(d);
   });
 }
@@ -950,13 +1018,14 @@ function fonlarChiz() {
   });
 }
 fonlarChiz();
-$('#slaydshou .chips[data-nom="uslub"]').addEventListener('click', () => setTimeout(() => {
+function uslubIzoh() {
   const k = chip('slaydshou', 'uslub') === 'kartochka';
   $('#ss-fon-blok').style.display = k ? 'block' : 'none';
   $('#ss-uslub-izoh').textContent = k
     ? "Rasmlar ramkali kartochka bo'lib chiroyli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi, ustida yaltiroq zarralar. Tayyor video chatga va «Tayyor montajlar»ga keladi."
     : "Har bir rasm ekranni to'liq egallaydi, sekin suzadi va silliq o'tishlar bilan almashadi.";
-}, 0));
+}
+$('#slaydshou .chips[data-nom="uslub"]').addEventListener('click', () => setTimeout(uslubIzoh, 0));
 
 // rasmni yuborishdan oldin kichraytiramiz (tez yuklanadi, telefon aylantirishi hisobga olinadi)
 async function rasmKichrayt(file, max = 1600) {
@@ -976,12 +1045,18 @@ $('#ss-boshla').onclick = async () => {
   ochish('yuklash'); $('#bar').style.width = '0';
   const fd = new FormData();
   fd.append('initData', tg.initData);
-  fd.append('params', JSON.stringify(Object.assign({ nisbat: chip('slaydshou', 'nisbat'), uslub: chip('slaydshou', 'uslub'), mavzu: ssMavzu }, ssAudio ? { audio_f: ssAudio.f, audio_s: ssAudio.s } : {})));
+  const ssParams = Object.assign({ nisbat: chip('slaydshou', 'nisbat'), uslub: chip('slaydshou', 'uslub'), mavzu: ssMavzu }, ssAudio ? { audio_f: ssAudio.f, audio_s: ssAudio.s } : {});
   if (ssAudioFayl) fd.append('audio', ssAudioFayl, ssAudioFayl.name);
+  const rasmTartib = []; let y = 0;
   for (let i = 0; i < ssRasmlar.length; i++) {
+    const r = ssRasmlar[i];
+    if (r.tg) { rasmTartib.push({ f: r.tg.f, s: r.tg.s }); continue; }
     $('#foiz').textContent = `Rasmlar tayyorlanmoqda… ${i + 1}/${ssRasmlar.length}`;
-    fd.append('rasm', await rasmKichrayt(ssRasmlar[i].f), `rasm${i}.jpg`);
+    fd.append('rasm', await rasmKichrayt(r.f), `rasm${y}.jpg`);
+    rasmTartib.push({ y: y++ });
   }
+  ssParams.rasm_tartib = rasmTartib;
+  fd.append('params', JSON.stringify(ssParams));
   const nom = ssAudio ? ssAudio.name : ssAudioFayl.name;
   const x = new XMLHttpRequest(); x.open('POST', '/api/slaydshou');
   x.upload.onprogress = e => { if (e.lengthComputable) { const p = Math.round(e.loaded / e.total * 100);

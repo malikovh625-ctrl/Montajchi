@@ -282,9 +282,10 @@ async def api_musiqa(request):
         shutil.rmtree(papka, ignore_errors=True)
 
 
-async def tg_saqla(s, chat_id, path, nom):
+async def tg_saqla(s, chat_id, path, nom, hujjat=False):
     """Faylni foydalanuvchi chatiga yuborib file_id oladi, xabarni o'chiradi (chat toza qoladi)."""
-    for method, field in (("sendAudio", "audio"), ("sendDocument", "document")):
+    usullar = (("sendDocument", "document"),) if hujjat else (("sendAudio", "audio"), ("sendDocument", "document"))
+    for method, field in usullar:
         form = FormData()
         form.add_field("chat_id", str(chat_id))
         form.add_field("disable_notification", "true")
@@ -301,6 +302,22 @@ async def tg_saqla(s, chat_id, path, nom):
                 await tg(s, "deleteMessage", chat_id=chat_id, message_id=msg["message_id"])
                 return {"f": obj["file_id"], "n": os.path.splitext(nom)[0][:60]}
     return None
+
+
+async def manba_saqla(s, uid, path, nom, hujjat=False):
+    """Asl faylni qayta montaj uchun Telegram'da saqlaydi -> {"f", "s"} yoki None (20 MB dan katta bo'lsa)."""
+    try:
+        if os.path.getsize(path) > TG_YUKLASH_MAX:
+            return None
+        d = await tg_saqla(s, uid, path, nom, hujjat)
+        return {"f": d["f"], "s": imzo(d["f"])} if d else None
+    except Exception:
+        log.exception("Manbani saqlash")
+        return None
+
+
+def imzo_togri(x):
+    return isinstance(x, dict) and x.get("f") and hmac.compare_digest(imzo(x["f"]), str(x.get("s", "")))
 
 
 async def tg_yukla(s, file_id, papka, nom):
@@ -472,6 +489,10 @@ async def api_ai_montaj(request):
 
     async def ish_fn():
         ovoz = ovoz0 or await tg_yukla(s, ovoz_tg, papka, "ovoz")
+        # «O'zgartirish» uchun asl ovozni saqlab qo'yamiz
+        mb = {"f": ovoz_tg, "s": imzo(ovoz_tg)} if ovoz_tg else await manba_saqla(s, user["id"], ovoz, (fayllar[0][1] if fayllar else "ovoz.m4a"))
+        if mb and ish in ISHLAR:
+            ISHLAR[ish]["manba"] = {"ovoz": mb}
         paths = [await tg_yukla(s, x["f"], papka, f"fon{i}") for i, x in enumerate(tanlov)]
         q_path, q_nom = None, None
         if qoshiq_tanlov:
@@ -530,7 +551,12 @@ async def api_slaydshou(request):
             raise web.HTTPUnauthorized(text="Ilovani Telegram bot ichidan oching.")
         p = json.loads(maydon.get("params") or "{}")
         audio_tg = p.get("audio_f") if p.get("audio_f") and hmac.compare_digest(imzo(p["audio_f"]), p.get("audio_s", "")) else None
-        if not rasmlar:
+        # rasm tartibi: {"y": i} — yangi yuklangan, {"f","s"} — oldingi montajdan (Telegram'da saqlangan)
+        tartib = [x for x in (p.get("rasm_tartib") or []) if isinstance(x, dict)][:60]
+        if not tartib:
+            tartib = [{"y": i} for i in range(len(rasmlar))]
+        tartib = [x for x in tartib if ("y" in x and 0 <= int(x["y"]) < len(rasmlar)) or imzo_togri(x)]
+        if not tartib:
             raise web.HTTPBadRequest(text="Kamida 1 ta rasm yuklang.")
         if not audio and not audio_tg:
             raise web.HTTPBadRequest(text="Audio tanlang yoki yuklang.")
@@ -543,13 +569,27 @@ async def api_slaydshou(request):
 
     async def ish_fn():
         a = audio or await tg_yukla(s, audio_tg, papka, "audio_tg")
+        yollar, mb_rasm = [], []
+        for i, x in enumerate(tartib):
+            if "y" in x:
+                path = rasmlar[int(x["y"])]
+                yollar.append(path)
+                mb_rasm.append(await manba_saqla(s, user["id"], path, f"rasm{i + 1}.jpg", hujjat=True))
+            else:
+                yollar.append(await tg_yukla(s, x["f"], papka, f"eski{i:02d}"))
+                mb_rasm.append({"f": x["f"], "s": x["s"]})
+        mb_audio = {"f": audio_tg, "s": imzo(audio_tg)} if audio_tg else await manba_saqla(s, user["id"], a, "audio.mp3")
+        if ish in ISHLAR:
+            ISHLAR[ish]["manba"] = {"audio": mb_audio, "rasmlar": [r for r in mb_rasm if r],
+                                    "nisbat": nisbat, "uslub": uslub, "mavzu": mavzu}
+        rasmlar_ = yollar
         if uslub == "klassik":
-            out, info = await M.slaydshou(rasmlar, a, papka, nisbat)
+            out, info = await M.slaydshou(rasmlar_, a, papka, nisbat)
             qosh = "🎞 Klassik"
         else:
-            out, info = await M.kartochkali_slaydshou(rasmlar, a, papka, nisbat, mavzu)
+            out, info = await M.kartochkali_slaydshou(rasmlar_, a, papka, nisbat, mavzu)
             qosh = info.get("mavzu", "")
-        return out, "video", (f"🎬 Slaydshou video tayyor!\n🖼 {len(rasmlar)} ta rasm · {info['slayd']} ta slayd · "
+        return out, "video", (f"🎬 Slaydshou video tayyor!\n🖼 {len(rasmlar_)} ta rasm · {info['slayd']} ta slayd · "
                               f"⏱ {M.vaqt_yoz(info['dur'])} · {nisbat} · {qosh}")
 
     navbat = kutayotganlar
@@ -622,7 +662,7 @@ async def api_holat(request):
         x = {"holat": r["holat"]}
         if r["holat"] == "tayyor":
             x.update(f=r.get("f", ""), turi=r.get("turi"), izoh=r.get("izoh", ""),
-                     s=imzo(r["f"]) if r.get("f") else "")
+                     s=imzo(r["f"]) if r.get("f") else "", manba=r.get("manba"))
         if r["holat"] == "xato":
             x["xato"] = r.get("xato", "")
         javob[ish] = x
@@ -639,8 +679,18 @@ async def api_eshit(request):
     if not d.get("ok"):
         return web.Response(status=404, text="Fayl juda katta yoki topilmadi — chatdan tinglang.")
     fp = d["result"]["file_path"]
-    tur = "video/mp4" if fp.lower().endswith((".mp4", ".mov")) else "audio/mpeg"
-    javob = web.StreamResponse(headers={"Content-Type": tur, "Cache-Control": "private, max-age=86400"})
+    kichik = fp.lower()
+    tur = ("video/mp4" if kichik.endswith((".mp4", ".mov")) else
+           "image/jpeg" if kichik.endswith((".jpg", ".jpeg", ".png", ".webp")) else
+           "audio/mp4" if kichik.endswith((".m4a", ".aac")) else "audio/mpeg")
+    sarlavha = {"Content-Type": tur, "Cache-Control": "private, max-age=86400"}
+    if request.query.get("yukla"):
+        from urllib.parse import quote
+        nom = (request.query.get("nom") or "montajchi") + (os.path.splitext(fp)[1] or ".mp3")
+        sarlavha["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(nom)}"
+    if d["result"].get("file_size"):
+        sarlavha["Content-Length"] = str(d["result"]["file_size"])
+    javob = web.StreamResponse(headers=sarlavha)
     await javob.prepare(request)
     async with s.get(f"https://api.telegram.org/file/bot{TOKEN}/{fp}", timeout=ClientTimeout(total=600)) as r:
         async for chunk in r.content.iter_chunked(1 << 16):
