@@ -242,6 +242,32 @@
   .vk-tug button{padding:11px;border-radius:13px;font:700 14px system-ui,sans-serif;color:#fff}
   .vk-yub{flex:1;border:none;background:linear-gradient(110deg,#6f5cff,#c45cff);box-shadow:0 3px 12px rgba(150,90,255,.35)}
   .vk-och{flex:0 0 auto;border:1.5px solid rgba(255,120,140,.45);background:rgba(255,90,110,.08)}
+  .sk-bosh{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+  .sk-bosh b{font-size:18px}.sk-bosh small{margin-left:auto;color:var(--xira);font-size:13px}
+  .sk-n{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;
+    background:linear-gradient(135deg,#4fc8ff,#c06cff);box-shadow:0 0 12px rgba(150,110,255,.5)}
+  .ss-lab{font-size:12.5px;color:var(--xira);font-weight:700;letter-spacing:.4px;text-transform:uppercase;margin:4px 2px 8px}
+  .ss-m,.ss-tan{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:16px;margin-bottom:8px;cursor:pointer;
+    background:rgba(255,255,255,.04);border:1.5px solid var(--chiziq);transition:all .15s}
+  .ss-m:active{transform:scale(.98)}
+  .ss-m div,.ss-tan div{flex:1;min-width:0}
+  .ss-m b,.ss-tan b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ss-m small,.ss-tan small{color:var(--xira);font-size:12.5px}
+  .ss-m-i,.ss-tan-i{width:40px;height:40px;border-radius:12px;flex:none;display:flex;align-items:center;justify-content:center;font-size:20px;
+    background:linear-gradient(135deg,rgba(192,108,255,.35),rgba(79,200,255,.3))}
+  .ss-m-r{width:22px;height:22px;border-radius:50%;border:2px solid var(--chiziq);flex:none}
+  .ss-m.tan{border-color:#c06cff;background:rgba(192,108,255,.14)}
+  .ss-m.tan .ss-m-r{border:none;background:linear-gradient(135deg,#6f5cff,#c45cff);box-shadow:0 0 10px rgba(192,108,255,.6)}
+  .ss-m.tan .ss-m-r::after{content:"✓";display:flex;justify-content:center;font-size:13px;font-weight:800;line-height:22px}
+  .ss-tan{border-color:#5fe0a0;background:rgba(95,224,160,.1);cursor:default}
+  .ss-tan-i{background:linear-gradient(135deg,#3ccf8e,#4fc8ff)}
+  .ss-tan-ok{color:#5fe0a0;font-weight:800;font-size:18px}
+  .ss-qosh{position:relative;display:flex;align-items:center;gap:14px;padding:14px;border-radius:18px;
+    border:1.6px dashed rgba(150,170,255,.45);background:linear-gradient(110deg,rgba(79,200,255,.08),rgba(192,108,255,.1))}
+  .ss-qosh input{position:absolute;inset:0;opacity:0}
+  .ss-qosh-i{width:44px;height:44px;border-radius:14px;flex:none;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700;
+    background:linear-gradient(135deg,#4fc8ff,#6f5cff);box-shadow:0 0 14px rgba(80,160,255,.4)}
+  .ss-qosh span:last-child{font-weight:700;font-size:15.5px}.ss-qosh small{display:block;font-weight:500;font-size:12.5px;color:var(--xira);margin-top:2px}
 </style>
 </head>
 <body>
@@ -526,17 +552,19 @@
 <!-- ============ RASMLARDAN VIDEO ============ -->
 <section class="ekran" id="slaydshou">
   <div class="tepa"><button class="orqa">←</button><h2 id="ss-sarlavha">🎞️ Video yasash</h2></div>
-  <div class="karta">
-    <div class="yorliq">1. Audio</div>
-    <div class="holat" id="ss-audio-holat" style="display:none;margin-bottom:10px"><b>🎵</b><div><div id="ss-audio-nom"></div><small class="izoh" style="margin:0" id="ss-audio-izoh"></small></div></div>
-    <label class="fayl"><input type="file" accept="audio/*,video/*" id="ss-audio-input"><b id="ss-audio-matn">🎵 Audio yuklash</b></label>
+  <div class="karta sk">
+    <div class="sk-bosh"><span class="sk-n">1</span><b>Audio</b><small>Video shu ovoz bilan chiqadi</small></div>
+    <div class="ss-tan" id="ss-audio-holat" style="display:none">
+      <span class="ss-tan-i">🎧</span><div><b id="ss-audio-nom"></b><small id="ss-audio-izoh"></small></div><span class="ss-tan-ok">✓</span>
+    </div>
+    <div class="ss-lab">Tayyor montajlarim</div>
     <div id="ss-tayyorlar"></div>
+    <label class="pill" style="margin-top:10px"><input type="file" accept="audio/*,video/*" id="ss-audio-input"><span class="pill-i">🎵</span><span id="ss-audio-matn">Telefondan audio yuklash</span></label>
   </div>
-  <div class="karta">
-    <div class="yorliq">2. Rasmlar <span class="qiymat" id="ss-son">0 ta</span></div>
-    <label class="fayl"><input type="file" accept="image/*" multiple id="ss-rasm-input"><b>🖼️ Galereyadan rasm qo'shish</b></label>
+  <div class="karta sk">
+    <div class="sk-bosh"><span class="sk-n">2</span><b>Rasmlar</b><small id="ss-son">0 ta</small></div>
+    <label class="ss-qosh"><input type="file" accept="image/*" multiple id="ss-rasm-input"><span class="ss-qosh-i">＋</span><span>Galereyadan rasm qo'shish<small>Bir nechtasini birdan tanlash mumkin</small></span></label>
     <div class="rasmlar" id="ss-rasmlar"></div>
-    <p class="izoh">Rasmlar yuklangan tartibda ko'rsatiladi. Video uzunligi audioga teng bo'ladi — rasm kam bo'lsa takrorlanadi.</p>
   </div>
   <div class="yashirin" style="display:none">
     <div class="chips" data-nom="uslub"><button data-v="kartochka" class="tan">k</button></div>
@@ -1116,22 +1144,24 @@ function ssChiz() {
   const h = $('#ss-audio-holat'), lb = $('#ss-audio-input').parentElement;
   if (ssAudio || ssAudioFayl) {
     h.style.display = 'flex';
-    $('#ss-audio-nom').textContent = '✔ ' + (ssAudio ? ssAudio.name : ssAudioFayl.name);
-    $('#ss-audio-izoh').textContent = ssAudio ? 'Tayyor montajdan' : hajmMB(ssAudioFayl);
-    $('#ss-audio-matn').textContent = '🔄 Boshqa audio yuklash';
-  } else { h.style.display = 'none'; $('#ss-audio-matn').textContent = '🎵 Audio yuklash'; }
-  lb.classList.toggle('tanlangan', !!ssAudioFayl);
+    $('#ss-audio-nom').textContent = ssAudio ? ssAudio.name : ssAudioFayl.name.replace(/\.[a-z0-9]{2,4}$/i, '');
+    $('#ss-audio-izoh').textContent = ssAudio ? ('Tayyor montaj' + (ssAudio.dur ? ' · ⏱ ' + ssAudio.dur : '')) : 'Telefondan · ' + hajmMB(ssAudioFayl);
+    $('#ss-audio-matn').textContent = 'Boshqa audio yuklash';
+  } else { h.style.display = 'none'; $('#ss-audio-matn').textContent = 'Telefondan audio yuklash'; }
   // tayyor audio montajlardan tanlash
   const ta = tayyorlar.filter(x => x.h === 'tayyor' && x.f && x.turi !== 'video').slice(0, 3), joy = $('#ss-tayyorlar');
-  joy.innerHTML = ta.length ? '<p class="izoh" style="text-align:left;margin-top:12px">yoki tayyor montajdan tanlang:</p><div class="ss-t"></div>' : '';
+  joy.innerHTML = ta.length ? '' : "<p class='izoh' style='text-align:left'>Hali tayyor montaj yo'q</p>";
   ta.forEach(x => {
-    const b = document.createElement('button'); b.textContent = (NOMI[x.a] || '🎵') + ' · ' + (x.n || '');
-    if (ssAudio && ssAudio.i === x.i) b.classList.add('tan');
-    b.onclick = () => { ssAudio = { f: x.f, s: x.s, name: x.n || 'Tayyor montaj', i: x.i }; ssAudioFayl = null; ssChiz(); };
-    joy.querySelector('.ss-t').appendChild(b);
+    const nom = (x.n || 'Montaj').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/_/g, ' ');
+    const vaqtlar = (x.c || '').match(/\d+:\d{2}/g), dur = vaqtlar ? vaqtlar[vaqtlar.length - 1] : '';
+    const b = document.createElement('div'); b.className = 'ss-m' + (ssAudio && ssAudio.i === x.i ? ' tan' : '');
+    b.innerHTML = `<span class="ss-m-i">🎧</span><div><b></b><small>${dur ? '⏱ ' + dur + ' · ' : ''}${new Date(x.v).toLocaleDateString('uz')}</small></div><span class="ss-m-r"></span>`;
+    b.querySelector('b').textContent = nom;
+    b.onclick = () => { ssAudio = { f: x.f, s: x.s, name: nom, i: x.i, dur }; ssAudioFayl = null; ssChiz(); };
+    joy.appendChild(b);
   });
   // rasmlar
-  $('#ss-son').textContent = ssRasmlar.length + ' ta';
+  $('#ss-son').textContent = ssRasmlar.length ? ssRasmlar.length + ' ta rasm' : "Hali rasm yo'q";
   const r = $('#ss-rasmlar'); r.innerHTML = '';
   ssRasmlar.forEach((x, i) => {
     const d = document.createElement('div');
