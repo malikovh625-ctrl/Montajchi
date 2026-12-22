@@ -617,7 +617,8 @@ Part types (use these ids):
  - tilak    : wishes / prayers ("tilayman", "Alloh...", "omin") that are not a poem.
  - xulosa   : closing words at the very end ("yana bir bor tabriklayman...").
 Rules:
- - Give the time in seconds where the FIRST WORD of each part starts. The first part starts at 0.
+ - Give the time (MM:SS) where the FIRST WORD of each part starts. The first part starts at 00:00.
+ - The "tabrik" part that comes after the introduction MUST start exactly at its "Assalomu alaykum".
  - A part must be at least 12 seconds long; do not split in the middle of a sentence.
  - Prefer starting a part right after one of the detected pauses:
 {pauzalar}
@@ -627,8 +628,9 @@ Also decide WHOM the greeting is addressed to. Pick exactly one id:
  tugilgan (general birthday), ona (mother), dada (father), dost (friend), amma (aunt), amaki (uncle),
  ayol (wife, said by husband), erkak (husband, said by wife), farzand (child), aka (elder brother), uka (younger brother).
 Answer with JSON only:
-{{"qismlar": [{{"tur": "<id>", "bosh": <start second>, "izoh": "<2-5 Uzbek words about this part>"}}, ...],
-  "salomlar": [<start second of each "Assalomu alaykum">, ...],
+{{"qismlar": [{{"tur": "<id>", "bosh": "<start time MM:SS>", "boshi": "<the first 4-6 words of this part, exactly as spoken>",
+                "izoh": "<2-5 Uzbek words about this part>"}}, ...],
+  "salomlar": ["<MM:SS of each "Assalomu alaykum">", ...],
   "kimga": "<id>", "matn": "<what the speaker says, transcribed, max 500 characters>",
   "izoh": "<very short Uzbek description of the whole greeting>"}}"""
 
@@ -664,9 +666,68 @@ def kimga_sozdan(matn):
 QISM_NOMI = {"tanishuv": "👋 Tanishuv", "tabrik": "💐 Tabrik", "sher": "📜 She'r", "tilak": "🤲 Tilaklar", "xulosa": "🎀 Yakun"}
 
 
+def vaqt_oqi(x):
+    """Gemini vaqti: 75.3 | "1:15" | "01:15.5" | "0:01:15" -> soniya (yoki None)."""
+    if x is None:
+        return None
+    if isinstance(x, (int, float)):
+        return float(x)
+    t = str(x).strip().replace(",", ".")
+    try:
+        if ":" in t:
+            q = [float(p) for p in t.split(":")]
+            return q[-1] + q[-2] * 60 + (q[-3] * 3600 if len(q) > 2 else 0)
+        return float(t)
+    except ValueError:
+        return None
+
+
+ANIQ_PROMPT = """This is a {uz:.0f}-second fragment of a spoken greeting (usually Uzbek).
+Find the exact moment where the speaker STARTS saying: "{ibora}"
+(it may sound slightly different, e.g. "Assalomu aleykum", "Ассалому алайкум").
+Answer JSON only: {{"topildi": true|false, "t": <seconds from the START OF THIS FRAGMENT, with decimals>}}"""
+
+
+async def gemini_sor(s, b64, matn, timeout=180):
+    body = {"contents": [{"parts": [{"inline_data": {"mime_type": "audio/mp3", "data": b64}}, {"text": matn}]}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
+    async with s.post(url, json=body, timeout=ClientTimeout(total=timeout)) as r:
+        d = await r.json()
+    if "candidates" not in d:
+        log.warning("Gemini javobi: %s", str(d)[:300])
+        return None
+    m = d["candidates"][0]["content"]["parts"][0]["text"]
+    return json.loads(m[m.find("{"):m.rfind("}") + 1])
+
+
 def gemini_chegara_fn(s):
     if not GEMINI_KEY:
         return None
+
+    async def aniqla(path, t, ibora, dur, oyna=30.0):
+        """Uzun yozuvda Gemini vaqti 10-20 s adashadi. Shuning uchun t atrofidagi 60 s bo'lakni qayta
+        tinglatib, iboraning aniq boshlanishini topamiz."""
+        bosh = max(0.0, t - oyna)
+        uz = min(dur - bosh, oyna * 2)
+        if uz < 4:
+            return None
+        bolak = f"{path}.{int(t * 10)}.aniq.mp3"
+        await M.ishga(["-ss", f"{bosh:.2f}", "-t", f"{uz:.2f}", "-i", path, "-vn", "-ac", "1", "-ar", "16000",
+                       "-b:a", "48k", bolak], timeout=120)
+        with open(bolak, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+        try:
+            j = await gemini_sor(s, b64, ANIQ_PROMPT.format(uz=uz, ibora=ibora.replace('"', "'")[:120]), timeout=90)
+        except Exception:
+            log.exception("Aniqlash")
+            return None
+        if not j or not j.get("topildi"):
+            return None
+        x = vaqt_oqi(j.get("t"))
+        if x is None or not (0 <= x <= uz):
+            return None
+        return bosh + x
 
     async def fn(path, dur, pz):
         kichik = path + ".ai.mp3"
@@ -674,47 +735,58 @@ def gemini_chegara_fn(s):
         with open(kichik, "rb") as f:
             b64 = base64.b64encode(f.read()).decode()
         royxat = "\n".join(f" - {a:.2f}-{b:.2f}" for a, b in pz[:150]) or " (no clear pauses)"
-        body = {"contents": [{"parts": [
-                    {"inline_data": {"mime_type": "audio/mp3", "data": b64}},
-                    {"text": PROMPT.format(pauzalar=royxat, dur=dur)}]}],
-                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}
-        url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-               f"{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}")
-        async with s.post(url, json=body, timeout=ClientTimeout(total=180)) as r:
-            d = await r.json()
-        if "candidates" not in d:
-            log.warning("Gemini javobi: %s", str(d)[:300])
+        j = await gemini_sor(s, b64, PROMPT.format(pauzalar=royxat, dur=dur))
+        if not j:
             return None
-        matn = d["candidates"][0]["content"]["parts"][0]["text"]
-        j = json.loads(matn[matn.find("{"):matn.rfind("}") + 1])
         kimga = str(j.get("kimga", "")).strip().lower()
         kimga = kimga if kimga in B.TOIFALAR else ""
-        try:
-            salomlar = sorted(float(x) for x in (j.get("salomlar") or []) if x is not None)
-        except (TypeError, ValueError):
-            salomlar = []
+        salomlar = sorted(x for x in (vaqt_oqi(y) for y in (j.get("salomlar") or [])) if x is not None)
         qismlar = []
         for q in (j.get("qismlar") or [])[:12]:
-            try:
-                tur = str(q.get("tur", "")).strip().lower()
-                qismlar.append({"tur": tur if tur in QISM_NOMI else "tabrik", "bosh": max(0.0, float(q["bosh"])),
-                                "izoh": str(q.get("izoh", ""))[:60]})
-            except (TypeError, ValueError, KeyError, AttributeError):
+            if not isinstance(q, dict):
                 continue
+            t = vaqt_oqi(q.get("bosh"))
+            if t is None:
+                continue
+            tur = str(q.get("tur", "")).strip().lower()
+            qismlar.append({"tur": tur if tur in QISM_NOMI else "tabrik", "bosh": max(0.0, min(t, dur)),
+                            "boshi": str(q.get("boshi", ""))[:120], "izoh": str(q.get("izoh", ""))[:60]})
         qismlar.sort(key=lambda q: q["bosh"])
-        # tabrik bo'limi "Assalomu alaykum" dan boshlansa — aniq o'sha so'zga to'g'rilaymiz
-        for q in qismlar:
-            if q["tur"] == "tabrik" and q["bosh"] > 3:
-                yaqin = [x for x in salomlar if x >= 4.0 and abs(x - q["bosh"]) <= 8]
-                if yaqin:
-                    q["bosh"] = min(yaqin, key=lambda x: abs(x - q["bosh"]))
-                break
-        log.info("AI qismlar=%s salomlar=%s", [(q["tur"], round(q["bosh"], 1)) for q in qismlar], salomlar)
+        # nutq boshlanishi (yozuv boshidagi jimlikdan keyin): undan 6 s keyingi birinchi salom — tabrikning boshi
+        nutq = pz[0][1] if pz and pz[0][0] < 0.3 else 0.0
+        chegara = max(4.0, nutq + 6.0)
+        tabrik_q = next((q for q in qismlar if q["tur"] == "tabrik" and q["bosh"] >= chegara), None)
+        salom = next((x for x in salomlar if x >= chegara), None)
+        if salom is None and tabrik_q and "assalom" in tabrik_q["boshi"].lower().replace("ʻ", "").replace("'", ""):
+            salom = tabrik_q["bosh"]
+        # aniqlashtirish: salom va boshqa chegaralar — har biri o'z 60 s bo'lagida, parallel
+        vazifa = []
+        if salom is not None:
+            vazifa.append(("salom", salom, "Assalomu alaykum"))
+        for k, q in enumerate(qismlar):
+            if q["bosh"] >= chegara and q is not tabrik_q and q["boshi"]:
+                vazifa.append((k, q["bosh"], q["boshi"]))
+        vazifa = vazifa[:7]
+        natija = await asyncio.gather(*(aniqla(kichik, t, ib, dur) for _, t, ib in vazifa), return_exceptions=True)
+        for (kim, t0, _), t1 in zip(vazifa, natija):
+            if isinstance(t1, float) and abs(t1 - t0) <= 35:
+                if kim == "salom":
+                    salom = t1
+                else:
+                    qismlar[kim]["bosh"] = t1
+        if salom is not None:
+            # salomgacha bo'lgan hamma narsa — tanishuv (1-musiqa); salomdan — tabrik (2-musiqa)
+            qolgan = [q for q in qismlar if q["bosh"] >= salom + 12 and q is not tabrik_q]
+            qismlar = [{"tur": "tanishuv", "bosh": 0.0}, {"tur": "tabrik", "bosh": salom}] + qolgan
+        qismlar.sort(key=lambda q: q["bosh"])
+        log.info("AI qismlar=%s salom=%s (birinchi javob: %s)", [(q["tur"], round(q["bosh"], 1)) for q in qismlar],
+                 salom, j.get("salomlar"))
         soz = kimga_sozdan(str(j.get("matn", "")) + " " + str(j.get("izoh", "")))
         if soz and soz != kimga:
             log.info("Kimga: AI=%s, so'zlar=%s -> %s", kimga, soz, soz)
             kimga = soz
-        return {"qismlar": qismlar, "izoh": str(j.get("izoh", ""))[:300], "toifa": kimga}
+        return {"qismlar": [{"tur": q["tur"], "bosh": q["bosh"]} for q in qismlar],
+                "izoh": str(j.get("izoh", ""))[:300], "toifa": kimga, "salom": salom}
     return fn
 
 

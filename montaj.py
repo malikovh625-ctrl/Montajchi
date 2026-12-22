@@ -305,7 +305,8 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
                 continue
             b = pauzaga_yopishtir(q["bosh"], pz, dur, oldin=True)
             oldingi = chegaralar[-1] if chegaralar else 0.0
-            if b - oldingi < 10 or b > dur - 8:      # juda qisqa qism — oldingisiga qo'shiladi
+            salommi = t.get("salom") is not None and abs(q["bosh"] - t["salom"]) < 0.01
+            if b - oldingi < (4 if salommi else 10) or b > dur - 8:      # juda qisqa qism — oldingisiga qo'shiladi
                 continue
             if q["tur"] == turlar[-1] and q["tur"] != "sher":   # bir xil turdagi ketma-ket qismlar birlashadi
                 continue
