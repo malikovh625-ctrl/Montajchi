@@ -471,29 +471,30 @@ async def tg_yukla(s, file_id, papka, nom):
 
 # ---------------- AI: nutqni tushunib 3 qismga ajratish ----------------
 PROMPT = """You are a professional audio editor for spoken greetings (usually in Uzbek).
-Listen carefully to the WORDS and the INTONATION of the whole recording.
-Typical structure:
- A) Salom-alik and introduction (the speaker greets and introduces themselves / the occasion).
- B) The congratulation itself — very often it STARTS with the words "Assalomu alaykum" (again), e.g. after the
-    introduction a new block begins: "Assalomu alaykum, aziz onajonim...". Usually 2-4 minutes long.
- C) The final block: a poem or closing wishes, different in words and tone.
-Your most important job: find EVERY moment where "Assalomu alaykum" (also "Assalomu aleykum", "Ассалому алайкум",
-"Assalom", "Salom" used as a greeting) is spoken, with the time in seconds where the word STARTS.
-Part 2 (second music) must start right at the "Assalomu alaykum" that opens block B — NOT at a greeting in the
-first seconds of the recording.
-Detected pauses (seconds, start-end) — boundaries must be in one of them:
+Listen carefully to the WORDS and the INTONATION of the whole recording and split it into its real parts,
+so that a different background music can start at the beginning of each part.
+Part types (use these ids):
+ - tanishuv : salom-alik and introduction (who is speaking, the occasion). Usually at the very beginning.
+ - tabrik   : the congratulation words themselves. Very often it STARTS with "Assalomu alaykum" (again) after the
+              introduction, e.g. "Assalomu alaykum, aziz onajonim...".
+ - sher     : a POEM (she'r) — rhymed lines, rhythmic recitation, often a different tone. EVERY separate poem is its own part.
+ - tilak    : wishes / prayers ("tilayman", "Alloh...", "omin") that are not a poem.
+ - xulosa   : closing words at the very end ("yana bir bor tabriklayman...").
+Rules:
+ - Give the time in seconds where the FIRST WORD of each part starts. The first part starts at 0.
+ - A part must be at least 12 seconds long; do not split in the middle of a sentence.
+ - Prefer starting a part right after one of the detected pauses:
 {pauzalar}
-Total duration: {dur:.1f} s.
+ - Total duration: {dur:.1f} s.
+Also list EVERY moment where "Assalomu alaykum" ("Assalomu aleykum", "Ассалому алайкум", "Assalom") is spoken (start second).
 Also decide WHOM the greeting is addressed to. Pick exactly one id:
  tugilgan (general birthday), ona (mother), dada (father), dost (friend), amma (aunt), amaki (uncle),
  ayol (wife, said by husband), erkak (husband, said by wife), farzand (child), aka (elder brother), uka (younger brother).
 Answer with JSON only:
-{{"salomlar": [<start second of each "Assalomu alaykum">, ...],
-  "t1": <start of block B in seconds (the "Assalomu alaykum" that opens the congratulation; if there is none,
-         the end of the introduction)>,
-  "t2": <start of block C in seconds>,
+{{"qismlar": [{{"tur": "<id>", "bosh": <start second>, "izoh": "<2-5 Uzbek words about this part>"}}, ...],
+  "salomlar": [<start second of each "Assalomu alaykum">, ...],
   "kimga": "<id>", "matn": "<what the speaker says, transcribed, max 500 characters>",
-  "izoh": "<very short Uzbek description: kimga, 1-qism ..., 2-qism ..., 3-qism ...>"}}"""
+  "izoh": "<very short Uzbek description of the whole greeting>"}}"""
 
 
 KIMGA_SOZLAR = {   # (lotin/kirill, normallashtirilgan) murojaat so'zlari -> toifa
@@ -524,6 +525,9 @@ def kimga_sozdan(matn):
     return max(hisob, key=hisob.get) if hisob else ""
 
 
+QISM_NOMI = {"tanishuv": "👋 Tanishuv", "tabrik": "💐 Tabrik", "sher": "📜 She'r", "tilak": "🤲 Tilaklar", "xulosa": "🎀 Yakun"}
+
+
 def gemini_chegara_fn(s):
     if not GEMINI_KEY:
         return None
@@ -549,22 +553,32 @@ def gemini_chegara_fn(s):
         j = json.loads(matn[matn.find("{"):matn.rfind("}") + 1])
         kimga = str(j.get("kimga", "")).strip().lower()
         kimga = kimga if kimga in B.TOIFALAR else ""
-        # 2-musiqa: tanishtiruvdan keyingi birinchi "Assalomu alaykum" (yozuv boshidagi salom hisobga olinmaydi)
-        t1 = float(j["t1"])
         try:
             salomlar = sorted(float(x) for x in (j.get("salomlar") or []) if x is not None)
         except (TypeError, ValueError):
             salomlar = []
-        keyingi = [x for x in salomlar if x >= 4.0 and x < float(j["t2"]) - 2]
-        if keyingi:
-            t1 = keyingi[0]
-        log.info("Salomlar=%s, t1=%.1f (AI: %s)", salomlar, t1, j.get("t1"))
-        # so'zlar bo'yicha qo'shimcha tekshiruv: matnda aniq murojaat bo'lsa, o'shani olamiz
+        qismlar = []
+        for q in (j.get("qismlar") or [])[:12]:
+            try:
+                tur = str(q.get("tur", "")).strip().lower()
+                qismlar.append({"tur": tur if tur in QISM_NOMI else "tabrik", "bosh": max(0.0, float(q["bosh"])),
+                                "izoh": str(q.get("izoh", ""))[:60]})
+            except (TypeError, ValueError, KeyError, AttributeError):
+                continue
+        qismlar.sort(key=lambda q: q["bosh"])
+        # tabrik bo'limi "Assalomu alaykum" dan boshlansa — aniq o'sha so'zga to'g'rilaymiz
+        for q in qismlar:
+            if q["tur"] == "tabrik" and q["bosh"] > 3:
+                yaqin = [x for x in salomlar if x >= 4.0 and abs(x - q["bosh"]) <= 8]
+                if yaqin:
+                    q["bosh"] = min(yaqin, key=lambda x: abs(x - q["bosh"]))
+                break
+        log.info("AI qismlar=%s salomlar=%s", [(q["tur"], round(q["bosh"], 1)) for q in qismlar], salomlar)
         soz = kimga_sozdan(str(j.get("matn", "")) + " " + str(j.get("izoh", "")))
         if soz and soz != kimga:
             log.info("Kimga: AI=%s, so'zlar=%s -> %s", kimga, soz, soz)
             kimga = soz
-        return t1, float(j["t2"]), str(j.get("izoh", ""))[:300], kimga
+        return {"qismlar": qismlar, "izoh": str(j.get("izoh", ""))[:300], "toifa": kimga}
     return fn
 
 
@@ -869,7 +883,7 @@ async def api_ai_montaj(request):
     birinchi = random.choice(kayf or fonlar)
     qolgan = [x for x in tasir if x is not birinchi] or [x for x in fonlar if x is not birinchi] or [birinchi]
     random.shuffle(qolgan)
-    tanlov = [birinchi] + (qolgan * 2)[:2]
+    tanlov = [birinchi] + qolgan[:6]          # 1-qism + har bir keyingi qism uchun alohida musiqa (6 tagacha)
     rejim = p.get("qoshiq_rejim") or ("avto" if p.get("qoshiq", True) else "yoq")
     tanlangan = p.get("tanlangan") if isinstance(p.get("tanlangan"), dict) else None
     # o'z kutubxonasidagi qo'shiq imzosiz keladi — file_id faqat shu botniki bo'lishi mumkin, xavfsiz
@@ -934,15 +948,14 @@ async def api_ai_montaj(request):
                                       sozlama={"fon": sozlama.get("fon"), "qoshiq_max": int(sozlama.get("qoshiq_max") or 240),
                                                "tozala": bool(sozlama.get("tozala"))})
         q_path, q_nom = info["qoshiq"], info.get("q_nom")
-        nomlar = [x.get("n", "Musiqa") for x in (tanlov * 3)[:3]]
-        L, v = info.get("L", 5.0), M.vaqt_yoz
+        v = M.vaqt_yoz
         kim = {"tugilgan": "🎂 Tug'ilgan kun", "ona": "🌷 Onaga", "dada": "👨 Dadaga", "dost": "🤝 Do'stga", "amma": "👩 Amma/xolaga",
                "amaki": "🧔 Amaki/tog'aga", "ayol": "💐 Turmush o'rtog'iga", "erkak": "🤵 Turmush o'rtog'iga", "farzand": "👶 Farzandga",
                "aka": "🧑 Akaga", "uka": "👦 Ukaga"}.get(info.get("toifa"), "")
-        caption = ("🤖 Tabrik montaji tayyor!" + (f" · {kim}" if kim else "") + "\n\n"
-                   f"1️⃣ Tanishuv  {v(0)}–{v(info['t1'] + L)} · 🎵 {nomlar[0]}\n"
-                   f"2️⃣ Tabrik  {v(info['t1'] + L)}–{v(info['t2'] + L)} · 🎵 {nomlar[1]}\n"
-                   f"3️⃣ Davomi  {v(info['t2'] + L)}–{v(info['dur'] + L)} · 🎵 {nomlar[2]}\n")
+        caption = "🤖 Tabrik montaji tayyor!" + (f" · {kim}" if kim else "") + "\n\n"
+        for k, q in enumerate(info["qismlar"]):
+            mus = tanlov[q["mus"]].get("n", "Musiqa") if q["mus"] < len(tanlov) else "Musiqa"
+            caption += f"{k + 1}. {QISM_NOMI.get(q['tur'], q['tur'])}  {v(q['bosh'])}–{v(q['oxir'])} · 🎵 {mus}\n"
         caption += f"🎤 Oxirida qo'shiq: {q_nom}\n" if q_path else ""
         caption += ("\n🧠 " + info["izoh"]) if info["usul"] == "ai" and info["izoh"] else \
                    ("\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi" if info["usul"] != "ai" else "")
