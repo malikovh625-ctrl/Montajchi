@@ -46,6 +46,35 @@ async def ishga(args, timeout=900):
     return p.returncode, err.decode("utf-8", "ignore")
 
 
+async def ishga_jarayon(args, jami_sek, cb, timeout=3600):
+    """ffmpeg'ni ishga tushiradi va 'time=' bo'yicha bajarilish ulushini (0..1) cb ga beradi."""
+    p = await asyncio.create_subprocess_exec(
+        FFMPEG, "-hide_banner", "-y", *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+    oxirgi, bufer = b"", []
+
+    async def oqi():
+        nonlocal oxirgi
+        while True:
+            chunk = await p.stderr.read(4096)
+            if not chunk:
+                break
+            bufer.append(chunk)
+            oxirgi = (oxirgi + chunk)[-400:]
+            m = re.findall(rb"time=(\d+):(\d+):(\d+\.\d+)", oxirgi)
+            if m and jami_sek > 0:
+                h, mi, se = m[-1]
+                try:
+                    cb(min(1.0, (int(h) * 3600 + int(mi) * 60 + float(se)) / jami_sek))
+                except Exception:
+                    pass
+    try:
+        await asyncio.wait_for(asyncio.gather(oqi(), p.wait()), timeout)
+    except asyncio.TimeoutError:
+        p.kill()
+        raise MontajXato("Ishlov berish juda uzoq davom etdi.")
+    return p.returncode, b"".join(bufer).decode("utf-8", "ignore")
+
+
 async def malumot(path):
     """Davomiylik va oqimlar haqida ma'lumot."""
     _, err = await ishga(["-i", path], timeout=60)
@@ -221,13 +250,21 @@ def pauzaga_yopishtir(t, pz, dur):
     return o if abs(o - t) <= max(3.0, dur * 0.08) else t
 
 
-async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=240):
+SOZ_FON = {"past": (0.22, 0.60), "orta": (0.32, 0.72), "baland": (0.45, 0.85)}
+
+
+async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=240, jarayon=None, sozlama=None):
     """
     ovoz       — yozilgan tabrik (audio yoki video)
     musiqalar  — 3 ta fon musiqa fayli (kamida 1 ta; kam bo'lsa takrorlanadi)
-    qoshiq     — oxiriga qo'yiladigan qo'shiq fayli yoki None
-    chegara_fn — async (ovoz_path, dur, pauzalar) -> (t1, t2, izoh) | None  (AI tahlili)
+    qoshiq     — qo'shiq fayli, None, yoki async fn(toifa) -> (fayl, nom) — AI aniqlagan toifa bo'yicha tanlash
+    chegara_fn — async (ovoz_path, dur, pauzalar) -> (t1, t2, izoh[, toifa]) | None  (AI tahlili)
+    jarayon    — fn(foiz, matn) — bajarilish foizi
+    sozlama    — {"fon": past|orta|baland, "qoshiq_max": soniya, "tozala": bool}
     """
+    soz = sozlama or {}
+    j = jarayon or (lambda f, m: None)
+    qoshiq_max = int(soz.get("qoshiq_max") or qoshiq_max)
     m = await malumot(ovoz)
     if not m["audio"]:
         raise MontajXato("Yuklangan faylda ovoz yo'q.")
@@ -238,27 +275,36 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         raise MontajXato("Avval «Mening profilim → Fon musiqalarim» bo'limiga fon musiqa yuklang.")
     mus = (musiqalar * 3)[:3]
 
+    j(12, "Ovozdagi pauzalar aniqlanmoqda")
     pz = await pauzalar(ovoz)
-    izoh, usul = "", "pauza"
+    izoh, usul, toifa = "", "pauza", ""
     t = None
     if chegara_fn:
+        j(20, "Sun'iy intellekt ovozni tinglamoqda")
         try:
             t = await chegara_fn(ovoz, dur, pz)
         except Exception:
             t = None
     if t:
-        t1, t2, izoh = t
+        t1, t2, izoh = t[:3]
+        toifa = t[3] if len(t) > 3 else ""
         t1, t2 = pauzaga_yopishtir(t1, pz, dur), pauzaga_yopishtir(t2, pz, dur)
         usul = "ai"
     if not t or not (2.5 <= t1 < t2 - 2.5 and t2 <= dur - 2):
         t1, t2 = oddiy_chegaralar(dur, pz)
         usul = "pauza"
 
+    q_nom = ""
+    if callable(qoshiq):
+        j(38, "Mos qo'shiq tanlanmoqda")
+        qoshiq, q_nom = await qoshiq(toifa)
+
     L, TAIL, X = 2.0, 3.0, 2.0            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)
     oxir = dur + L + TAIL
     qismlar = [(0.0, t1 + L), (t1 + L, t2 + L), (t2 + L, oxir)]
 
     # musiqalar boshidagi/oxiridagi jimlikni olib tashlaymiz — o'tishda "teshik" qolmasin
+    j(45, "Fon musiqalar tayyorlanmoqda")
     tozalar = []
     for i, f in enumerate(mus):
         tozalar.append(await jimlikni_kes(f, os.path.join(papka, f"toza{i}.m4a")))
@@ -272,7 +318,8 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         args += ["-i", qoshiq]
 
     fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
-    fg = [f"[0:a]{fmt},highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100,"
+    tozalash = "afftdn=nf=-28:nr=12," if soz.get("tozala") else ""
+    fg = [f"[0:a]{fmt},highpass=f=70,{tozalash}loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100,"
           f"adelay={int(L * 1000)}:all=1,apad=pad_dur={TAIL},asetpts=N/SR/TB[ov]",
           "[ov]anull[ov1]"]
     for i, (a, b) in enumerate(qismlar):
@@ -287,7 +334,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
                   f"adelay={int(bosh * 1000)}:all=1,asetpts=N/SR/TB[m{i}]")
     # Musiqa balandligi: gapirilganda O'RTACHA (ovozdan ~10 dB past), pauzalarda va boshida/oxirida baland.
     # Kompressor o'rniga aniq jadval — pauzalar ma'lum, shuning uchun o'tishlar silliq va oldindan aytib bo'ladigan.
-    G_NUTQ, G_PAUZA, RAMPA = 0.32, 0.72, 0.35
+    (G_NUTQ, G_PAUZA), RAMPA = SOZ_FON.get(soz.get("fon"), SOZ_FON["orta"]), 0.35
     oraliqlar = [(-5.0, L - 0.15)] + [(a + L, b + L) for a, b in pz if b - a >= 0.6][:120] + [(dur + L + 0.1, oxir + 30)]
     yig = "+".join(f"clip(min(t-{a:.2f}\\,{b:.2f}-t)/{RAMPA}\\,0\\,1)" for a, b in oraliqlar)
     vol = f"{G_NUTQ}+{G_PAUZA - G_NUTQ}*min(1\\,{yig})"
@@ -301,8 +348,14 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         fg.append("[nutq]alimiter=limit=0.95[out]")
     out = os.path.join(papka, "tabrik_montaj.mp3")
     args += ["-filter_complex", ";".join(fg), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "192k", out]
-    await bajar(args, out)
-    return out, {"t1": t1, "t2": t2, "dur": dur, "usul": usul, "izoh": izoh, "qoshiq": bool(qoshiq)}
+    jami = oxir + (q_dur - 3 if qoshiq else 0)
+    j(50, "Musiqalar ovozga qo'shilmoqda")
+    kod, err = await ishga_jarayon(args, jami, lambda p: j(50 + int(p * 45), "Musiqalar ovozga qo'shilmoqda"))
+    if kod != 0 or not os.path.exists(out):
+        raise MontajXato("Montaj bajarilmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
+    j(96, "Tayyor fayl yuborilmoqda")
+    return out, {"t1": t1, "t2": t2, "dur": dur, "usul": usul, "izoh": izoh, "qoshiq": bool(qoshiq),
+                 "toifa": toifa, "q_nom": q_nom}
 
 
 async def jimlikni_kes(kirish, chiqish, max_sek=420):

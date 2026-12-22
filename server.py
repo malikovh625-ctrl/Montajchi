@@ -13,6 +13,7 @@ import logging
 import os
 import random
 import base64
+import re
 import shutil
 import tempfile
 import time
@@ -21,6 +22,7 @@ from urllib.parse import parse_qsl
 from aiohttp import web, ClientSession, FormData, ClientTimeout
 
 import montaj as M
+import baza as B
 
 TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 URL = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
@@ -146,13 +148,14 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
         async with NAVBAT:
             kutayotganlar -= 1
             rec["holat"] = "ishlanmoqda"
+            rec.setdefault("foiz", 2)
             out, turi, caption = await ish_fn()
             if os.path.getsize(out) > TG_MAX:
                 raise M.MontajXato("Tayyor fayl 50 MB dan katta bo'ldi. Qisqaroq fayl yuboring.")
             fid = await tg_fayl(s, user_id, out, turi, caption)
             if not fid:
                 raise M.MontajXato("Faylni yuborib bo'lmadi.")
-            rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=caption)
+            rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=caption, foiz=100)
     except M.MontajXato as e:
         rec.update(holat="xato", xato=str(e))
         await tg(s, "sendMessage", chat_id=user_id, text=f"❌ {e}")
@@ -272,6 +275,12 @@ async def api_musiqa(request):
                 d["d"] = round(m["dur"])
                 if maydon.get("tur", "fon") == "fon":
                     d["k"] = await kayfiyat_aniqla(s, path)
+                else:
+                    try:
+                        q_nom, q_ijr = await meta(path)
+                        await B.qosh(d["f"], q_nom or d["n"], q_ijr, "boshqa", round(m["dur"]), user["id"])
+                    except Exception:
+                        log.exception("Bazaga qo'shiq")
                 natija.append(d)
             else:
                 natija.append({"xato": f"«{nom}» saqlanmadi"})
@@ -346,9 +355,13 @@ Split it into exactly 3 consecutive parts:
 Boundaries MUST be placed inside one of these detected pauses (seconds, start-end):
 {pauzalar}
 Total duration: {dur:.1f} s.
+Also decide WHOM the greeting is addressed to, from the words (e.g. "onajon", "dadajon", "do'stim", "akajon",
+"turmush o'rtog'im", "qizim/o'g'lim", "tug'ilgan kuning"...). Pick exactly one id:
+ tugilgan (general birthday), ona (mother), dada (father), dost (friend), amma (aunt), amaki (uncle),
+ ayol (wife, said by husband), erkak (husband, said by wife), farzand (child), aka (elder brother), uka (younger brother).
 Answer with JSON only:
-{{"t1": <end of part 1, seconds>, "t2": <end of part 2, seconds>,
-  "izoh": "<very short Uzbek description: 1-qism ..., 2-qism ..., 3-qism ...>"}}"""
+{{"t1": <end of part 1, seconds>, "t2": <end of part 2, seconds>, "kimga": "<id>",
+  "izoh": "<very short Uzbek description: kimga, 1-qism ..., 2-qism ..., 3-qism ...>"}}"""
 
 
 def gemini_chegara_fn(s):
@@ -374,7 +387,8 @@ def gemini_chegara_fn(s):
             return None
         matn = d["candidates"][0]["content"]["parts"][0]["text"]
         j = json.loads(matn[matn.find("{"):matn.rfind("}") + 1])
-        return float(j["t1"]), float(j["t2"]), str(j.get("izoh", ""))[:300]
+        kimga = str(j.get("kimga", "")).strip().lower()
+        return float(j["t1"]), float(j["t2"]), str(j.get("izoh", ""))[:300], (kimga if kimga in B.TOIFALAR else "")
     return fn
 
 
@@ -415,6 +429,133 @@ async def kayfiyat_aniqla(s, path):
         return "tasirli"
 
 
+# ---------------- Qo'shiqlar: qidirish, havola, yuklash, toifa ----------------
+async def json_user(request):
+    try:
+        d = await request.json()
+    except Exception:
+        return None, None
+    return d, tekshir_initdata(d.get("initData", ""))
+
+
+async def api_qoshiq_izla(request):
+    d, user = await json_user(request)
+    if not user:
+        return web.json_response({"ok": False, "xato": "Ilovani Telegram bot ichidan oching."})
+    q = str(d.get("q", ""))[:100]
+    natija = []
+    try:
+        natija = [dict(x, manba="baza", s=imzo(x["f"])) for x in await B.izla(q, 15)]
+    except Exception:
+        log.exception("Baza qidiruv")
+    natija += await jamendo_izla(request.app["s"], q)
+    return web.json_response({"ok": True, "natija": natija[:25]})
+
+
+def xavfsiz_url(url):
+    """Faqat ochiq internetdagi http(s) manzillar (ichki tarmoq manzillari bloklanadi)."""
+    import ipaddress, socket
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False
+    try:
+        for info in socket.getaddrinfo(u.hostname, None):
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+    except Exception:
+        return False
+    return True
+
+
+async def meta(path):
+    _, err = await M.ishga(["-i", path], timeout=60)
+    t = re.search(r"\n\s*title\s*:\s*(.+)", err, re.I)
+    a = re.search(r"\n\s*artist\s*:\s*(.+)", err, re.I)
+    return (t[1].strip()[:100] if t else ""), (a[1].strip()[:100] if a else "")
+
+
+async def qoshiq_saqla(s, uid, path, asl_nom):
+    m = await M.malumot(path)
+    if not m["audio"]:
+        raise web.HTTPBadRequest(text="Bu havolada audio topilmadi. Qo'shiqning mp3/m4a fayliga to'g'ridan-to'g'ri havola kerak.")
+    nom, ijrochi = await meta(path)
+    if not nom:
+        nom = os.path.splitext(asl_nom)[0][:100] or "Qo'shiq"
+    d = await tg_saqla(s, uid, path, (f"{ijrochi} - {nom}" if ijrochi else nom)[:80] + os.path.splitext(path)[1])
+    if not d:
+        raise web.HTTPBadRequest(text="Qo'shiqni saqlab bo'lmadi.")
+    try:
+        await B.qosh(d["f"], nom, ijrochi, "boshqa", round(m["dur"]), uid)
+    except Exception:
+        log.exception("Bazaga yozish")
+    return {"f": d["f"], "s": imzo(d["f"]), "nom": nom, "ijrochi": ijrochi, "d": round(m["dur"])}
+
+
+async def api_qoshiq_havola(request):
+    d, user = await json_user(request)
+    if not user:
+        return web.json_response({"ok": False, "xato": "Ilovani Telegram bot ichidan oching."})
+    url = str(d.get("url", "")).strip()[:1000]
+    if not xavfsiz_url(url):
+        return web.json_response({"ok": False, "xato": "Havola noto'g'ri. http:// yoki https:// bilan boshlanadigan havola yuboring."})
+    papka = tempfile.mkdtemp(prefix="qh_")
+    try:
+        s = request.app["s"]
+        async with s.get(url, timeout=ClientTimeout(total=180), max_redirects=5) as r:
+            tur = r.headers.get("Content-Type", "")
+            if r.status != 200:
+                raise web.HTTPBadRequest(text=f"Havola ochilmadi (javob {r.status}).")
+            if "text/html" in tur:
+                raise web.HTTPBadRequest(text="Bu havola sahifa, audio fayl emas. Qo'shiqning o'ziga (mp3, m4a) "
+                                              "olib boradigan havola kerak — yoki qo'shiqni fayl qilib yuklang.")
+            ext = os.path.splitext(r.url.path)[1][:5] or ".mp3"
+            path, hajm = os.path.join(papka, "havola" + ext), 0
+            with open(path, "wb") as f:
+                async for chunk in r.content.iter_chunked(1 << 16):
+                    hajm += len(chunk)
+                    if hajm > TG_YUKLASH_MAX:
+                        raise web.HTTPBadRequest(text="Qo'shiq 20 MB dan katta.")
+                    f.write(chunk)
+        natija = await qoshiq_saqla(s, user["id"], path, os.path.basename(r.url.path) or "qoshiq.mp3")
+        return web.json_response({"ok": True, "qoshiq": natija})
+    except web.HTTPException as e:
+        return web.json_response({"ok": False, "xato": e.text})
+    except Exception:
+        log.exception("Havola")
+        return web.json_response({"ok": False, "xato": "Qo'shiqni yuklab bo'lmadi. Havolani tekshiring."})
+    finally:
+        shutil.rmtree(papka, ignore_errors=True)
+
+
+async def api_qoshiq_fayl(request):
+    papka = tempfile.mkdtemp(prefix="qf_")
+    try:
+        fayllar, maydon, user = await formani_oqi(request, papka, max_fayl=1, max_mb=20)
+        if not fayllar:
+            raise web.HTTPBadRequest(text="Qo'shiq tanlanmadi.")
+        natija = await qoshiq_saqla(request.app["s"], user["id"], fayllar[0][0], fayllar[0][1])
+        if maydon.get("toifa"):
+            await B.toifa_qoy(natija["f"], maydon["toifa"])
+        return web.json_response({"ok": True, "qoshiq": natija})
+    except Exception as e:
+        return xato_javob(e)
+    finally:
+        shutil.rmtree(papka, ignore_errors=True)
+
+
+async def api_qoshiq_toifa(request):
+    d, user = await json_user(request)
+    if not user or not d.get("f"):
+        return web.json_response({"ok": False})
+    try:
+        await B.toifa_qoy(str(d["f"]), str(d.get("toifa", "boshqa")))
+    except Exception:
+        log.exception("Toifa")
+    return web.json_response({"ok": True})
+
+
 async def api_kayfiyat(request):
     """Eski yuklangan fon musiqalarning kayfiyatini aniqlash (har safar 8 tagacha)."""
     try:
@@ -435,6 +576,47 @@ async def api_kayfiyat(request):
     finally:
         shutil.rmtree(papka, ignore_errors=True)
     return web.json_response({"ok": True, "kayfiyat": natija})
+
+
+def jamendo_token(url, nom):
+    t = base64.urlsafe_b64encode(json.dumps({"u": url, "n": nom}).encode()).decode()
+    return t + "." + hmac.new(TOKEN.encode(), t.encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def jamendo_ochir(token):
+    try:
+        t, sig = str(token).rsplit(".", 1)
+        if not hmac.compare_digest(hmac.new(TOKEN.encode(), t.encode(), hashlib.sha256).hexdigest()[:16], sig):
+            return None
+        return json.loads(base64.urlsafe_b64decode(t.encode()))
+    except Exception:
+        return None
+
+
+async def jamendo_yukla(s, d, papka):
+    path = os.path.join(papka, "qoshiq_j.mp3")
+    async with s.get(d["u"], timeout=ClientTimeout(total=300)) as r:
+        with open(path, "wb") as f:
+            async for chunk in r.content.iter_chunked(1 << 16):
+                f.write(chunk)
+    return path, d.get("n", "Qo'shiq") + " (Jamendo, CC)"
+
+
+async def jamendo_izla(s, q):
+    if not JAMENDO_ID or not q:
+        return []
+    from urllib.parse import quote
+    url = (f"https://api.jamendo.com/v3.0/tracks/?format=json&limit=10&audiodownload_allowed=true"
+           f"&search={quote(q)}&client_id={JAMENDO_ID}")
+    try:
+        async with s.get(url) as r:
+            d = await r.json()
+        return [{"manba": "jamendo", "j": jamendo_token(t.get("audiodownload") or t["audio"], f"{t['artist_name']} — {t['name']}"),
+                 "nom": t["name"], "ijrochi": t["artist_name"], "d": int(t.get("duration") or 0)}
+                for t in d.get("results", [])]
+    except Exception:
+        log.exception("Jamendo qidiruv")
+        return []
 
 
 async def jamendo_qoshiq(s, papka):
@@ -484,8 +666,43 @@ async def api_ai_montaj(request):
     qolgan = [x for x in tasir if x is not birinchi] or [x for x in fonlar if x is not birinchi] or [birinchi]
     random.shuffle(qolgan)
     tanlov = [birinchi] + (qolgan * 2)[:2]
-    qoshiq_tanlov = random.choice(qoshiqlar) if (p.get("qoshiq", True) and qoshiqlar) else None
+    rejim = p.get("qoshiq_rejim") or ("avto" if p.get("qoshiq", True) else "yoq")
+    tanlangan = p.get("tanlangan") if isinstance(p.get("tanlangan"), dict) else None
+    if rejim in ("tanlash", "yuklash") and not (tanlangan and (imzo_togri(tanlangan) or jamendo_ochir(tanlangan.get("j")))):
+        shutil.rmtree(papka, ignore_errors=True)
+        return web.json_response({"ok": False, "xato": "Qo'shiq tanlanmagan. Qo'shiqni tanlang yoki «Avto qo'shiq»ni belgilang."})
+    sozlama = p.get("sozlama") if isinstance(p.get("sozlama"), dict) else {}
     s, ovoz0 = request.app["s"], (fayllar[0][0] if fayllar else None)
+
+    async def qoshiq_fn(toifa):
+        """AI aniqlagan toifaga mos qo'shiq: umumiy baza -> «Tug'ilgan kun» -> foydalanuvchi qo'shiqlari -> Jamendo."""
+        if rejim == "yoq":
+            return None, ""
+        if rejim in ("tanlash", "yuklash"):
+            if tanlangan.get("j"):
+                return await jamendo_yukla(s, jamendo_ochir(tanlangan["j"]), papka)
+            return await tg_yukla(s, tanlangan["f"], papka, "qoshiq"), tanlangan.get("nom") or "Tanlangan qo'shiq"
+        royxat = []
+        try:
+            for t in ([toifa] if toifa else []) + ["tugilgan"]:
+                royxat = await B.toifadan(t, 1)
+                if royxat:
+                    break
+        except Exception:
+            log.exception("Baza")
+        if not royxat:
+            oz = [x for x in qoshiqlar if toifa and x.get("c") == toifa] or [x for x in qoshiqlar if x.get("c") == "tugilgan"] or qoshiqlar
+            royxat = [{"f": x["f"], "nom": x.get("n", "")} for x in oz[:50]]
+            random.shuffle(royxat)
+        if royxat:
+            x = royxat[0]
+            nom = " — ".join(y for y in (x.get("ijrochi"), x.get("nom")) if y) or "Qo'shiq"
+            return await tg_yukla(s, x["f"], papka, "qoshiq"), nom
+        return await jamendo_qoshiq(s, papka)
+
+    def jarayon(foiz, matn):
+        if ish in ISHLAR:
+            ISHLAR[ish].update(foiz=int(foiz), bosqich=matn)
 
     async def ish_fn():
         ovoz = ovoz0 or await tg_yukla(s, ovoz_tg, papka, "ovoz")
@@ -493,16 +710,19 @@ async def api_ai_montaj(request):
         mb = {"f": ovoz_tg, "s": imzo(ovoz_tg)} if ovoz_tg else await manba_saqla(s, user["id"], ovoz, (fayllar[0][1] if fayllar else "ovoz.m4a"))
         if mb and ish in ISHLAR:
             ISHLAR[ish]["manba"] = {"ovoz": mb}
+        jarayon(4, "Fon musiqalar yuklanmoqda")
         paths = [await tg_yukla(s, x["f"], papka, f"fon{i}") for i, x in enumerate(tanlov)]
-        q_path, q_nom = None, None
-        if qoshiq_tanlov:
-            q_path, q_nom = await tg_yukla(s, qoshiq_tanlov["f"], papka, "qoshiq"), qoshiq_tanlov.get("n", "Qo'shiq")
-        elif p.get("qoshiq", True):
-            q_path, q_nom = await jamendo_qoshiq(s, papka)
-        out, info = await M.ai_tabrik(ovoz, paths, q_path, papka, gemini_chegara_fn(s))
+        jarayon(10, "Ovoz tayyorlanmoqda")
+        out, info = await M.ai_tabrik(ovoz, paths, qoshiq_fn, papka, gemini_chegara_fn(s), jarayon=jarayon,
+                                      sozlama={"fon": sozlama.get("fon"), "qoshiq_max": int(sozlama.get("qoshiq_max") or 240),
+                                               "tozala": bool(sozlama.get("tozala"))})
+        q_path, q_nom = info["qoshiq"], info.get("q_nom")
         nomlar = [x.get("n", "Musiqa") for x in (tanlov * 3)[:3]]
         L, v = 2.0, M.vaqt_yoz
-        caption = ("🤖 AI tabrik montaji tayyor!\n\n"
+        kim = {"tugilgan": "🎂 Tug'ilgan kun", "ona": "🌷 Onaga", "dada": "👨 Dadaga", "dost": "🤝 Do'stga", "amma": "👩 Amma/xolaga",
+               "amaki": "🧔 Amaki/tog'aga", "ayol": "💐 Turmush o'rtog'iga", "erkak": "🤵 Turmush o'rtog'iga", "farzand": "👶 Farzandga",
+               "aka": "🧑 Akaga", "uka": "👦 Ukaga"}.get(info.get("toifa"), "")
+        caption = ("🤖 Tabrik montaji tayyor!" + (f" · {kim}" if kim else "") + "\n\n"
                    f"1️⃣ Tanishuv  {v(0)}–{v(info['t1'] + L)} · 🎵 {nomlar[0]}\n"
                    f"2️⃣ Tabrik  {v(info['t1'] + L)}–{v(info['t2'] + L)} · 🎵 {nomlar[1]}\n"
                    f"3️⃣ Davomi  {v(info['t2'] + L)}–{v(info['dur'] + L)} · 🎵 {nomlar[2]}\n")
@@ -659,7 +879,7 @@ async def api_holat(request):
         if not r or r["uid"] != user["id"]:
             javob[ish] = {"holat": "nomalum"}
             continue
-        x = {"holat": r["holat"]}
+        x = {"holat": r["holat"], "foiz": r.get("foiz", 0), "bosqich": r.get("bosqich", "")}
         if r["holat"] == "tayyor":
             x.update(f=r.get("f", ""), turi=r.get("turi"), izoh=r.get("izoh", ""),
                      s=imzo(r["f"]) if r.get("f") else "", manba=r.get("manba"))
@@ -720,6 +940,7 @@ async def index(request):
 
 async def boshlash(app):
     app["s"] = ClientSession(timeout=ClientTimeout(total=60))
+    app["baza"] = await B.boshlash()
     # Telegram sozlamalari fonda bajariladi — port darhol ochiladi va Render deployni tugatadi
     app["sozlash"] = asyncio.get_running_loop().create_task(telegram_sozla(app))
 
@@ -751,6 +972,7 @@ async def _telegram_sozla(s):
 
 async def tugatish(app):
     await app["s"].close()
+    await B.tugatish()
 
 
 def main():
@@ -767,6 +989,10 @@ def main():
     app.router.add_post("/api/holat", api_holat)
     app.router.add_post("/api/slaydshou", api_slaydshou)
     app.router.add_post("/api/kayfiyat", api_kayfiyat)
+    app.router.add_post("/api/qoshiq/izla", api_qoshiq_izla)
+    app.router.add_post("/api/qoshiq/havola", api_qoshiq_havola)
+    app.router.add_post("/api/qoshiq/fayl", api_qoshiq_fayl)
+    app.router.add_post("/api/qoshiq/toifa", api_qoshiq_toifa)
     app.router.add_get("/api/eshit", api_eshit)
     app.router.add_post("/api/qayta", api_qayta)
     app.on_startup.append(boshlash)
