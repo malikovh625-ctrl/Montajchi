@@ -924,9 +924,14 @@ async def api_slaydshou(request):
         return xato_javob(e)
 
     s, nisbat = request.app["s"], p.get("nisbat", "9:16")
-    uslub, mavzu = p.get("uslub", "kartochka"), p.get("mavzu", "oltin")
+    uslub, mavzu = p.get("uslub", "kartochka"), p.get("mavzu", "tasodifiy")
+
+    def jarayon(foiz, matn=""):
+        if ish in ISHLAR:
+            ISHLAR[ish].update(foiz=int(foiz), bosqich=matn)
 
     async def ish_fn():
+        jarayon(3)
         a = audio or await tg_yukla(s, audio_tg, papka, "audio_tg")
         yollar, mb_rasm = [], []
         for i, x in enumerate(tartib):
@@ -937,6 +942,7 @@ async def api_slaydshou(request):
             else:
                 yollar.append(await tg_yukla(s, x["f"], papka, f"eski{i:02d}"))
                 mb_rasm.append({"f": x["f"], "s": x["s"]})
+            jarayon(3 + 9 * (i + 1) / len(tartib))
         mb_audio = {"f": audio_tg, "s": imzo(audio_tg)} if audio_tg else await manba_saqla(s, user["id"], a, "audio.mp3")
         if ish in ISHLAR:
             ISHLAR[ish]["manba"] = {"audio": mb_audio, "rasmlar": [r for r in mb_rasm if r],
@@ -946,7 +952,12 @@ async def api_slaydshou(request):
             out, info = await M.slaydshou(rasmlar_, a, papka, nisbat)
             qosh = "🎞 Klassik"
         else:
-            out, info = await M.kartochkali_slaydshou(rasmlar_, a, papka, nisbat, mavzu)
+            if mavzu not in ("oltin", "pushti", "tun", "moviy", "qizil", "yashil", "aralash"):
+                mavzu_ = random.choice(["oltin", "pushti", "tun", "moviy", "qizil", "yashil"])
+            else:
+                mavzu_ = mavzu
+            out, info = await M.kartochkali_slaydshou(rasmlar_, a, papka, nisbat, mavzu_,
+                                                      jarayon=lambda p: jarayon(12 + p * 86))
             qosh = info.get("mavzu", "")
         return out, "video", (f"🎬 Slaydshou video tayyor!\n🖼 {len(rasmlar_)} ta rasm · {info['slayd']} ta slayd · "
                               f"⏱ {M.vaqt_yoz(info['dur'])} · {nisbat} · {qosh}")

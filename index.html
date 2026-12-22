@@ -523,21 +523,23 @@
     <div class="rasmlar" id="ss-rasmlar"></div>
     <p class="izoh">Rasmlar yuklangan tartibda ko'rsatiladi. Video uzunligi audioga teng bo'ladi — rasm kam bo'lsa takrorlanadi.</p>
   </div>
-  <div class="karta">
-    <div class="yorliq">3. Uslub</div>
-    <div class="chips" data-nom="uslub"><button data-v="kartochka" class="tan">✨ Animatsion kartochka</button><button data-v="klassik">🎞 Klassik (to'liq ekran)</button></div>
-    <div id="ss-fon-blok">
-      <div class="yorliq" style="margin-top:16px">Fon</div>
-      <div class="fonlar" id="ss-fonlar"></div>
-    </div>
-  </div>
-  <div class="karta">
-    <div class="yorliq">4. Video o'lchami</div>
-    <div class="chips" data-nom="nisbat"><button data-v="9:16" class="tan">9:16 Reels / Status</button><button data-v="16:9">16:9 YouTube</button><button data-v="1:1">1:1</button></div>
+  <div class="yashirin" style="display:none">
+    <div class="chips" data-nom="uslub"><button data-v="kartochka" class="tan">k</button></div>
+    <div class="chips" data-nom="nisbat"><button data-v="9:16" class="tan">9:16</button></div>
+    <div id="ss-fon-blok"><div class="fonlar" id="ss-fonlar"></div></div>
   </div>
   <div class="ogoh"></div>
   <button class="asosiy pulsar" id="ss-boshla">🎬 Video tayyorlash</button>
-  <p class="izoh" style="margin-top:10px" id="ss-uslub-izoh">Rasmlar ramkali kartochka bo'lib chiroyli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi, ustida yaltiroq zarralar. Tayyor video chatga va «Tayyor montajlar»ga keladi.</p>
+  <div class="karta jr" id="ss-jarayon" style="display:none">
+    <div class="ekv"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="jr-foiz" id="ssjr-foiz">0%</div>
+    <div class="jarayon"><i id="ssjr-bar"></i></div>
+    <div id="ssjr-tayyor" style="display:none">
+      <button class="asosiy" id="ssjr-kor">▶ Videoni ko'rish</button>
+      <button class="ikkinchi" id="ssjr-royxat">📦 Tayyor videolar</button>
+    </div>
+  </div>
+  <p class="izoh" style="margin-top:10px" id="ss-uslub-izoh">Rasmlar ramkali kartochka bo'lib chiroyli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi. Har bir videoga boshqa fon tanlanadi. Video 9:16 o'lchamda tayyorlanadi.</p>
 </section>
 
 <!-- ============ TOIFA TANLASH OYNASI ============ -->
@@ -1039,6 +1041,7 @@ function toifaChiz() {}
 // ---------- Rasmlardan video (slaydshou) ----------
 let ssAudio = null, ssAudioFayl = null, ssRasmlar = [];
 function ssYangi() {   // "Video yasash" yangidan ochilganda oldingi tanlovlarni tozalash
+  if (!ssIsh) { const j = document.getElementById('ss-jarayon'); if (j) j.style.display = 'none'; const b = document.getElementById('ss-boshla'); if (b) b.style.display = 'block'; }
   ssRasmlar.forEach(x => { if (x.f) URL.revokeObjectURL(x.url); });
   ssRasmlar = []; ssAudio = null; ssAudioFayl = null;
   const t = document.getElementById('ss-sarlavha'); if (t) t.textContent = '🎞️ Video yasash';
@@ -1055,6 +1058,7 @@ $('#ss-rasm-input').onchange = () => {
   ssChiz();
 };
 function ssChiz() {
+  if (!ssIsh && !$('#ssjr-tayyor').offsetParent) { $('#ss-jarayon').style.display = 'none'; $('#ss-boshla').style.display = 'block'; }
   const h = $('#ss-audio-holat'), lb = $('#ss-audio-input').parentElement;
   if (ssAudio || ssAudioFayl) {
     h.style.display = 'flex';
@@ -1064,7 +1068,7 @@ function ssChiz() {
   } else { h.style.display = 'none'; $('#ss-audio-matn').textContent = '🎵 Audio yuklash'; }
   lb.classList.toggle('tanlangan', !!ssAudioFayl);
   // tayyor audio montajlardan tanlash
-  const ta = tayyorlar.filter(x => x.h === 'tayyor' && x.f && x.turi !== 'video').slice(0, 8), joy = $('#ss-tayyorlar');
+  const ta = tayyorlar.filter(x => x.h === 'tayyor' && x.f && x.turi !== 'video').slice(0, 3), joy = $('#ss-tayyorlar');
   joy.innerHTML = ta.length ? '<p class="izoh" style="text-align:left;margin-top:12px">yoki tayyor montajdan tanlang:</p><div class="ss-t"></div>' : '';
   ta.forEach(x => {
     const b = document.createElement('button'); b.textContent = (NOMI[x.a] || '🎵') + ' · ' + (x.n || '');
@@ -1106,10 +1110,40 @@ function uslubIzoh() {
   const k = chip('slaydshou', 'uslub') === 'kartochka';
   $('#ss-fon-blok').style.display = k ? 'block' : 'none';
   $('#ss-uslub-izoh').textContent = k
-    ? "Rasmlar ramkali kartochka bo'lib chiroyli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi, ustida yaltiroq zarralar. Tayyor video chatga va «Tayyor montajlar»ga keladi."
+    ? "Rasmlar ramkali kartochka bo'lib chiroyli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi. Har bir videoga boshqa fon tanlanadi. Video 9:16 o'lchamda tayyorlanadi."
     : "Har bir rasm ekranni to'liq egallaydi, sekin suzadi va silliq o'tishlar bilan almashadi.";
 }
 $('#slaydshou .chips[data-nom="uslub"]').addEventListener('click', () => setTimeout(uslubIzoh, 0));
+
+// --- video tayyorlash foizi ---
+let ssIsh = null, ssTimer = null;
+function ssJr(foiz, bitdi) {
+  const j = $('#ss-jarayon'); j.style.display = 'block'; j.classList.toggle('bitdi', !!bitdi);
+  $('#ssjr-foiz').textContent = foiz + '%'; $('#ssjr-bar').style.width = foiz + '%';
+  $('#ssjr-tayyor').style.display = bitdi ? 'block' : 'none';
+  $('#ss-boshla').style.display = bitdi || !ssIsh ? 'block' : 'none';
+}
+function ssKuzat() {
+  clearTimeout(ssTimer);
+  if (!ssIsh || !tg || !tg.initData) return;
+  fetch('/api/holat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: tg.initData, ishlar: [ssIsh] }) })
+    .then(r => r.json()).then(d => {
+      const r = d.ok && d.ishlar[ssIsh]; if (!r) return;
+      if (r.holat === 'tayyor' || r.holat === 'nomalum') { const i = ssIsh; ssIsh = null; ssJr(100, true); tekshir(); ssOxirgi = i;
+        tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); return; }
+      if (r.holat === 'xato') { ssIsh = null; $('#ss-jarayon').style.display = 'none'; $('#ss-boshla').style.display = 'block'; ogoh('slaydshou', '❌ ' + (r.xato || 'Xato')); tekshir(); return; }
+      ssJr(Math.max(10, Math.round(10 + (r.foiz || 0) * 0.9)), false);
+    }).catch(() => {}).finally(() => { if (ssIsh) ssTimer = setTimeout(ssKuzat, 2000); });
+}
+let ssOxirgi = null;
+$('#ssjr-royxat').onclick = () => { tyFiltr = 'video'; ota.tayyorlar = 'videoMenyu'; ochish('tayyorlar'); };
+$('#ssjr-kor').onclick = () => {
+  const x = tayyorlar.find(t => t.i === ssOxirgi && t.f) || tayyorlar.find(t => t.a === 'slaydshou' && t.h === 'tayyor' && t.f);
+  if (!x) return $('#ssjr-royxat').click();
+  const joy = $('#ssjr-tayyor'); let v = joy.querySelector('video');
+  if (!v) { v = document.createElement('video'); v.controls = true; v.playsInline = true; v.src = eshitUrl(x.f, x.s); joy.insertBefore(v, joy.firstChild); }
+  v.play().catch(() => {});
+};
 
 // rasmni yuborishdan oldin kichraytiramiz (tez yuklanadi, telefon aylantirishi hisobga olinadi)
 async function rasmKichrayt(file, max = 1600) {
@@ -1126,16 +1160,19 @@ $('#ss-boshla').onclick = async () => {
   if (!ssAudio && !ssAudioFayl) return ogoh('slaydshou', 'Avval audio yuklang yoki tayyor montajdan tanlang.');
   if (!ssRasmlar.length) return ogoh('slaydshou', "Galereyadan kamida 1 ta rasm qo'shing.");
   if (!tg || !tg.initData) return ogoh('slaydshou', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
-  ochish('yuklash'); $('#bar').style.width = '0';
+  ssIsh = 'yuklanmoqda'; ssJr(0, false); $('#ss-jarayon').scrollIntoView({ behavior: 'smooth', block: 'center' });
   const fd = new FormData();
   fd.append('initData', tg.initData);
-  const ssParams = Object.assign({ nisbat: chip('slaydshou', 'nisbat'), uslub: chip('slaydshou', 'uslub'), mavzu: ssMavzu }, ssAudio ? { audio_f: ssAudio.f, audio_s: ssAudio.s } : {});
+  const fonTanlov = ['oltin', 'pushti', 'tun', 'moviy', 'qizil', 'yashil'].filter(f => f !== (localStorage.getItem('mj_oxirgi_fon') || ''));
+  const yangiFon = fonTanlov[Math.floor(Math.random() * fonTanlov.length)];
+  try { localStorage.setItem('mj_oxirgi_fon', yangiFon); } catch (e) {}
+  const ssParams = Object.assign({ nisbat: '9:16', uslub: 'kartochka', mavzu: yangiFon }, ssAudio ? { audio_f: ssAudio.f, audio_s: ssAudio.s } : {});
   if (ssAudioFayl) fd.append('audio', ssAudioFayl, ssAudioFayl.name);
   const rasmTartib = []; let y = 0;
   for (let i = 0; i < ssRasmlar.length; i++) {
     const r = ssRasmlar[i];
     if (r.tg) { rasmTartib.push({ f: r.tg.f, s: r.tg.s }); continue; }
-    $('#foiz').textContent = `Rasmlar tayyorlanmoqda… ${i + 1}/${ssRasmlar.length}`;
+    ssJr(Math.round((i + 1) / ssRasmlar.length * 4), false);
     fd.append('rasm', await rasmKichrayt(r.f), `rasm${y}.jpg`);
     rasmTartib.push({ y: y++ });
   }
@@ -1143,19 +1180,17 @@ $('#ss-boshla').onclick = async () => {
   fd.append('params', JSON.stringify(ssParams));
   const nom = ssAudio ? ssAudio.name : ssAudioFayl.name;
   const x = new XMLHttpRequest(); x.open('POST', '/api/slaydshou');
-  x.upload.onprogress = e => { if (e.lengthComputable) { const p = Math.round(e.loaded / e.total * 100);
-    $('#bar').style.width = p + '%'; $('#foiz').textContent = 'Yuklanmoqda… ' + p + '%'; } };
+  x.upload.onprogress = e => { if (e.lengthComputable) ssJr(4 + Math.round(e.loaded / e.total * 6), false); };
   x.onload = () => {
     let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
     if (x.status === 200 && d.ok) {
       tarix.unshift({ a: 'slaydshou', t: 'video', n: nom.slice(0, 28), v: Date.now() }); saqla();
       if (d.ish) tyQosh({ i: d.ish, a: 'slaydshou', n: nom.slice(0, 40), v: Date.now(), h: 'kut' });
-      $('#tayyor-matn').textContent = (d.navbat > 0 ? `Navbatda ${d.navbat} ta ish bor. ` : '') +
-        "🎬 Video tayyorlanmoqda. Uzunligiga qarab bir necha daqiqadan ko'proq vaqt olishi mumkin — sahifani yopsangiz ham video chatga keladi.";
-      ochish('tayyor'); tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
-    } else { ochish('slaydshou'); ogoh('slaydshou', '❌ ' + (d.xato || "Server javob bermadi. Qayta urinib ko'ring.")); }
+      ssIsh = d.ish; ssJr(10, false); ssKuzat();
+      tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
+    } else { ssIsh = null; $('#ss-jarayon').style.display = 'none'; $('#ss-boshla').style.display = 'block'; ogoh('slaydshou', '❌ ' + (d.xato || "Server javob bermadi. Qayta urinib ko'ring.")); }
   };
-  x.onerror = () => { ochish('slaydshou'); ogoh('slaydshou', "❌ Internet aloqasi uzildi. Qayta urinib ko'ring."); };
+  x.onerror = () => { ssIsh = null; $('#ss-jarayon').style.display = 'none'; $('#ss-boshla').style.display = 'block'; ogoh('slaydshou', "❌ Internet aloqasi uzildi. Qayta urinib ko'ring."); };
   x.send(fd);
 };
 

@@ -491,7 +491,7 @@ def slayd_jadval(n_rasm, A, T=1.0, d_min=3.0, d_max=8.0, max_slot=45):
     return tartib, D
 
 
-async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="oltin", max_mb=46, fps=24):
+async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="oltin", max_mb=46, fps=24, jarayon=None):
     """Namunadagidek: animatsion fon + uchib kiruvchi ramkali rasmlar + yaltiroq zarralar."""
     import animatsiya as AN
     if not rasmlar:
@@ -510,7 +510,7 @@ async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="olt
     v_kbps = int(min(4500, max(700, (max_mb * 8192) / A - 170)))
     out = os.path.join(papka, "slaydshou.mp4")
     try:
-        await asyncio.to_thread(AN.render, rasmlar, audio, out, A, W, H, mavzu, fps, v_kbps, FFMPEG, tartib, D, O)
+        await asyncio.to_thread(AN.render, rasmlar, audio, out, A, W, H, mavzu, fps, v_kbps, FFMPEG, tartib, D, O, jarayon)
     except Exception as e:
         raise MontajXato("Video tayyorlanmadi. " + str(e)[-200:])
     return out, {"slayd": len(tartib), "har_biri": round(D, 1), "dur": A, "W": W, "H": H,

@@ -212,7 +212,7 @@ class Slot:
 
 # ---------------------------------------------------------------- asosiy
 def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=2500, ffmpeg="ffmpeg",
-           tartib=None, D=None, OVERLAP=0.45):
+           tartib=None, D=None, OVERLAP=0.45, jarayon=None):
     """Kadrlarni chizib ffmpeg'ga uzatadi. Bloklovchi funksiya — alohida oqimda chaqiring."""
     mavzular = MAVZU_TARTIB if mavzu == "aralash" else [mavzu if mavzu in MAVZULAR else "oltin"]
     n = len(tartib)
@@ -269,6 +269,8 @@ def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=
             if k < 1:
                 img = (img.astype(np.float32) * max(0.0, k)).astype(np.uint8)
             pr.stdin.write(img.tobytes())
+            if jarayon and f % 24 == 0:
+                jarayon(f / jami)
         pr.stdin.close()
         err = pr.stderr.read().decode("utf-8", "ignore")
         kod = pr.wait()
