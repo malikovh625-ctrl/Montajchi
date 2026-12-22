@@ -68,6 +68,52 @@ def fayl_nomi(nom, zaxira="montaj"):
     return nom or zaxira
 
 
+def bezak_sozlama(soz):
+    """Mini App sozlamasidan: matn (izoh), ijrochi, muqova {f, s} — tekshirilgan holda."""
+    soz = soz if isinstance(soz, dict) else {}
+    mq = soz.get("muqova")
+    return {"matn": str(soz.get("matn") or "").strip()[:1000],
+            "ijrochi": re.sub(r"\s+", " ", str(soz.get("ijrochi") or "")).strip()[:60],
+            "muqova": mq if imzo_togri(mq) else None}
+
+
+async def bezak_qoll(s, path, papka, nom, bz):
+    """Audio faylga nom, ijrochi va muqova rasmini yozadi -> (yangi yo'l, {"ijrochi", "thumb"})."""
+    import cv2
+    rasm = thumb = None
+    if bz.get("muqova"):
+        try:
+            rasm = await tg_yukla(s, bz["muqova"]["f"], papka, "muqova")
+            im = cv2.imread(rasm)
+            if im is not None:
+                thumb = os.path.join(papka, "thumb.jpg")
+                cv2.imwrite(thumb, cv2.resize(im, (320, 320), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 85])
+                rasm640 = os.path.join(papka, "muqova640.jpg")
+                cv2.imwrite(rasm640, cv2.resize(im, (640, 640), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 90])
+                rasm = rasm640
+            else:
+                rasm = None
+        except Exception:
+            log.exception("Muqova")
+            rasm = thumb = None
+    ext = os.path.splitext(path)[1] or ".mp3"
+    yangi = os.path.join(papka, "bz_" + fayl_nomi(nom) + ext)
+    args = ["-i", path] + (["-i", rasm] if rasm else []) + ["-map", "0:a"] + (["-map", "1:v"] if rasm else [])
+    args += ["-c", "copy", "-map_metadata", "-1", "-metadata", f"title={fayl_nomi(nom)}",
+             "-metadata", f"artist={bz.get('ijrochi') or 'Montajchi'}", "-metadata", f"comment={time.time():.0f}"]
+    if rasm:
+        args += ["-disposition:v", "attached_pic", "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"]
+    args += (["-id3v2_version", "3"] if ext == ".mp3" else []) + [yangi]
+    kod, _ = await M.ishga(args, timeout=120)
+    if kod == 0 and os.path.exists(yangi) and os.path.getsize(yangi) > 1000:
+        oxir = os.path.join(papka, fayl_nomi(nom) + ext)
+        os.replace(yangi, oxir)
+        path = oxir
+    else:
+        path = nomli_nusxa(path, nom)
+    return path, {"ijrochi": bz.get("ijrochi"), "thumb": thumb}
+
+
 def nomli_nusxa(path, nom):
     """Faylni chiroyli nom bilan qayta nomlaydi (shu papkada) -> yangi yo'l."""
     yangi = os.path.join(os.path.dirname(path), fayl_nomi(nom) + os.path.splitext(path)[1])
@@ -76,7 +122,9 @@ def nomli_nusxa(path, nom):
     return yangi
 
 
-async def tg_fayl(session, chat_id, path, turi, caption):
+async def tg_fayl(session, chat_id, path, turi, caption, bezak=None):
+    """bezak — {"ijrochi": str, "thumb": jpeg yo'li} (audio uchun: nom ostidagi yozuv va dumaloq rasm)."""
+    bezak = bezak or {}
     method, field = ("sendVideo", "video") if turi == "video" else ("sendAudio", "audio")
     form = FormData()
     form.add_field("chat_id", str(chat_id))
@@ -85,12 +133,20 @@ async def tg_fayl(session, chat_id, path, turi, caption):
         form.add_field("supports_streaming", "true")
     else:
         form.add_field("title", os.path.splitext(os.path.basename(path))[0][:60])
-        form.add_field("performer", "Montajchi")
-    with open(path, "rb") as f:
-        form.add_field(field, f, filename=os.path.basename(path))
-        async with session.post(f"{API}/{method}", data=form,
-                                timeout=ClientTimeout(total=600)) as r:
-            d = await r.json()
+        form.add_field("performer", (bezak.get("ijrochi") or "Montajchi")[:60])
+    thumb = bezak.get("thumb")
+    tf = open(thumb, "rb") if thumb and os.path.exists(thumb) else None
+    try:
+        if tf:
+            form.add_field("thumbnail", tf, filename="thumb.jpg", content_type="image/jpeg")
+        with open(path, "rb") as f:
+            form.add_field(field, f, filename=os.path.basename(path))
+            async with session.post(f"{API}/{method}", data=form,
+                                    timeout=ClientTimeout(total=600)) as r:
+                d = await r.json()
+    finally:
+        if tf:
+            tf.close()
     if not d.get("ok"):  # video bo'lib ketmasa, hujjat qilib yuboramiz
         form = FormData()
         form.add_field("chat_id", str(chat_id))
@@ -241,7 +297,9 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
             kutayotganlar -= 1
             rec["holat"] = "ishlanmoqda"
             rec.setdefault("foiz", 2)
-            out, turi, caption = await ish_fn()
+            natija = await ish_fn()
+            out, turi, caption = natija[:3]
+            bz = natija[3] if len(natija) > 3 else None
             rec["mb"] = round(os.path.getsize(out) / 1048576, 1)
             katta = None
             if os.path.getsize(out) > TG_MAX:
@@ -265,7 +323,7 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
                              reply_markup={"inline_keyboard": [[{"text": "📥 To'liq faylni yuklab olish", "url": havola}]]})
                     rec.update(holat="tayyor", f="", turi=turi, izoh=caption, foiz=100)
                     return
-            fid = await tg_fayl(s, user_id, out, turi, caption)
+            fid = await tg_fayl(s, user_id, out, turi, caption, bz)
             if not fid:
                 raise M.MontajXato("Faylni yuborib bo'lmadi.")
             rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=caption, foiz=100)
@@ -959,8 +1017,12 @@ async def api_ai_montaj(request):
         caption += f"🎤 Oxirida qo'shiq: {q_nom}\n" if q_path else ""
         caption += ("\n🧠 " + info["izoh"]) if info["usul"] == "ai" and info["izoh"] else \
                    ("\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi" if info["usul"] != "ai" else "")
-        out = nomli_nusxa(out, p.get("nom") or (fayllar[0][1] if fayllar else "") or "Tabrik montaj")
-        return out, "audio", caption[:1024]
+        nom = p.get("nom") or (fayllar[0][1] if fayllar else "") or "Tabrik montaj"
+        bz = bezak_sozlama(sozlama)
+        out, bz_tg = await bezak_qoll(s, out, papka, nom, bz)
+        if bz["matn"]:
+            caption = bz["matn"]          # foydalanuvchi yozgan matn fayl bilan birga boradi
+        return out, "audio", caption[:1024], bz_tg
 
     navbat = kutayotganlar
     kutayotganlar += 1
@@ -1190,6 +1252,45 @@ async def api_hajm(request):
     return web.json_response({"ok": True, "hajm": javob})
 
 
+async def api_muqova(request):
+    """Audio muqovasi uchun rasm: kvadrat qilib qirqiladi va Telegram'da saqlanadi -> {f, s}."""
+    import cv2
+    import numpy as np
+    papka = tempfile.mkdtemp(prefix="mq_")
+    try:
+        reader = await request.multipart()
+        maydon, rasm = {}, None
+        async for part in reader:
+            if part.filename:
+                data = await part.read(decode=False)
+                if len(data) > 15 * 1048576:
+                    return web.json_response({"ok": False, "xato": "Rasm 15 MB dan katta."})
+                rasm = data
+            else:
+                maydon[part.name] = (await part.text())[:20000]
+        user = tekshir_initdata(maydon.get("initData", ""))
+        if not user:
+            return web.json_response({"ok": False, "xato": "Ilovani Telegram bot ichidan oching."})
+        im = cv2.imdecode(np.frombuffer(rasm or b"", np.uint8), cv2.IMREAD_COLOR) if rasm else None
+        if im is None:
+            return web.json_response({"ok": False, "xato": "Rasmni ochib bo'lmadi. JPG yoki PNG tanlang."})
+        h, w = im.shape[:2]
+        k = min(h, w)
+        im = im[(h - k) // 2:(h - k) // 2 + k, (w - k) // 2:(w - k) // 2 + k]
+        im = cv2.resize(im, (800, 800), interpolation=cv2.INTER_AREA)
+        yol = os.path.join(papka, "muqova.jpg")
+        cv2.imwrite(yol, im, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        d = await tg_saqla(request.app["s"], user["id"], yol, "muqova.jpg", hujjat=True)
+        if not d:
+            return web.json_response({"ok": False, "xato": "Rasmni saqlab bo'lmadi."})
+        return web.json_response({"ok": True, "muqova": {"f": d["f"], "s": imzo(d["f"])}})
+    except Exception:
+        log.exception("Muqova yuklash")
+        return web.json_response({"ok": False, "xato": "Rasm yuklanmadi."})
+    finally:
+        shutil.rmtree(papka, ignore_errors=True)
+
+
 async def api_qayta(request):
     d = await request.json()
     user = tekshir_initdata(d.get("initData", ""))
@@ -1223,7 +1324,10 @@ async def api_qayta(request):
                                    + [yol], timeout=120)
             if kod != 0 or not os.path.exists(yol):
                 yol = nomli_nusxa(asl, nom)
-            if await tg_fayl(s, user["id"], yol, d.get("turi") or "audio", izoh):
+            bz_tg = None
+            if d.get("turi") != "video":
+                yol, bz_tg = await bezak_qoll(s, yol, papka, nom, bezak_sozlama(d.get("bezak")))
+            if await tg_fayl(s, user["id"], yol, d.get("turi") or "audio", izoh, bz_tg):
                 return web.json_response({"ok": True})
             log.warning("Nom bilan yuborilmadi: %s", nom)
         except Exception:
@@ -1328,6 +1432,7 @@ def main():
     app.router.add_get("/api/eshit", api_eshit)
     app.router.add_post("/api/qayta", api_qayta)
     app.router.add_post("/api/hajm", api_hajm)
+    app.router.add_post("/api/muqova", api_muqova)
     app.router.add_get("/yukla/{nom}", yukla_katta)
     app.on_startup.append(boshlash)
     app.on_cleanup.append(tugatish)
