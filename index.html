@@ -40,6 +40,8 @@
     box-shadow:0 0 22px rgba(60,170,255,.35),inset 0 1px 0 rgba(255,255,255,.15)}
   .m-profil{--nur:#ffae4a;background:linear-gradient(110deg,rgba(170,120,50,.75),rgba(150,60,70,.6));border-color:rgba(255,190,110,.8);
     box-shadow:0 0 22px rgba(255,150,60,.3),inset 0 1px 0 rgba(255,255,255,.15)}
+  .m-fon{--nur:#3ff0d2;background:linear-gradient(110deg,rgba(20,150,150,.78),rgba(40,90,200,.62));border-color:rgba(110,240,220,.85);
+    box-shadow:0 0 22px rgba(60,230,210,.35),inset 0 1px 0 rgba(255,255,255,.18)}
   .menyu.kichik-m{padding:15px 16px;margin-bottom:12px;border-radius:20px}
   .menyu.kichik-m .ikon{width:44px;height:44px;font-size:30px;display:flex;align-items:center;justify-content:center}
   .menyu.kichik-m b{font-size:18px}
@@ -326,6 +328,21 @@
   body.ichki .chips button.tan{background:linear-gradient(110deg,#8a5cff,#d35cff);border-color:transparent}
   body.ichki .qr.tan,body.ichki .ss-m.tan{background:rgba(120,80,220,.42);border-color:#c79bff;box-shadow:0 0 14px rgba(190,120,255,.5)}
   body.ichki .ss-tan{background:rgba(40,140,110,.35);border-color:#5fe0a0}
+  .pk{border-radius:16px;background:rgba(20,28,60,.42);border:1.3px solid rgba(160,200,255,.35);margin-bottom:8px;overflow:hidden;transition:border-color .2s}
+  .pk.ochiq{border-color:#c79bff;box-shadow:0 0 12px rgba(190,120,255,.4)}
+  .pk-q{display:flex;align-items:center;gap:11px;padding:10px 12px;cursor:pointer}
+  .pk-b{width:38px;height:38px;flex:none;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:19px;
+    background:linear-gradient(140deg,rgba(130,110,220,.55),rgba(60,80,150,.5))}
+  .pk-m{flex:1;min-width:0}.pk-m b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pk-m small{color:var(--xira);font-size:12.5px}
+  .pk-s{color:rgba(255,255,255,.6);font-size:22px;transition:transform .2s}.pk.ochiq .pk-s{transform:rotate(90deg)}
+  .pk .ak-bar{margin:0 12px 8px}
+  .pk-t{display:none;gap:8px;padding:0 12px 12px}.pk.ochiq .pk-t{display:flex}
+  .pk-t button{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;padding:9px 4px;border-radius:12px;font:700 13px inherit;color:#fff;
+    background:linear-gradient(110deg,#5a5cf0,#a448f2);border:1.3px solid rgba(215,180,255,.7);min-height:40px;font-family:inherit}
+  .vk-tug{display:grid!important;grid-template-columns:1fr 1fr}
+  .vk-tug .vk-yub{grid-column:1/-1}
+  .vk-tug button{min-height:42px}
 </style>
 </head>
 <body>
@@ -502,10 +519,10 @@
     <div><b id="s-video">0</b><span>Video</span></div>
     <div><b id="s-audio">0</b><span>Audio</span></div>
   </div>
-  <button class="menyu m-profil kichik-m" data-ochish="musiqalarim"><span class="ikon">🎵</span><b>Mening fon musiqalarim<small id="p-mus">Fon musiqa va qo'shiqlaringiz</small></b><span class="str">›</span></button>
+  <button class="menyu m-fon kichik-m" data-ochish="musiqalarim"><span class="ikon">🎵</span><b>Mening fon musiqalarim<small id="p-mus">Fon musiqa va qo'shiqlaringiz</small></b><span class="str">›</span></button>
   <div class="karta">
     <div class="yorliq">So'nggi montajlar</div>
-    <div class="tarix" id="p-tarix"><p class="izoh">Hali montaj qilmadingiz</p></div>
+    <div class="pk-royxat" id="p-tarix"><p class="izoh">Hali montaj qilmadingiz</p></div>
   </div>
 </section>
 
@@ -790,14 +807,45 @@ function profilChiz() {
   const video = tarix.filter(t => VIDEO_AMAL.includes(t.a) || t.t === 'video').length;
   $('#s-jami').textContent = tarix.length; $('#s-video').textContent = video; $('#s-audio').textContent = tarix.length - video;
   const el = $('#p-tarix');
-  if (!tarix.length) { el.innerHTML = '<p class="izoh">Hali montaj qilmadingiz</p>'; return; }
+  const oxirgi = tayyorlar.filter(x => x.h === 'tayyor' && (x.f || x.katta)).slice(0, 3);
+  if (!oxirgi.length) { el.innerHTML = '<p class="izoh">Hali tayyor montaj yo\'q</p>'; return; }
   el.innerHTML = '';
-  tarix.slice(0, 10).forEach(t => {
-    const d = document.createElement('div'), sana = new Date(t.v);
-    d.innerHTML = `<span></span><small>${sana.toLocaleDateString('uz')} ${sana.toTimeString().slice(0, 5)}</small>`;
-    d.querySelector('span').textContent = (NOMI[t.a] || t.a) + (t.n ? ' · ' + t.n : '');
-    el.appendChild(d);
-  });
+  oxirgi.forEach(x => el.appendChild(kichikKarta(x)));
+  hajmlarniOl(oxirgi);
+}
+// 👤 Profildagi so'nggi 3 ta: nom · sana · MB; bosilganda tugmalar ochiladi
+let ochiqKichik = '';
+function kichikKarta(x) {
+  const vid = turiOl(x) === 'video', sana = new Date(x.v), hj = x.hj > 0 ? x.hj : (x.kmb || 0);
+  const w = document.createElement('div'); w.className = 'pk' + (ochiqKichik === x.i ? ' ochiq' : '');
+  w.innerHTML = `<div class="pk-q"><span class="pk-b">${vid ? '🎬' : '🎧'}</span><div class="pk-m"><b></b><small>${sana.toLocaleDateString('uz')}</small></div>
+    ${hj ? `<span class="ak-mb">${hj < 10 ? hj.toFixed(1) : Math.round(hj)} MB</span>` : ''}<span class="pk-s">›</span></div>
+    <div class="jarayon ak-bar" data-pbar="${x.i}" style="display:none"><i></i></div><div class="pk-t"></div>`;
+  w.querySelector('b').textContent = toza(x.n);
+  w.querySelector('.pk-q').onclick = () => {
+    ochiqKichik = ochiqKichik === x.i ? '' : x.i;
+    $$('#p-tarix .pk').forEach(e => e.classList.remove('ochiq')); if (ochiqKichik) w.classList.add('ochiq');
+  };
+  const t = w.querySelector('.pk-t');
+  const tug = (belgi, matn, fn, cls) => { const b = document.createElement('button'); if (cls) b.className = cls;
+    b.innerHTML = `<span>${belgi}</span>${matn}`; b.onclick = e => { e.stopPropagation(); fn(b); }; t.appendChild(b); return b; };
+  if (!vid) { const p = tug('▶', 'Tinglash', () => ijro(x.i, audioUrl(x))); p.dataset.pk = x.i; p.dataset.belgi = '▶'; p.firstElementChild.className = 'pk-i'; }
+  tug('📤', 'Botdan olish', b => botgaYubor(x, b));
+  tug('🗑', "O'chirish", () => { if (confirm("Ro'yxatdan o'chirilsinmi?")) { if (pleerKim === x.i) { pleer.pause(); pleerKim = ''; } tyOchir(x.i); profilChiz(); } }, 'ak-och');
+  setTimeout(ijroBelgila);
+  return w;
+}
+// 📤 tayyor faylni bot chatiga (yangi nomi bilan) yuborish
+function botgaYubor(x, b) {
+  const vid = turiOl(x) === 'video', nom = toza(x.n), dur = vid ? ((x.c || '').match(/⏱\s*([\d:]+)/) || [])[1] : davom(x);
+  const yoz = m => { const n = b.lastChild; if (n && n.nodeType === 3) n.textContent = m; else b.textContent = m; };
+  b.disabled = true; yoz('Yuborilmoqda…');
+  fetch('/api/qayta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, turi: vid ? 'video' : (x.turi || 'audio'),
+      izoh: (vid ? '🎬 ' : '🎧 ') + nom + (dur ? ' · ⏱ ' + dur : ''), katta: x.katta || '', nom }) })
+    .then(r => r.json()).then(d => { yoz(d.ok ? 'Yuborildi ✔' : 'Bo\'lmadi'); b.disabled = false;
+      if (d.ok && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success'); })
+    .catch(() => { yoz('Internet yo\'q'); b.disabled = false; });
 }
 yukla();
 
@@ -1074,7 +1122,7 @@ function hajmlarniOl(list) {
     .then(r => r.json()).then(d => {
       if (!d.ok) return;
       kerak.forEach(x => { if (d.hajm[x.f] != null) { x.hj = d.hajm[x.f]; tySaqla(x); } });
-      if (joriy === 'tayyorlar') tyChiz();
+      if (joriy === 'tayyorlar') tyChiz(); if (joriy === 'profil') profilChiz();
     }).catch(() => {});
 }
 function audioKarta(x) {
@@ -1117,8 +1165,8 @@ function audioKarta(x) {
   setTimeout(ijroBelgila);
   return w;
 }
-function nomlash(w, x) {
-  const mat = w.querySelector('.ak-mat'), eski = toza(x.n);
+function nomlash(w, x, sel) {
+  const mat = w.querySelector(sel || '.ak-mat'), eski = toza(x.n);
   mat.innerHTML = '<div class="ak-nom"><input maxlength="60"><button>✓</button></div>';
   const inp = mat.querySelector('input'), ok = mat.querySelector('button');
   inp.value = eski; inp.focus(); inp.select();
@@ -1155,6 +1203,9 @@ function videoKarta(x) {
     };
     tug.appendChild(y);
   }
+  const nb = document.createElement('button'); nb.className = 'vk-nom'; nb.textContent = "✏️ Nomini o'zgartirish";
+  nb.onclick = () => nomlash(wrap, x, '.vk-mat');
+  tug.appendChild(nb);
   const o = document.createElement('button'); o.className = 'vk-och'; o.textContent = "🗑 O'chirish";
   o.onclick = () => { if (confirm("Ro'yxatdan o'chirilsinmi?")) tyOchir(x.i); };
   tug.appendChild(o);
