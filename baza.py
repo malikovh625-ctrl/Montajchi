@@ -105,19 +105,58 @@ async def toifadan(toifa, son=1):
     return [_yoz(x) for x in l[:son]]
 
 
+KIRILL = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюяўқғҳ",
+                  ["a", "b", "v", "g", "d", "e", "yo", "j", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u",
+                   "f", "x", "ts", "ch", "sh", "sh", "", "i", "", "e", "yu", "ya", "o", "q", "g", "h"]))
+
+
+def normal(matn):
+    """Qidiruv uchun: kichik harf, kirill -> lotin, tutuq belgilari va belgilar olib tashlanadi."""
+    import re
+    m = "".join(KIRILL.get(ch, ch) for ch in (matn or "").lower())
+    m = re.sub(r"[ʻʼ’‘`'´]", "", m)
+    m = re.sub(r"[^a-z0-9 ]+", " ", m)
+    return " ".join(m.split())
+
+
+def _mos(soz, tokenlar, matn):
+    import difflib
+    if soz in matn:
+        return 1.0
+    eng = max((difflib.SequenceMatcher(None, soz, t).ratio() for t in tokenlar), default=0)
+    return eng if eng >= 0.78 else 0
+
+
 async def izla(q, son=15):
-    q = (q or "").strip()
-    if not q:
+    """Qo'shiqchi yoki nom bo'yicha 'aqlli' qidiruv: kirill/lotin, tutuq belgilari va kichik xatolarni kechiradi."""
+    sozlar = [s for s in normal(q).split() if len(s) >= 2]
+    if not sozlar:
         return []
     if _pool:
         async with _pool.acquire() as c:
-            rows = await c.fetch("""SELECT file_id f, nom n, ijrochi i, toifa t, davom d FROM mj_qoshiqlar
-                                    WHERE (ijrochi || ' ' || nom) ILIKE $1 OR (nom || ' ' || ijrochi) ILIKE $1
-                                    ORDER BY vaqt DESC LIMIT $2""", "%" + "%".join(q.split()) + "%", son)
-        return [_yoz(r) for r in rows]
-    sozlar = q.lower().split()
-    l = [x for x in _json if all(s in (x["i"] + " " + x["n"]).lower() for s in sozlar)]
-    return [_yoz(x) for x in l[-son:][::-1]]
+            rows = await c.fetch("SELECT file_id f, nom n, ijrochi i, toifa t, davom d FROM mj_qoshiqlar "
+                                 "ORDER BY vaqt DESC LIMIT 20000")
+        hammasi = [dict(r) for r in rows]
+    else:
+        hammasi = list(reversed(_json))
+    baho = []
+    for x in hammasi:
+        matn = normal(f"{x['i']} {x['n']}")
+        tok = matn.split()
+        b = [_mos(s, tok, matn) for s in sozlar]
+        if all(b):
+            baho.append((sum(b) / len(b), x))
+        elif len(sozlar) > 1 and sum(1 for v in b if v) >= max(1, len(sozlar) - 1):
+            baho.append((sum(b) / len(b) * 0.7, x))
+    baho.sort(key=lambda z: -z[0])
+    return [_yoz(x) for _, x in baho[:son]]
+
+
+async def soni():
+    if _pool:
+        async with _pool.acquire() as c:
+            return await c.fetchval("SELECT count(*) FROM mj_qoshiqlar")
+    return len(_json)
 
 
 async def statistika():

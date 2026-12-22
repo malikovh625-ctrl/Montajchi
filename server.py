@@ -449,7 +449,34 @@ async def api_qoshiq_izla(request):
     except Exception:
         log.exception("Baza qidiruv")
     natija += await jamendo_izla(request.app["s"], q)
-    return web.json_response({"ok": True, "natija": natija[:25]})
+    try:
+        jami = await B.soni()
+    except Exception:
+        jami = 0
+    return web.json_response({"ok": True, "natija": natija[:25], "jami": jami})
+
+
+async def api_qoshiq_royxat(request):
+    """Foydalanuvchining oldin yuklagan qo'shiqlarini umumiy bazaga qo'shish (bir marta)."""
+    d, user = await json_user(request)
+    if not user:
+        return web.json_response({"ok": False})
+    n = 0
+    for x in (d.get("qoshiqlar") or [])[:300]:
+        if not isinstance(x, dict) or not x.get("f"):
+            continue
+        nom = str(x.get("n", ""))[:120]
+        ijrochi = ""
+        for ajr in (" - ", " – ", " — ", "_-_"):
+            if ajr in nom:
+                ijrochi, nom = [y.strip() for y in nom.split(ajr, 1)]
+                break
+        try:
+            await B.qosh(str(x["f"]), nom or "Qo'shiq", ijrochi, str(x.get("c") or "boshqa"), int(x.get("d") or 0), user["id"])
+            n += 1
+        except Exception:
+            log.exception("Ro'yxat")
+    return web.json_response({"ok": True, "qoshildi": n})
 
 
 def xavfsiz_url(url):
@@ -668,7 +695,8 @@ async def api_ai_montaj(request):
     tanlov = [birinchi] + (qolgan * 2)[:2]
     rejim = p.get("qoshiq_rejim") or ("avto" if p.get("qoshiq", True) else "yoq")
     tanlangan = p.get("tanlangan") if isinstance(p.get("tanlangan"), dict) else None
-    if rejim in ("tanlash", "yuklash") and not (tanlangan and (imzo_togri(tanlangan) or jamendo_ochir(tanlangan.get("j")))):
+    # o'z kutubxonasidagi qo'shiq imzosiz keladi — file_id faqat shu botniki bo'lishi mumkin, xavfsiz
+    if rejim in ("tanlash", "yuklash") and not (tanlangan and (tanlangan.get("f") or jamendo_ochir(tanlangan.get("j")))):
         shutil.rmtree(papka, ignore_errors=True)
         return web.json_response({"ok": False, "xato": "Qo'shiq tanlanmagan. Qo'shiqni tanlang yoki «Avto qo'shiq»ni belgilang."})
     sozlama = p.get("sozlama") if isinstance(p.get("sozlama"), dict) else {}
@@ -993,6 +1021,7 @@ def main():
     app.router.add_post("/api/qoshiq/havola", api_qoshiq_havola)
     app.router.add_post("/api/qoshiq/fayl", api_qoshiq_fayl)
     app.router.add_post("/api/qoshiq/toifa", api_qoshiq_toifa)
+    app.router.add_post("/api/qoshiq/royxat", api_qoshiq_royxat)
     app.router.add_get("/api/eshit", api_eshit)
     app.router.add_post("/api/qayta", api_qayta)
     app.on_startup.append(boshlash)
