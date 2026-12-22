@@ -183,6 +183,30 @@ def yangi_ish(uid):
     return ish
 
 
+TAKROR = {}   # bir xil so'rov ikki marta kelsa (WebView qayta yuborsa) — ikkinchi ish ochilmaydi
+
+
+def takror_kalit(uid, params, yollar=()):
+    h = hashlib.sha1(f"{uid}|{params}".encode())
+    for y in yollar:
+        try:
+            with open(y, "rb") as f:
+                for b in iter(lambda: f.read(1 << 20), b""):
+                    h.update(b)
+        except OSError:
+            pass
+    return h.hexdigest()
+
+
+def takror_bormi(kalit):
+    for k in [k for k, (_, t) in TAKROR.items() if time.time() - t > 900]:
+        TAKROR.pop(k, None)
+    x = TAKROR.get(kalit)
+    if x and ISHLAR.get(x[0], {}).get("holat") not in (None, "xato"):
+        return x[0]
+    return None
+
+
 def imzo(file_id):
     return hmac.new(TOKEN.encode(), file_id.encode(), hashlib.sha256).hexdigest()[:20]
 
@@ -381,10 +405,16 @@ async def tg_saqla(s, chat_id, path, nom, hujjat=False):
                 d = await r.json()
         if d.get("ok"):
             msg = d["result"]
-            obj = msg.get("audio") or msg.get("document") or msg.get("voice") or {}
+            obj = msg.get("audio") or msg.get("document") or msg.get("voice") or msg.get("video") or {}
+            # yuborilgan nusxa chatda qolmasin — har doim o'chiramiz (bo'lmasa bir marta qayta urinamiz)
+            for _ in range(2):
+                r = await tg(s, "deleteMessage", chat_id=chat_id, message_id=msg["message_id"])
+                if r.get("ok"):
+                    break
+                await asyncio.sleep(1)
             if obj.get("file_id"):
-                await tg(s, "deleteMessage", chat_id=chat_id, message_id=msg["message_id"])
                 return {"f": obj["file_id"], "n": os.path.splitext(nom)[0][:60]}
+            return None
     return None
 
 
@@ -829,6 +859,11 @@ async def api_ai_montaj(request):
         return web.json_response({"ok": False, "xato": "Qo'shiq tanlanmagan. Qo'shiqni tanlang yoki «Avto qo'shiq»ni belgilang."})
     sozlama = p.get("sozlama") if isinstance(p.get("sozlama"), dict) else {}
     s, ovoz0 = request.app["s"], (fayllar[0][0] if fayllar else None)
+    kalit = takror_kalit(user["id"], "ai" + (maydon.get("params") or ""), [f[0] for f in fayllar])
+    eski_ish = takror_bormi(kalit)
+    if eski_ish:
+        shutil.rmtree(papka, ignore_errors=True)
+        return web.json_response({"ok": True, "navbat": 0, "ish": eski_ish})
 
     async def qoshiq_fn(toifa):
         """AI aniqlagan toifaga mos qo'shiq: umumiy baza -> «Tug'ilgan kun» -> foydalanuvchi qo'shiqlari -> Jamendo."""
@@ -897,6 +932,7 @@ async def api_ai_montaj(request):
     navbat = kutayotganlar
     kutayotganlar += 1
     ish = yangi_ish(user["id"])
+    TAKROR[kalit] = (ish, time.time())
     asyncio.get_running_loop().create_task(navbatda(request.app, user["id"], ish_fn, papka, ish))
     return web.json_response({"ok": True, "navbat": navbat, "ish": ish})
 
@@ -986,9 +1022,15 @@ async def api_slaydshou(request):
         return out, "video", (f"🎬 Slaydshou video tayyor!\n🖼 {len(rasmlar_)} ta rasm · {info['slayd']} ta slayd · "
                               f"⏱ {M.vaqt_yoz(info['dur'])} · {nisbat} · {qosh}")
 
+    kalit = takror_kalit(user["id"], "ss" + (maydon.get("params") or ""), ([audio] if audio else []) + rasmlar)
+    eski_ish = takror_bormi(kalit)
+    if eski_ish:
+        shutil.rmtree(papka, ignore_errors=True)
+        return web.json_response({"ok": True, "navbat": 0, "ish": eski_ish})
     navbat = kutayotganlar
     kutayotganlar += 1
     ish = yangi_ish(user["id"])
+    TAKROR[kalit] = (ish, time.time())
     asyncio.get_running_loop().create_task(navbatda(request.app, user["id"], ish_fn, papka, ish))
     return web.json_response({"ok": True, "navbat": navbat, "ish": ish})
 
