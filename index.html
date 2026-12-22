@@ -38,6 +38,8 @@
     box-shadow:0 0 22px rgba(170,80,255,.35),inset 0 1px 0 rgba(255,255,255,.15)}
   .m-video{--nur:#4fc8ff;background:linear-gradient(110deg,rgba(40,120,170,.7),rgba(50,70,160,.55));border-color:rgba(110,200,255,.75);
     box-shadow:0 0 22px rgba(60,170,255,.35),inset 0 1px 0 rgba(255,255,255,.15)}
+  .m-sher{--nur:#ff7eb6;background:linear-gradient(110deg,rgba(200,70,140,.72),rgba(120,60,190,.58));border-color:rgba(255,150,205,.8);
+    box-shadow:0 0 24px rgba(255,110,180,.3),inset 0 1px 0 rgba(255,255,255,.15)}
   .m-profil{--nur:#ffae4a;background:linear-gradient(110deg,rgba(170,120,50,.75),rgba(150,60,70,.6));border-color:rgba(255,190,110,.8);
     box-shadow:0 0 22px rgba(255,150,60,.3),inset 0 1px 0 rgba(255,255,255,.15)}
   .m-fon{--nur:#3ff0d2;background:linear-gradient(110deg,rgba(20,150,150,.78),rgba(40,90,200,.62));border-color:rgba(110,240,220,.85);
@@ -372,6 +374,23 @@
   .tahrir-tug>span{font-size:24px}.tahrir-tug b{flex:1;font-size:16px}.tahrir-tug small{display:block;font-weight:500;font-size:12.5px;color:#ffe3c9;margin-top:2px}
   .tahrir-tug i{font-style:normal;font-size:24px;opacity:.7}
   .tahrir-tug:active{transform:scale(.98)}
+  .sh-toifalar{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .sh-t{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:14px 12px;border-radius:18px;text-align:left;color:#fff;font-family:inherit;min-height:96px;
+    background:linear-gradient(150deg,rgba(60,70,130,.62),rgba(30,30,80,.62));border:1.5px solid rgba(160,190,255,.55);box-shadow:0 0 12px rgba(110,160,255,.25)}
+  .sh-t:active{transform:scale(.97)}
+  .sh-t span{font-size:28px}.sh-t b{font-size:14.5px;line-height:1.25}.sh-t small{color:#c9d3f0;font-size:12px;margin-top:auto}
+  .sh-k{position:relative;padding:16px 16px 12px;border-radius:20px;margin-bottom:12px;
+    background:linear-gradient(160deg,rgba(40,52,90,.6),rgba(18,24,52,.68));border:1.5px solid rgba(255,160,210,.55);box-shadow:0 0 14px rgba(255,120,190,.22)}
+  body.ichki .sh-k{backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+  .sh-k h3{margin:0 0 10px;font-size:17px;color:#ffd1e6}
+  .sh-k h3 small{font-size:11.5px;font-weight:700;color:#9fe7c9;margin-left:6px;vertical-align:middle}
+  .sh-m{white-space:pre-wrap;line-height:1.55;font-size:15.5px;color:#f3f5ff}
+  .sh-tug{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+  .sh-tug button{display:flex;align-items:center;justify-content:center;gap:5px;padding:9px 6px;border-radius:12px;font:700 13px inherit;font-family:inherit;color:#fff;min-height:40px;
+    background:linear-gradient(110deg,#5a5cf0,#a448f2);border:1.3px solid rgba(215,180,255,.7)}
+  .sh-tug .sh-matnga{grid-column:1/-1;background:linear-gradient(110deg,rgba(255,120,180,.55),rgba(180,90,255,.55))}
+  .sh-tug .sh-och{background:rgba(255,80,110,.2);border-color:rgba(255,120,140,.55)}
+  .sh-f-tug{display:grid;grid-template-columns:1fr 2fr;gap:10px;margin-top:12px}.sh-f-tug button{margin:0}
 </style>
 </head>
 <body>
@@ -380,6 +399,7 @@
   <defs>
     <linearGradient id="g-audio" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fb2ff"/><stop offset="1" stop-color="#e07bff"/></linearGradient>
     <linearGradient id="g-video" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8ff0ff"/><stop offset="1" stop-color="#4f8bff"/></linearGradient>
+    <linearGradient id="g-sher" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff9ec7"/><stop offset="1" stop-color="#b46cff"/></linearGradient>
     <linearGradient id="g-profil" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd36b"/><stop offset="1" stop-color="#ff7a59"/></linearGradient>
   </defs>
 </svg>
@@ -408,6 +428,16 @@
       <path d="M46 38l12-7v23l-12-7z" fill="url(#g-video)"/>
     </svg>
     <b>Video montaj</b><span class="str">›</span>
+  </button>
+
+  <button class="menyu m-sher" data-ochish="sherlar">
+    <svg class="ikon" viewBox="0 0 64 64" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 8h28l8 8v40H14z" fill="url(#g-sher)" opacity=".9"/>
+      <path d="M42 8v8h8" fill="#ffd6e8" stroke="#ffd6e8" stroke-width="2"/>
+      <path d="M21 26h22M21 33h18M21 40h22M21 47h12" stroke="#fff" stroke-width="3"/>
+      <path d="M50 30c4-6 10-3 8 2-1.5 4-8 9-8 9s-6.5-5-8-9c-2-5 4-8 8-2z" fill="#ff5c8a" stroke="#fff" stroke-width="1.6"/>
+    </svg>
+    <b>She'rlar</b><span class="str">›</span>
   </button>
 
   <button class="menyu m-profil" data-ochish="profil">
@@ -565,6 +595,26 @@
   </div>
   <div class="ogoh"></div>
   <div class="karta"><div class="mus" id="mus-royxat"><p class="izoh">Hali musiqa yo'q</p></div></div>
+</section>
+
+<!-- ============ SHE'RLAR ============ -->
+<section class="ekran" id="sherlar">
+  <div class="tepa"><button class="orqa">←</button><h2>📜 She'rlar</h2></div>
+  <p class="izoh" style="margin:-4px 4px 12px">Kimga atalganini tanlang. She'rni nusxa olishingiz, botga yuborishingiz yoki audio matniga qo'yishingiz mumkin.</p>
+  <div class="sh-toifalar" id="sh-toifalar"></div>
+</section>
+<section class="ekran" id="sherRoyxat">
+  <div class="tepa"><button class="orqa">←</button><h2 id="sh-sarlavha">📜 She'rlar</h2></div>
+  <div id="sh-royxat"></div>
+  <button class="asosiy" id="sh-yangi" style="margin-top:6px">➕ O'z she'rimni qo'shish</button>
+  <div class="karta" id="sh-forma" style="display:none;margin-top:14px">
+    <div class="ss-lab">She'r nomi</div>
+    <input type="text" class="bz-inp" id="sh-f-nom" maxlength="60" placeholder="Masalan: Onajonim">
+    <div class="ss-lab" style="margin-top:12px">She'r matni</div>
+    <textarea class="bz-inp" id="sh-f-matn" rows="10" maxlength="2500" placeholder="She'r matnini yozing yoki joylang…"></textarea>
+    <div class="ogoh"></div>
+    <div class="sh-f-tug"><button class="kichik" id="sh-f-bekor">Bekor qilish</button><button class="asosiy" id="sh-f-saqla">💾 Saqlash</button></div>
+  </div>
 </section>
 
 <!-- ============ AUDIO YUKLASH ============ -->
@@ -726,7 +776,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const MAX = 50 * 1024 * 1024;
 const fayllar = {};
 let audiolar = [];
-const ota = { slaydshou: 'videoMenyu', tayyorlar: 'audioMenyu', musiqalarim: 'profil', aiMontaj: 'audioMenyu', tahrir: 'aiMontaj', sozlamalar: 'audioMenyu', audioMenyu: 'bosh', videoMenyu: 'bosh', profil: 'bosh', audio: 'audioMenyu', musiqa: 'videoMenyu', format: 'videoMenyu', qirqish: 'videoMenyu', mp3: 'videoMenyu' };
+const ota = { slaydshou: 'videoMenyu', tayyorlar: 'audioMenyu', musiqalarim: 'profil', aiMontaj: 'audioMenyu', tahrir: 'aiMontaj', sozlamalar: 'audioMenyu', audioMenyu: 'bosh', videoMenyu: 'bosh', profil: 'bosh', sherlar: 'bosh', sherRoyxat: 'sherlar', audio: 'audioMenyu', musiqa: 'videoMenyu', format: 'videoMenyu', qirqish: 'videoMenyu', mp3: 'videoMenyu' };
 let joriy = 'bosh';
 
 function ochish(id) {
@@ -734,6 +784,7 @@ function ochish(id) {
   $$('.ekran').forEach(e => e.classList.toggle('faol', e.id === id));
   document.body.classList.toggle('ichki', id !== 'bosh');
   if (id === 'slaydshou' && typeof botRasmlariniOl === 'function') botRasmlariniOl();
+  if (id === 'sherlar' && typeof shToifaChiz === 'function') shToifaChiz();
   joriy = id; window.scrollTo(0, 0);
   if (id === 'profil') profilChiz();
   if (id === 'musiqalarim') musChiz();
@@ -1370,6 +1421,86 @@ $('#ss-rasm-tozala').onclick = () => {
   if (tg && tg.showConfirm && tg.isVersionAtLeast && tg.isVersionAtLeast('6.2')) tg.showConfirm(savol, ok => { if (ok) och(); });
   else if (confirm(savol)) och();
 };
+
+// ---------- 📜 She'rlar ----------
+const SHERLAR = [{"id": "dada", "b": "👨", "n": "Dada uchun", "sh": [{"t": "Tog'im, suyanchig'im", "m": "Hayotim yo'lida tog'im bo'ldingiz,\nHar qadamda menga chiroq yoqdingiz.\nCharchoqni yashirib, kulib turdingiz,\nDadajon, siz mening suyanchig'imsiz.\n\nPeshonangizdagi har bitta ajin —\nBiz uchun chekkan zahmatingiz izi.\nDuo qilaman men har tong, har oqshom:\nOmon bo'ling doim, dadajonimiz!"}, {"t": "Dadajonimga", "m": "Qo'llaringiz qadoq, ko'nglingiz bahor,\nSo'zingizda doim hikmat, ibrat bor.\nSiz borki, uyimiz to'la nur, ziyo,\nSiz borki, baxtimiz bo'ldi barqaror.\n\nSog'lik tilayman men sizga, dadajon,\nUmringiz bo'lsin-u uzoq, bearmon.\nFarzandlaringizning baxtini ko'rib,\nYashang biz bilan birga yuz yil omon!"}, {"t": "Bosh egib ta'zim", "m": "Kichkina qadamim tutgan qo'lingiz\nBugun ham yo'limni yoritar, dadam.\nHar bir yutug'imda sizning mehnatingiz,\nHar bir quvonchimda duoingiz ham.\n\nOldingizda bosh egib turib bugun\nAytaman yurakdan minnatdor bo'lib:\nSiz bilan faxrlanar butun oilamiz,\nBaxtimizga yashang, mudom kulib!"}]}, {"id": "ona", "b": "🌷", "n": "Ona uchun", "sh": [{"t": "Onajonim", "m": "Dunyoda eng aziz, eng mehribonim,\nQalbimning quyoshi — sizsiz, onajonim.\nBir og'iz so'zingiz dardga davodir,\nSiz borki, yorug'dir butun jahonim.\n\nUyqusiz tunlarni bizga baxsh etdingiz,\nKo'z yoshni yashirib, kulib boqdingiz.\nMing bor ta'zim qilsam ozdir, onajon,\nBizni deb o'zingizni unutdingiz."}, {"t": "Mehr daryosi", "m": "Onajon, siz mehrning tuganmas daryosi,\nQorong'u kunlarning yorug' ziyosi.\nDuolaringiz-la ochilar yo'lim,\nSizsiz bu dunyoning yo'qdir ma'nosi.\n\nQalbimda bir tilak, tilimda bir so'z:\nKo'rmang hech qachon g'am, qayg'u, ko'z yosh.\nUmringiz uzoq bo'lsin, onajonim,\nBoshimiz uzra bo'ling doim quyosh!"}, {"t": "Ming rahmat, onajon", "m": "Beshigimni tebratgan qo'llaringizga,\nTunlarni tong qilgan ko'zlaringizga,\nBergan har bir mehr, oq sutingiz uchun\nMing rahmat aytaman, onajon, sizga!\n\nSochingizga tushgan har bitta oq tola —\nBizlarni deb chekkan tashvishdan nola.\nEndi navbat bizda — sizni asraymiz,\nBaxtimizga yashang, quvonchga to'la!"}]}, {"id": "aka", "b": "🧑", "n": "Aka uchun", "sh": [{"t": "Akajonimga", "m": "Bolaligimda ham qo'limdan tutgan,\nHar bir xatoyimni kechirib o'tgan,\nAkajon, siz menga tog'dek suyanch,\nMehringiz qalbimga abadiy bitgan.\n\nYo'llaringiz doim ochiq bo'lsin-u,\nXonadoningizda to'kin baxt, kulgu.\nHar ishda omadlar yor bo'lsin sizga,\nAkajon, sizga bor duoyim shu!"}, {"t": "Faxrim — akam", "m": "Bolalikda kim meni xafa qilsa,\nYonimda hamisha akam bo'lardi.\nKo'ngil cho'kib, yo'llar qorong'u bo'lsa,\nAkamning bir so'zi nur sochardi.\n\nBugun ham o'shanday mard, oliyjanob,\nSiz bilan faxrlanar butun xonadon.\nBaxtingiz kulib tursin har bir kun,\nOmon bo'ling, akajon, mudom shodumon!"}]}, {"id": "uka", "b": "👦", "n": "Uka uchun", "sh": [{"t": "Ukajonim", "m": "Ukajonim, sen — mening g'ururim,\nKo'zlarimning nuri, qalbim sururi.\nKichkina eding-ku, ulg'ayding bugun,\nMard yigit bo'lding sen, oila faxri.\n\nOrzularing ro'yobga chiqsin birma-bir,\nHar qadamda omad bo'lsin senga yor.\nOta-onam duosi, bizning mehrimiz\nYo'lingni yoritib tursin har bahor!"}, {"t": "Bir hovlida", "m": "Bolaligimiz o'tdi bir hovlida,\nO'yin-u kulgular hamon yodimda.\nEndi sen ulg'aygan, aqlli yigit,\nKo'rib quvonaman, uka, har damda.\n\nTilagim shu: ilming oshsin, ishing but,\nDo'sting ko'p bo'lsin-u, g'aming bo'lsin yo'q.\nHar qayda boshing baland bo'lsin doim,\nUkajon, baxtingdan ko'nglim bo'lsin to'q!"}]}, {"id": "opa", "b": "👩", "n": "Opa uchun", "sh": [{"t": "Opajonim", "m": "Onamdan keyingi eng mehribonim,\nSirdoshim, maslahatchim — opajonim.\nHar qiyin kunimda yonimda bo'ldingiz,\nSiz borki, yorug'dir ko'ngil osmonim.\n\nChehrangizdan arimasin kulgu, nur,\nXonadoningizda bo'lsin baxt, surur.\nFarzandlar rohatin ko'rib, opajon,\nYashang yuz yil, ko'ngil to'q, beg'ubor!"}, {"t": "Mehr timsoli", "m": "Bolalikda sochimni o'rib qo'ygan,\nKo'z yoshimni artib, bag'riga olgan,\nOpajonim, siz mehr timsolisiz,\nQalbingiz onamdek mehrga to'lgan.\n\nBugun sizga aytay yurakdan rahmat,\nBergansiz biz uchun qancha mehr, g'ayrat.\nHamisha sog' bo'ling, baxtli bo'ling,\nHayotingiz bo'lsin to'la surur, rohat!"}]}, {"id": "singil", "b": "🌸", "n": "Singil uchun", "sh": [{"t": "Singiljonim", "m": "Singiljonim, sen bog'imning gulisan,\nKulging-la ko'nglimning bulbulisan.\nErka bo'lib o'sding ota-onam bag'rida,\nBugun ko'z o'ngimda go'zal bir qizsan.\n\nOrzularing ushalsin hammasi birma-bir,\nBaxtingdan yayrasin butun xonadon.\nSeni deb duoda ota-onang, biz,\nSog' bo'l, baxtli bo'l, singiljon, omon!"}, {"t": "Go'zal g'uncha", "m": "Qo'g'irchoq o'ynagan kichkina qizcha\nUlg'ayib, bo'libdi bir go'zal g'uncha.\nOdobing, ilming-la faxrimiz bo'lding,\nSen bilan uyimiz go'yo gulgun bog'cha.\n\nHayoting bo'lsin doim nurga to'la,\nYo'lingda uchrasin yaxshi odamlar.\nHar qayda boshing bo'lsin baland, singlim,\nSeni asrasin Yaratgan har damlar."}]}, {"id": "er", "b": "🤵", "n": "Turmush o'rtog'i uchun (eriga)", "sh": [{"t": "Umr yo'ldoshim", "m": "Hayotim tayanchi, umrim yo'ldoshi,\nSiz — oilamizning ishonchli boshi.\nHar qiyin kunlarda yelkadosh bo'ldingiz,\nSiz borki, yuzimda baxtning quyoshi.\n\nCharchoqni bilmasdan mehnat qilasiz,\nBiz uchun doimo g'amxo'r bo'lasiz.\nMing bora shukr deyman taqdirimga:\nSiz menga berilgan eng katta baxtsiz."}, {"t": "Qo'lni qo'lga berib", "m": "Bir umr yonma-yon yurishga ahd etdik,\nQo'lni qo'lga berib, baxt sari ketdik.\nShirin-u achchiqni birga totdik biz,\nMehr-u oqibat-la manzilga yetdik.\n\nTurmush o'rtog'im, siz — oila tog'i,\nSiz borki, gullaydi hayotim bog'i.\nSog' bo'ling, omon bo'ling, jonim,\nYonimda bo'ling doim, umrim chirog'i!"}]}, {"id": "ayol", "b": "💐", "n": "Turmush o'rtog'i uchun (ayoliga)", "sh": [{"t": "Qalbim malikasi", "m": "Uyimiz chirog'i, qalbim malikasi,\nFarzandlarimizning mehribon onasi.\nSiz borki, xonadon to'la fayz, baraka,\nSiz — hayotimning eng go'zal sahifasi.\n\nCharchasangiz hamki, kulib qarshilaysiz,\nHar bir tashvishimni yengil qilasiz.\nYurakdan aytaman bugun men sizga:\nRahmat, jonim, siz eng aziz insonsiz!"}, {"t": "Eng ulug' ne'mat", "m": "Taqdir menga bergan eng ulug' ne'mat —\nSizning sevgingiz-u bitmas sadoqat.\nYonimda bo'lsangiz, tog'lar ham pastdir,\nSiz bilan har bir kun — baxt-u saodat.\n\nKo'zlaringiz to'la bo'lsin quvonchga,\nHech qachon yo'liqmang g'am-u alamga.\nUmr bo'yi qo'lingizni qo'ymayman,\nSiz — mening eng go'zal baxtim olamda!"}]}, {"id": "farzand", "b": "👶", "n": "Farzand uchun", "sh": [{"t": "Jigarbandim", "m": "Bolajonim, sen — umrimning mevasi,\nHayotimning eng go'zal nag'masi.\nSening kulgingdan yashnaydi dunyo,\nSen — orzu-umidimning eng oliy cho'qqisi.\n\nIlm olib, odobli bo'lib ulg'aygin,\nElga naf keltirib, yurtga xizmat aylagin.\nOta-onang duosi hamroh bo'lsin,\nBaxtli bo'l, jigarbandim, yashnagin!"}, {"t": "Faxrim, g'ururim", "m": "Birinchi qadaming, birinchi so'zing\nHamon yodimda, jonim, yulduzim.\nBugun ulg'aygansan, ko'zlarim quvonar,\nFaxrim, g'ururimsan, jonim, farzandim.\n\nYo'llaring ravon bo'lsin, ishing oson,\nHar qadamda bo'lsin omad, imkon.\nBiz seni deb yashaymiz, bolam,\nSen baxtli bo'lsang — biz ham shodumon!"}]}, {"id": "amma", "b": "👵", "n": "Amma uchun", "sh": [{"t": "Ammajonim", "m": "Ammajonim, kelsangiz uyimizga,\nBayram kirib kelar ko'nglimizga.\nShirin so'zingiz-u duolaringiz\nNur bo'lib to'kilar hayotimizga.\n\nDadamning jigari, bizning suyanch,\nSiz bilan ko'nglimiz har doim tinch.\nSog'-omon yuring, baxtli bo'ling,\nAmmajon, umringiz bo'lsin quvonch!"}, {"t": "Unutilmas mehr", "m": "Bolalikda bizni erkalatgan,\nSovg'alar keltirib, quvontirgan,\nAmmajonim, mehringiz unutilmas,\nQalbimizga abadiy muhrlangan.\n\nXonadoningiz to'lsin baxt-u kulgiga,\nFarzandlaringiz yetsin murodiga.\nHar bir kuningiz bayram bo'lsin,\nIlohim, yetkazsin baxt-u saodatga!"}]}, {"id": "xola", "b": "🌺", "n": "Xola uchun", "sh": [{"t": "Xolajonim", "m": "Xolajonim, onamdek mehribonim,\nHar kelganingizda yashnar xonadonim.\nOnamning jigari, bizning suyuklimiz,\nSiz borki, nurlidir ko'ngil osmonim.\n\nUmringiz uzoq bo'lsin, sog'ligingiz mustahkam,\nHech qachon ko'rmang siz qayg'u-alam.\nFarzandlar baxtini ko'rib yashang,\nXolajon, sizga bor hurmat-u ikrom!"}, {"t": "Bol kabi so'zingiz", "m": "Xolajon, so'zingiz — shirin bol kabi,\nMehringiz — bahorning iliq yeli kabi.\nKelsangiz, uyimiz to'lar quvonchga,\nSiz — oila bog'ining go'zal guli kabi.\n\nTilagim shu: sog'-salomat bo'ling,\nHar kuni yangi bir quvonch ko'ring.\nFarzand-u nevaralar davrasida,\nXolajon, yuz yoshga kirib, kuling!"}]}, {"id": "amaki", "b": "🧔", "n": "Amaki uchun", "sh": [{"t": "Amakijonim", "m": "Amakijon, siz — dadamning tog'dek suyanchi,\nOilamizning mard, mehribon tayanchi.\nHar ishda maslahat so'rab kelamiz,\nSo'zingiz — dilimizning yorug' quvonchi.\n\nUmringiz uzoq bo'lsin, ishingiz but,\nXonadoningizdan arimasin qut.\nFarzand-u nevaralar rohatin ko'rib,\nYashang, amakijon, ko'nglingiz to'q!"}, {"t": "Ota kabi", "m": "Bolalikda yelkangizga mindirib,\nKo'p ertaklar aytib, quvontirib,\nAmakijon, mehringizni berdingiz,\nOta kabi doim yo'l ko'rsatib.\n\nBugun sizga aytar so'zim shu:\nSog' bo'ling, ko'nglingizda bo'lsin kulgu.\nDavramizda bosh bo'lib yuring doim,\nHurmatimiz cheksiz, mehrimiz mangu!"}]}, {"id": "toga", "b": "🧑‍🦳", "n": "Tog'a uchun", "sh": [{"t": "Tog'ajonim", "m": "Tog'ajonim, siz — onamning suyanchi,\nJiyanlaringizning faxr-u quvonchi.\nKelsangiz, uyimiz yashnab ketadi,\nSiz — bizning baxtimiz, ko'ngil tayanchi.\n\nTog'ajon, sog' bo'ling, omadingiz chopsin,\nHar ishingiz o'ngdan kelib, baraka topsin.\nOila davrasida doim bosh bo'lib,\nUmringiz uzoq bo'lib, ko'nglingiz yashnasin!"}, {"t": "Jiyan aziz", "m": "«Jiyan — aziz» degan gap bor azaldan,\nBuni angladim men sizning mehringizdan.\nHar gal kelganimda bag'ringiz ochiq,\nTog'ajon, sizni hech qo'ymayman yoddan.\n\nBaxt yor bo'lsin sizga har bir qadamda,\nHech qachon yo'liqmang qayg'u-alamga.\nOnamning jigari, bizning g'ururim,\nTog'ajon, yashang doim shodumon olamda!"}]}, {"id": "jiyan", "b": "🧒", "n": "Jiyan uchun", "sh": [{"t": "Jiyanjonim", "m": "Jiyanjonim, sen — ko'zimning qorasi,\nJigarimning jondan aziz bolasi.\nSeni ko'rsam, ko'nglim yashnab ketadi,\nSen — oilamizning eng shirin lolasi.\n\nIlm olib, odob bilan ulg'aygin,\nOta-onangni doim quvontirgin.\nBizning duolarimiz hamrohing, jiyan,\nHar qayda omadli, baxtli bo'lgin!"}, {"t": "Shirin jiyanim", "m": "Kichkina jiyanim, shirin so'zligim,\nKulgingdan yorishar har kun ko'zlarim.\nBilib qo'y, men doim yoningdaman,\nSen bilan to'ladir yorug' kunlarim.\n\nOrzularing ushalsin, yo'ling ravon,\nHar ishingda bo'lsin omad, imkon.\nJiyanjon, baxtingni ko'ray har zamon,\nUmring bo'lsin uzoq, o'zing — omon!"}]}, {"id": "dost", "b": "🤝", "n": "Do'st uchun", "sh": [{"t": "Hamrohim", "m": "Do'stim, sen hayotim yo'lida hamrohsan,\nQiyin kunlarimda tog'dek panohsan.\nQuvonchimga sherik, g'amimga malham —\nSen menga do'stlikning chin namunasan.\n\nDo'stligimiz bo'lsin abadiy, mangu,\nHech qachon so'nmasin orada kulgu.\nHar qayda omading yor bo'lsin, do'stim,\nSenga tilaganim — baxt, sog'liq, orzu!"}, {"t": "Sinovdan o'tgan do'stlik", "m": "Yillar sinovidan o'tgan do'stligimiz,\nBir-birimizga bo'lgan ishonchimiz.\nSo'zda emas, ishda bilindi mehring,\nDo'stim, sen bilan baland boshimiz.\n\nBugun senga aytar tilagim shu:\nKo'nglingdan arimasin quvonch, kulgu.\nOilang tinch bo'lsin, rizqing butun,\nDo'stligimiz bo'lsin abadiy, mangu!"}]}, {"id": "sevgili", "b": "❤️", "n": "Sevgilim uchun", "sh": [{"t": "Yagona nurim", "m": "Sen — qalbim to'ridagi yagona nurim,\nKo'zlaringda ko'rdim baxt-u sururim.\nBir kulging-la yashnar butun olamim,\nSen bilan to'ladi har bir kun-u tunim.\n\nMing bora «sevaman» desam ham ozdir,\nQalbimda sen uchun mangu bahordir.\nYonimda bo'l doim, jonim, jonginam,\nSen borki, hayotim go'zal, nurlidir."}, {"t": "Taqdir kulgan kun", "m": "Seni uchratgan kun taqdir kulgandi,\nQalbimda bir go'zal gul ochilgandi.\nO'sha kundan beri har bir nafasim\nSening nomingni takror aytgandi.\n\nTilagim shu, jonim: kulib yur doim,\nKo'zlaringdan hech arimasin nur.\nQo'llarim qo'lingda — umrbod birga,\nSevgimiz bo'lsin abadiy, beg'ubor!"}]}, {"id": "jigarlar", "b": "👨‍👩‍👧‍👦", "n": "Jigarlar uchun", "sh": [{"t": "Qanotim, kuchim", "m": "Jigarlarim, sizlar — qanotim, kuchim,\nHar qiyin kunimda tayanchim, suyanchim.\nBir dasturxon atrofida jam bo'lsak,\nShunda to'lar qalbim, shunda quvonchim.\n\nOta-onam bergan eng katta boylik —\nSizlarsiz, jigarlar: mehr va birlik.\nInoq bo'laylik doim, bir tan-u bir jon,\nMehrimiz so'nmasin, bo'lsin bardavom!"}, {"t": "Bir hovlida o'sdik", "m": "Bir hovlida o'sdik, bir nonni bo'lib,\nBir-birimizga mehr-oqibat qilib.\nYillar o'tib, har kim o'z uyi bilan,\nLekin qalbimiz bir — birga urib.\n\nJigarlarim, sizga tilagim shu:\nUyingizda bo'lsin baraka, kulgu.\nKasallik ko'rmang, g'am-u alam ko'rmang,\nBirdamligimiz bo'lsin doim mangu!"}]}, {"id": "tugilgan", "b": "🎂", "n": "Tug'ilgan kun uchun", "sh": [{"t": "Quvonchli kun", "m": "Bugun bayram, bugun quvonchli kun,\nDunyoga kelgansiz aynan shu kun.\nTilaymiz baxt, sog'lik, omad, sabr,\nUmringiz bo'lsin go'zal va uzun!\n\nOrzularingiz ushalsin birma-bir,\nHar kuningiz bo'lsin quyoshdek munir.\nYaqinlar davrasida kulib yashang,\nTug'ilgan kun muborak, yashang yuz yil!"}, {"t": "Gullar ochildi", "m": "Bu kun sizga atab gullar ochildi,\nYaqinlar qalbidan mehr sochildi.\nYana bir yoshga to'lib, ulg'aydingiz —\nBaxtingiz yo'lida nurlar yoyildi.\n\nTilaymiz: sog'liq, baxt, uzun umr,\nKo'nglingizda doim bahor, surur.\nHar bir orzuingiz ro'yobga chiqsin,\nYuzingizdan hech arimasin nur!"}]}];
+let shToifa = null, shTahrir = null, sherlarim = [];
+try { sherlarim = JSON.parse(localStorage.getItem('mj_sherlarim') || '[]'); } catch (e) { sherlarim = []; }
+function sherSaqlaHammasi() {
+  try { localStorage.setItem('mj_sherlarim', JSON.stringify(sherlarim)); } catch (e) {}
+  if (CS) CS.setItem('sherlarim', JSON.stringify(sherlarim).slice(0, 4000));
+}
+if (CS) CS.getItem('sherlarim', (e, v) => { if (!e && v) { try { const l = JSON.parse(v); if (Array.isArray(l) && l.length >= sherlarim.length) { sherlarim = l; try { localStorage.setItem('mj_sherlarim', v); } catch (x) {} if (joriy === 'sherRoyxat') shChiz(); if (joriy === 'sherlar') shToifaChiz(); } } catch (x) {} } });
+function shToifaChiz() {
+  const joy = $('#sh-toifalar'); joy.innerHTML = '';
+  SHERLAR.forEach(t => {
+    const son = t.sh.length + sherlarim.filter(x => x.c === t.id).length;
+    const b = document.createElement('button'); b.className = 'sh-t';
+    b.innerHTML = `<span>${t.b}</span><b>${t.n}</b><small>${son} ta she'r</small>`;
+    b.onclick = () => { shToifa = t; ota.sherRoyxat = 'sherlar'; ochish('sherRoyxat'); shChiz(); };
+    joy.appendChild(b);
+  });
+}
+function nusxa(matn) {
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(matn).then(() => true, () => eskiNusxa(matn));
+  return Promise.resolve(eskiNusxa(matn));
+}
+function eskiNusxa(matn) {
+  const t = document.createElement('textarea'); t.value = matn; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t);
+  t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} t.remove(); return ok;
+}
+function shChiz() {
+  if (!shToifa) return;
+  $('#sh-sarlavha').textContent = shToifa.b + ' ' + shToifa.n;
+  const joy = $('#sh-royxat'); joy.innerHTML = '';
+  const royxat = sherlarim.filter(x => x.c === shToifa.id).map(x => Object.assign({ oz: true }, x)).concat(shToifa.sh);
+  royxat.forEach(sh => {
+    const k = document.createElement('div'); k.className = 'sh-k';
+    k.innerHTML = `<h3></h3><div class="sh-m"></div><div class="sh-tug"></div>`;
+    k.querySelector('h3').textContent = sh.t; if (sh.oz) k.querySelector('h3').insertAdjacentHTML('beforeend', '<small>• mening she\'rim</small>');
+    k.querySelector('.sh-m').textContent = sh.m;
+    const t = k.querySelector('.sh-tug'), tam = sh.t + '\n\n' + sh.m;
+    const tug = (matn, fn, cls) => { const b = document.createElement('button'); b.textContent = matn; if (cls) b.className = cls; b.onclick = () => fn(b); t.appendChild(b); return b; };
+    tug('📋 Nusxa olish', b => nusxa(tam).then(ok => { b.textContent = ok ? '✔ Nusxa olindi' : "Bo'lmadi"; setTimeout(() => b.textContent = '📋 Nusxa olish', 1800); }));
+    tug('📤 Botga yuborish', b => {
+      if (!tg || !tg.initData) { b.textContent = 'Bot orqali oching'; return; }
+      b.disabled = true; b.textContent = 'Yuborilmoqda…';
+      fetch('/api/sher_yubor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: tg.initData, matn: tam }) })
+        .then(r => r.json()).then(d => { b.textContent = d.ok ? '✔ Yuborildi' : "Bo'lmadi"; b.disabled = false; })
+        .catch(() => { b.textContent = "Internet yo'q"; b.disabled = false; });
+    });
+    if (sh.oz) {
+      tug("✏️ O'zgartirish", () => shFormaOch(sh));
+      tug("🗑 O'chirish", () => { if (confirm("She'r o'chirilsinmi?")) { sherlarim = sherlarim.filter(x => x.i !== sh.i); sherSaqlaHammasi(); shChiz(); } }, 'sh-och');
+    }
+    tug('📨 Tayyor audio matniga qo\'yish', b => {
+      soz.matn = tam.slice(0, 1000);
+      try { localStorage.setItem('mj_soz', JSON.stringify(soz)); } catch (e) {}
+      if (CS) CS.setItem('sozlama', JSON.stringify(soz));
+      b.textContent = "✔ Qo'yildi — audio shu matn bilan yuboriladi";
+      setTimeout(() => b.textContent = '📨 Tayyor audio matniga qo\'yish', 2500);
+    }, 'sh-matnga');
+    joy.appendChild(k);
+  });
+  $('#sh-forma').style.display = 'none'; $('#sh-yangi').style.display = 'block';
+}
+function shFormaOch(sh) {
+  shTahrir = sh || null;
+  $('#sh-f-nom').value = sh ? sh.t : ''; $('#sh-f-matn').value = sh ? sh.m : '';
+  $('#sh-forma').style.display = 'block'; $('#sh-yangi').style.display = 'none'; ogoh('sherRoyxat', '');
+  $('#sh-forma').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+$('#sh-yangi').onclick = () => shFormaOch(null);
+$('#sh-f-bekor').onclick = () => { $('#sh-forma').style.display = 'none'; $('#sh-yangi').style.display = 'block'; };
+$('#sh-f-saqla').onclick = () => {
+  const t = $('#sh-f-nom').value.trim() || "Nomsiz she'r", m = $('#sh-f-matn').value.trim();
+  if (!m) return ogoh('sherRoyxat', "She'r matnini yozing.");
+  if (shTahrir) { const x = sherlarim.find(y => y.i === shTahrir.i); if (x) { x.t = t; x.m = m; } }
+  else sherlarim.unshift({ i: Date.now().toString(36), c: shToifa.id, t, m });
+  sherSaqlaHammasi(); shChiz(); window.scrollTo({ top: 0, behavior: 'smooth' });
+};
+shToifaChiz();
+
 ssRasmTikla();
 if (qpBosh.get('ekran') === 'slaydshou') setTimeout(() => { ota.slaydshou = 'videoMenyu'; ochish('slaydshou'); ssChiz(); }, 50);
 function ssChiz() {

@@ -1383,6 +1383,20 @@ async def api_eshit(request):
     return javob
 
 
+async def api_sher_yubor(request):
+    """She'rni bot chatiga matn qilib yuborish."""
+    try:
+        d = await request.json()
+    except Exception:
+        return web.json_response({"ok": False})
+    user = tekshir_initdata(d.get("initData", ""))
+    matn = str(d.get("matn") or "").strip()[:4000]
+    if not user or not matn:
+        return web.json_response({"ok": False})
+    r = await tg(request.app["s"], "sendMessage", chat_id=user["id"], text=matn)
+    return web.json_response({"ok": bool(r.get("ok"))})
+
+
 async def api_hajm(request):
     """Eski tayyor fayllar hajmini (MB) Telegram'dan bilish."""
     try:
@@ -1584,6 +1598,7 @@ def main():
     app.router.add_get("/api/eshit", api_eshit)
     app.router.add_post("/api/qayta", api_qayta)
     app.router.add_post("/api/hajm", api_hajm)
+    app.router.add_post("/api/sher_yubor", api_sher_yubor)
     app.router.add_post("/api/muqova", api_muqova)
     app.router.add_post("/api/bot_rasmlar", api_bot_rasmlar)
     app.router.add_get("/yukla/{nom}", yukla_katta)
