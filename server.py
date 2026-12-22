@@ -1098,9 +1098,16 @@ async def api_qayta(request):
     d = await request.json()
     user = tekshir_initdata(d.get("initData", ""))
     f = d.get("f", "")
+    s = request.app["s"]
+    katta = str(d.get("katta") or "")
+    if user and not f and re.fullmatch(r"/yukla/[0-9a-f]{24}\.(mp4|mp3|m4a)", katta):
+        if not os.path.exists(os.path.join(KATTA_PAPKA, katta.rsplit("/", 1)[1])):
+            return web.json_response({"ok": False})
+        r = await tg(s, "sendMessage", chat_id=user["id"], text=(d.get("izoh") or "🎬 Video")[:1000],
+                     reply_markup={"inline_keyboard": [[{"text": "📥 Videoni yuklab olish", "url": URL + katta}]]})
+        return web.json_response({"ok": bool(r.get("ok"))})
     if not user or not f or not hmac.compare_digest(imzo(f), d.get("s", "")):
         return web.json_response({"ok": False})
-    s = request.app["s"]
     method, field = ("sendVideo", "video") if d.get("turi") == "video" else ("sendAudio", "audio")
     r = await tg(s, method, chat_id=user["id"], **{field: f}, caption=(d.get("izoh") or "")[:1024])
     if not r.get("ok"):
