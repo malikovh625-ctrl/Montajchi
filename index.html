@@ -459,7 +459,7 @@
     <div class="ekv"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div class="jr-foiz" id="jr-foiz">0%</div>
     <div class="jarayon"><i id="jr-bar"></i></div>
-    <p class="izoh" id="jr-matn">Navbatda…</p>
+    <p class="izoh" id="jr-matn" style="display:none"></p>
     <div id="jr-tayyor" style="display:none">
       <button class="asosiy" id="jr-tinglash">▶ Tinglash</button>
       <button class="ikkinchi" id="jr-royxat">📦 Tayyor montajlar</button>
@@ -1186,6 +1186,7 @@ $('#ovoz-input').onchange = () => {
 };
 function aiChiz() {
   ovozKorsat();
+  if (!joriyIsh) $('#jarayon').style.display = 'none';
   const [nf] = musSon();
   const kk = kutubxona.filter(x => x.t === 'fon' && x.m === 'kayfiyatli').length;
   $('#ai-mus').innerHTML = nf === 0 ? "⚠️ Fon musiqa yo'q — <u>Sozlamalar → Fon musiqalarim</u> bo'limiga yuklang"
@@ -1323,7 +1324,7 @@ function jrKorsat(foiz, matn, bitdi) {
   const j = $('#jarayon'); j.style.display = 'block'; j.classList.toggle('bitdi', !!bitdi);
   $('#jr-foiz').textContent = foiz + '%'; $('#jr-bar').style.width = foiz + '%'; $('#jr-matn').textContent = matn;
   $('#jr-tayyor').style.display = bitdi ? 'block' : 'none';
-  $('#am-holat').textContent = bitdi ? '✅ Montaj tayyor!' : `⏳ Montaj: ${foiz}%`;
+
 }
 function jarayonKuzat() {
   clearTimeout(jrTimer);

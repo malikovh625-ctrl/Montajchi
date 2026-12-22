@@ -241,13 +241,17 @@ def oddiy_chegaralar(dur, pz):
     return t1, t2
 
 
-def pauzaga_yopishtir(t, pz, dur):
-    """AI bergan vaqtni eng yaqin pauzaning o'rtasiga suradi (gap o'rtasidan kesilmasin)."""
+def pauzaga_yopishtir(t, pz, dur, oldin=False):
+    """AI bergan vaqtni eng yaqin pauzaga suradi (gap o'rtasidan kesilmasin).
+    oldin=True — "Assalomu alaykum" chegarasi: musiqa so'z boshlanishidan biroz OLDIN almashsin."""
     if not pz:
         return t
     eng = min(pz, key=lambda p: abs((p[0] + p[1]) / 2 - t))
-    o = (eng[0] + eng[1]) / 2
-    return o if abs(o - t) <= max(3.0, dur * 0.08) else t
+    if abs((eng[0] + eng[1]) / 2 - t) > max(3.0, dur * 0.08):
+        return t
+    if oldin:                                 # pauza oxiridan 0.35 s oldin — yangi musiqa so'zdan oldin kirib ulguradi
+        return max(eng[0], eng[1] - 0.35)
+    return (eng[0] + eng[1]) / 2
 
 
 SOZ_FON = {"past": (0.22, 0.60), "orta": (0.32, 0.72), "baland": (0.45, 0.85)}
@@ -288,9 +292,9 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     if t:
         t1, t2, izoh = t[:3]
         toifa = t[3] if len(t) > 3 else ""
-        t1, t2 = pauzaga_yopishtir(t1, pz, dur), pauzaga_yopishtir(t2, pz, dur)
+        t1, t2 = pauzaga_yopishtir(t1, pz, dur, oldin=True), pauzaga_yopishtir(t2, pz, dur)
         usul = "ai"
-    if not t or not (2.5 <= t1 < t2 - 2.5 and t2 <= dur - 2):
+    if not t or not (2.0 <= t1 < t2 - 2.5 and t2 <= dur - 2):
         t1, t2 = oddiy_chegaralar(dur, pz)
         usul = "pauza"
 

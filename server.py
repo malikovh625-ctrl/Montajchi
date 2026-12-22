@@ -118,7 +118,53 @@ async def webhook(request):
                  reply_markup={"inline_keyboard": [[tugma]]})
     elif chat and any(msg.get(k) for k in ("voice", "audio", "video", "video_note", "document")):
         await fayl_keldi(request.app["s"], msg)
+    elif upd.get("callback_query"):
+        await tugma_bosildi(request.app["s"], upd["callback_query"])
     return web.Response(text="ok")
+
+
+TOIFA_TUGMALAR = [("🎂 Tug'ilgan kun", "tugilgan"), ("🌷 Ona", "ona"), ("👨 Dada", "dada"), ("🤝 Do'st", "dost"),
+                  ("👩 Amma, xola", "amma"), ("🧔 Amaki, tog'a", "amaki"), ("💐 Turmush o'rtoq (ayol)", "ayol"),
+                  ("🤵 Turmush o'rtoq (erkak)", "erkak"), ("👶 Farzand", "farzand"), ("🧑 Aka", "aka"), ("👦 Uka", "uka")]
+
+
+async def tugma_bosildi(s, cq):
+    """Chatdagi qo'shiq ostidagi tugmalar: bazaga qo'shish va toifa tanlash.
+    Qo'shiq ma'lumoti bot javob bergan asl xabardan (reply_to_message) olinadi."""
+    data, msg = cq.get("data", ""), cq.get("message") or {}
+    asl = msg.get("reply_to_message") or {}
+    obj = asl.get("audio") or asl.get("document") or asl.get("voice") or {}
+    if not obj.get("file_id"):
+        await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="Qo'shiq topilmadi, uni qayta yuboring.")
+        return
+    nom = obj.get("title") or os.path.splitext(obj.get("file_name") or "Qo'shiq")[0]
+    ijrochi = obj.get("performer") or ""
+    if not ijrochi:
+        for ajr in (" - ", " – ", " — "):
+            if ajr in nom:
+                ijrochi, nom = [y.strip() for y in nom.split(ajr, 1)]
+                break
+    try:
+        if data == "qosh":
+            await B.qosh(obj["file_id"], nom[:120], ijrochi[:120], "boshqa", int(obj.get("duration") or 0), cq["from"]["id"])
+            klav = [[{"text": t, "callback_data": "t:" + k} for t, k in TOIFA_TUGMALAR[i:i + 2]] for i in range(0, len(TOIFA_TUGMALAR), 2)]
+            await tg(s, "editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"], parse_mode="HTML",
+                     text=f"✅ <b>{(ijrochi + ' — ' if ijrochi else '') + nom}</b> qo'shiqlar bazasiga qo'shildi!\n\n"
+                          "Bu qo'shiq kimga mos? Toifasini tanlang — «Avto qo'shiq» uni shu tabriklarga qo'yadi 👇",
+                     reply_markup={"inline_keyboard": klav})
+            await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="✅ Bazaga qo'shildi")
+        elif data.startswith("t:"):
+            toifa = data[2:]
+            await B.qosh(obj["file_id"], nom[:120], ijrochi[:120], toifa, int(obj.get("duration") or 0), cq["from"]["id"])
+            await B.toifa_qoy(obj["file_id"], toifa)
+            tnom = dict((k, t) for t, k in TOIFA_TUGMALAR).get(toifa, toifa)
+            await tg(s, "editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"], parse_mode="HTML",
+                     text=f"✅ <b>{(ijrochi + ' — ' if ijrochi else '') + nom}</b>\nToifa: {tnom}\n\n"
+                          "Endi bu qo'shiq «Qo'shiq tanlash» qidiruvida ham chiqadi.")
+            await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text=f"Toifa: {tnom}")
+    except Exception:
+        log.exception("Tugma")
+        await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="Xato yuz berdi, qayta urinib ko'ring.")
 
 
 # ---------------- Ishlar ro'yxati (Tayyor montajlar uchun) ----------------
@@ -191,10 +237,15 @@ async def fayl_keldi(s, msg):
     url = f"{URL}/?ovoz={quote(f)}&s={imzo(f)}&n={quote(nom[:40])}"
     tugma = ({"text": "🤖 Montaj qilish", "web_app": {"url": url}} if msg["chat"].get("type") == "private"
              else {"text": "🤖 Montaj qilish", "url": url})
+    klaviatura = [[tugma]]
+    qoshiqmi = bool(msg.get("audio")) or str(obj.get("mime_type", "")).startswith("audio/")
+    if qoshiqmi and not msg.get("voice"):
+        klaviatura.append([{"text": "🎤 Qo'shiqlar bazasiga qo'shish", "callback_data": "qosh"}])
     await tg(s, "sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"], parse_mode="HTML",
-             text=f"🎙 <b>{nom[:40]}</b> qabul qilindi!\n\nMontajchi bot uni 3 qismga ajratib, fon musiqalaringizni "
-                  "qo'yadi va oxiriga qo'shiq ulaydi. Boshlash uchun tugmani bosing 👇",
-             reply_markup={"inline_keyboard": [[tugma]]})
+             text=f"🎙 <b>{nom[:40]}</b> qabul qilindi!\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi.\n"
+                  + ("🎤 <b>Qo'shiqlar bazasiga qo'shish</b> — bu qo'shiq tabriklar oxiriga qo'yiladigan qo'shiqlar qatoriga qo'shiladi."
+                     if qoshiqmi and not msg.get("voice") else "Boshlash uchun tugmani bosing 👇"),
+             reply_markup={"inline_keyboard": klaviatura})
 
 
 # ---------------- Montaj ishi ----------------
@@ -348,10 +399,16 @@ async def tg_yukla(s, file_id, papka, nom):
 # ---------------- AI: nutqni tushunib 3 qismga ajratish ----------------
 PROMPT = """You are a professional audio editor for spoken greetings (usually in Uzbek).
 Listen to the recording: understand the WORDS and feel the INTONATION.
-Split it into exactly 3 consecutive parts:
- 1) Introduction — the greeting ("Assalomu alaykum" etc.) and the speaker introducing themselves / whom they greet.
- 2) Part two — the first main block: congratulation words or a poem.
- 3) Part three — the next block (a poem or closing wishes) that differs from part two in words and tone.
+Split it into exactly 3 consecutive parts (each gets its own background music):
+ 1) Part one — everything BEFORE the main greeting starts.
+ 2) Part two — starts EXACTLY where the speaker says the greeting "Assalomu alaykum" (or "Assalomu aleykum",
+    "Ассалому алайкум", "Salom" used as the main greeting) and continues with the congratulation words.
+    This part is usually the longest (often 2-4 minutes).
+ 3) Part three — the final block: a poem or closing wishes that clearly differs from part two in words and tone.
+Rules for t1 (start of part two):
+ - If "Assalomu alaykum" is said after at least 4 seconds from the start, t1 = the pause JUST BEFORE those words.
+ - If the recording starts directly with "Assalomu alaykum" (within the first 4 seconds), then t1 = the end of the
+   greeting and self-introduction (the pause after the speaker introduces themselves / whom they greet).
 Boundaries MUST be placed inside one of these detected pauses (seconds, start-end):
 {pauzalar}
 Total duration: {dur:.1f} s.
@@ -360,8 +417,8 @@ Also decide WHOM the greeting is addressed to, from the words (e.g. "onajon", "d
  tugilgan (general birthday), ona (mother), dada (father), dost (friend), amma (aunt), amaki (uncle),
  ayol (wife, said by husband), erkak (husband, said by wife), farzand (child), aka (elder brother), uka (younger brother).
 Answer with JSON only:
-{{"t1": <end of part 1, seconds>, "t2": <end of part 2, seconds>, "kimga": "<id>",
-  "izoh": "<very short Uzbek description: kimga, 1-qism ..., 2-qism ..., 3-qism ...>"}}"""
+{{"t1": <start of part 2, seconds>, "t2": <start of part 3, seconds>, "salom": <seconds where "Assalomu alaykum" starts, or null>,
+  "kimga": "<id>", "izoh": "<very short Uzbek description: kimga, 1-qism ..., 2-qism ..., 3-qism ...>"}}"""
 
 
 def gemini_chegara_fn(s):
@@ -535,8 +592,9 @@ async def api_qoshiq_havola(request):
             if r.status != 200:
                 raise web.HTTPBadRequest(text=f"Havola ochilmadi (javob {r.status}).")
             if "text/html" in tur:
-                raise web.HTTPBadRequest(text="Bu havola sahifa, audio fayl emas. Qo'shiqning o'ziga (mp3, m4a) "
-                                              "olib boradigan havola kerak — yoki qo'shiqni fayl qilib yuklang.")
+                raise web.HTTPBadRequest(text="Bu havola sahifa (masalan YouTube), audio fayl emas. YouTube'dan qo'shiq yuklab "
+                                              "bo'lmaydi. Qo'shiqni Telegram'da botga yuboring yoki forward qiling — "
+                                              "«Qo'shiqlar bazasiga qo'shish» tugmasi chiqadi.")
             ext = os.path.splitext(r.url.path)[1][:5] or ".mp3"
             path, hajm = os.path.join(papka, "havola" + ext), 0
             with open(path, "wb") as f:
@@ -987,7 +1045,7 @@ async def telegram_sozla(app):
 
 async def _telegram_sozla(s):
     await tg(s, "setWebhook", url=URL + "/tg", secret_token=MAXFIY,
-             allowed_updates=["message"], drop_pending_updates=True)
+             allowed_updates=["message", "callback_query"], drop_pending_updates=True)
     await tg(s, "setChatMenuButton",
              menu_button={"type": "web_app", "text": "Montajchi", "web_app": {"url": URL + "/"}})
     await tg(s, "setMyCommands", commands=[{"command": "start", "description": "Montajchini ochish"}])
