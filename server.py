@@ -47,8 +47,12 @@ kutayotganlar = 0
 
 SALOM = ("🎬 <b>Montajchi</b> — audio va videolarni tez montaj qiluvchi bot!\n\n"
          "✂️ Videoni qirqish\n🎵 Videodan MP3 ajratish\n🎶 Videoga musiqa qo'shish\n"
-         "📐 Siqish va format (9:16, 1:1, 16:9)\n🎧 Audio montaj\n\n"
+         "📐 Siqish va format (9:16, 1:1, 16:9)\n🎧 Audio montaj\n🎞 Rasmlardan video montaj\n\n"
          "Boshlash uchun pastdagi <b>Montajchi</b> tugmasini bosing 👇")
+
+# 🎞 Bot orqali video montaj uchun rasm yig'ish: uid -> {"faol": bool, "rasmlar": [file_id], "vaqt": t}
+BOT_RASM = {}
+RASM_MAX = 150
 
 
 # ---------------- Telegram ----------------
@@ -187,18 +191,92 @@ async def webhook(request):
     upd = await request.json()
     msg = upd.get("message") or {}
     chat = (msg.get("chat") or {}).get("id")
-    if chat and (msg.get("text") or "").startswith(("/start", "/yordam", "/help")):
-        if msg["chat"].get("type") == "private":
+    matn = (msg.get("text") or "").strip()
+    uid = (msg.get("from") or {}).get("id")
+    shaxsiy = (msg.get("chat") or {}).get("type") == "private"
+    if chat and matn.startswith(("/start", "/yordam", "/help")):
+        if shaxsiy:
             tugma = {"text": "🎬 Montajchini ochish", "web_app": {"url": URL + "/"}}
         else:
             tugma = {"text": "🎬 Montajchini ochish", "url": URL + "/"}
         await tg(request.app["s"], "sendMessage", chat_id=chat, text=SALOM, parse_mode="HTML",
-                 reply_markup={"inline_keyboard": [[tugma]]})
+                 reply_markup={"inline_keyboard": [[tugma], [{"text": "🎞 Video montaj", "callback_data": "vm"}]]})
+    elif chat and shaxsiy and (matn.startswith(("/video", "/rasm")) or matn == "🎞 Video montaj"):
+        await rasm_boshla(request.app["s"], chat, uid)
+    elif chat and shaxsiy and matn.split("@")[0].lower() in ("/yuborildi", "/yoborildi", "/tayyor", "/tugadi"):
+        await rasm_tugadi(request.app["s"], chat, uid)
+    elif chat and shaxsiy and BOT_RASM.get(uid, {}).get("faol") and (
+            msg.get("photo") or str((msg.get("document") or {}).get("mime_type", "")).startswith("image/")):
+        await rasm_keldi(request.app["s"], chat, uid, msg)
     elif chat and any(msg.get(k) for k in ("voice", "audio", "video", "video_note", "document")):
         await fayl_keldi(request.app["s"], msg)
+    elif chat and shaxsiy and msg.get("photo"):
+        await tg(request.app["s"], "sendMessage", chat_id=chat,
+                 text="🖼 Rasmlardan video qilish uchun avval «🎞 Video montaj» tugmasini bosing yoki /video buyrug'ini yuboring.")
     elif upd.get("callback_query"):
-        await tugma_bosildi(request.app["s"], upd["callback_query"])
+        cq = upd["callback_query"]
+        if cq.get("data") == "vm":
+            await tg(request.app["s"], "answerCallbackQuery", callback_query_id=cq["id"])
+            await rasm_boshla(request.app["s"], cq["message"]["chat"]["id"], cq["from"]["id"])
+        else:
+            await tugma_bosildi(request.app["s"], cq)
     return web.Response(text="ok")
+
+
+async def rasm_boshla(s, chat, uid):
+    eski = BOT_RASM.get(uid, {}).get("rasmlar") or []
+    BOT_RASM[uid] = {"faol": True, "rasmlar": eski, "vaqt": time.time()}
+    await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
+             text="🖼 <b>Rasmlarni yuboring</b>\n\nXohlagancha rasm yuborishingiz mumkin (bir nechtasini birdan ham).\n"
+                  "Hammasini yuborib bo'lgach /yuborildi buyrug'ini bosing — rasmlar «Video yasash» bo'limiga qo'shiladi."
+                  + (f"\n\nℹ️ Oldin yuborilgan {len(eski)} ta rasm ham saqlanib turibdi." if eski else ""),
+             reply_markup={"keyboard": [[{"text": "/yuborildi"}]], "resize_keyboard": True, "one_time_keyboard": True})
+
+
+async def rasm_keldi(s, chat, uid, msg):
+    r = BOT_RASM[uid]
+    if msg.get("photo"):
+        fid = max(msg["photo"], key=lambda p: p.get("file_size") or p.get("width", 0) * p.get("height", 0))["file_id"]
+    else:
+        fid = msg["document"]["file_id"]
+    if len(r["rasmlar"]) >= RASM_MAX:
+        if len(r["rasmlar"]) == RASM_MAX:
+            r["rasmlar"].append(None)   # ogohlantirish bir marta
+            await tg(s, "sendMessage", chat_id=chat, text=f"⚠️ Ko'pi bilan {RASM_MAX} ta rasm. /yuborildi ni bosing.")
+        return
+    r["rasmlar"].append(fid)
+    r["vaqt"] = time.time()
+
+
+async def rasm_tugadi(s, chat, uid):
+    r = BOT_RASM.get(uid) or {}
+    rasmlar = [x for x in (r.get("rasmlar") or []) if x]
+    if not rasmlar:
+        await tg(s, "sendMessage", chat_id=chat, text="Hali rasm yuborilmadi. Avval «🎞 Video montaj» tugmasini bosib, rasmlarni yuboring.",
+                 reply_markup={"remove_keyboard": True})
+        return
+    BOT_RASM[uid] = {"faol": False, "rasmlar": rasmlar, "vaqt": time.time()}
+    await tg(s, "sendMessage", chat_id=chat, text=f"✅ {len(rasmlar)} ta rasm qabul qilindi!", reply_markup={"remove_keyboard": True})
+    await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
+             text="🎞 Endi «Video yasash» bo'limini oching — rasmlar o'sha yerda turibdi. Audio tanlab, «Video tayyorlash»ni bosing.",
+             reply_markup={"inline_keyboard": [[{"text": "🎬 Video yasashni ochish", "web_app": {"url": URL + "/?ekran=slaydshou"}}]]})
+
+
+async def api_bot_rasmlar(request):
+    """Mini App: botga yuborilgan rasmlarni oladi (olgach serverdan o'chiriladi, ilovada saqlanadi)."""
+    try:
+        d = await request.json()
+    except Exception:
+        return web.json_response({"ok": False})
+    user = tekshir_initdata(d.get("initData", ""))
+    if not user:
+        return web.json_response({"ok": False})
+    r = BOT_RASM.get(user["id"]) or {}
+    if r.get("faol"):
+        return web.json_response({"ok": True, "rasmlar": [], "kutilmoqda": True})
+    rasmlar = [x for x in (r.get("rasmlar") or []) if x]
+    BOT_RASM.pop(user["id"], None)
+    return web.json_response({"ok": True, "rasmlar": [{"f": f, "s": imzo(f)} for f in rasmlar]})
 
 
 TOIFA_TUGMALAR = [("🎂 Tug'ilgan kun", "tugilgan"), ("🌷 Ona", "ona"), ("👨 Dada", "dada"), ("🤝 Do'st", "dost"),
@@ -1066,7 +1144,7 @@ async def api_slaydshou(request):
         p = json.loads(maydon.get("params") or "{}")
         audio_tg = p.get("audio_f") if p.get("audio_f") and hmac.compare_digest(imzo(p["audio_f"]), p.get("audio_s", "")) else None
         # rasm tartibi: {"y": i} — yangi yuklangan, {"f","s"} — oldingi montajdan (Telegram'da saqlangan)
-        tartib = [x for x in (p.get("rasm_tartib") or []) if isinstance(x, dict)][:60]
+        tartib = [x for x in (p.get("rasm_tartib") or []) if isinstance(x, dict)][:RASM_MAX]
         if not tartib:
             tartib = [{"y": i} for i in range(len(rasmlar))]
         tartib = [x for x in tartib if ("y" in x and 0 <= int(x["y"]) < len(rasmlar)) or imzo_togri(x)]
@@ -1397,7 +1475,9 @@ async def _telegram_sozla(s):
              allowed_updates=["message", "callback_query"], drop_pending_updates=True)
     await tg(s, "setChatMenuButton",
              menu_button={"type": "web_app", "text": "Montajchi", "web_app": {"url": URL + "/"}})
-    await tg(s, "setMyCommands", commands=[{"command": "start", "description": "Montajchini ochish"}])
+    await tg(s, "setMyCommands", commands=[{"command": "start", "description": "Montajchini ochish"},
+                                           {"command": "video", "description": "Rasmlardan video montaj"},
+                                           {"command": "yuborildi", "description": "Rasmlar yuborib bo'lindi"}])
     await tg(s, "setMyDescription", description=(
         "🎬 Montajchi — videoni qirqish, MP3 ajratish, musiqa qo'shish, format (9:16) "
         "va audio montaj. Boshlash uchun START ni bosing."))
@@ -1433,6 +1513,7 @@ def main():
     app.router.add_post("/api/qayta", api_qayta)
     app.router.add_post("/api/hajm", api_hajm)
     app.router.add_post("/api/muqova", api_muqova)
+    app.router.add_post("/api/bot_rasmlar", api_bot_rasmlar)
     app.router.add_get("/yukla/{nom}", yukla_katta)
     app.on_startup.append(boshlash)
     app.on_cleanup.append(tugatish)
