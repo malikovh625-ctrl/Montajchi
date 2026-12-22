@@ -915,7 +915,7 @@ function tekshir() {
       let ozg = false;
       kut.forEach(x => {
         const r = d.ishlar[x.i]; if (!r) return;
-        if (r.holat === 'tayyor') { Object.assign(x, { h: r.f ? 'tayyor' : 'chat', f: r.f, s: r.s, turi: r.turi, c: r.izoh });
+        if (r.holat === 'tayyor') { Object.assign(x, { h: (r.f || r.katta) ? 'tayyor' : 'chat', f: r.f, s: r.s, turi: r.turi, c: r.izoh, katta: r.katta || '', kmb: r.katta_mb || 0 });
           if (r.manba) { const m = r.manba; x.mbr = m.rasmlar || []; x.mb = { ovoz: m.ovoz, audio: m.audio, nisbat: m.nisbat, uslub: m.uslub, mavzu: m.mavzu, rn: (m.rasmlar || []).length }; }
           tySaqla(x); ozg = true;
           if (joriy === 'tayyor') { $('#tayyor-matn').textContent = '✅ Montaj tayyor! Uni chatda yoki «Tayyor montajlar»da tinglashingiz mumkin.'; tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } }
@@ -946,17 +946,17 @@ function tyChiz() {
     const tug = el.querySelector('.ty-tug'); tug.style.flexWrap = 'wrap';
     const tugma = (matn, fn, cls, keng) => { const b = document.createElement('button'); b.textContent = matn; if (cls) b.className = cls;
       if (keng) b.style.flex = '1 1 100%'; b.onclick = () => fn(b); tug.appendChild(b); return b; };
-    if (x.h === 'tayyor' && x.f) {
+    if (x.h === 'tayyor' && (x.f || x.katta)) {
       const vid = turiOl(x) === 'video';
       tugma(vid ? "▶ Ko'rish" : '▶ Tinglash', b => {
         const joy = el.querySelector('.joy'); joy.innerHTML = '';
         const m = document.createElement(vid ? 'video' : 'audio');
-        m.controls = true; m.playsInline = true; m.src = eshitUrl(x.f, x.s); joy.appendChild(m); m.play().catch(() => {});
+        m.controls = true; m.playsInline = true; m.src = x.katta ? location.origin + x.katta : eshitUrl(x.f, x.s); joy.appendChild(m); m.play().catch(() => {});
         b.remove();
       }, 'asos');
-      tugma('💾 Saqlash', b => yuklabOl(x, b));
+      tugma(x.katta ? `💾 Saqlash (${Math.round(x.kmb)} MB)` : '💾 Saqlash', b => yuklabOl(x, b));
       if ((x.a === 'aiMontaj' && x.mb && x.mb.ovoz) || (x.a === 'slaydshou' && x.mb && x.mb.audio)) tugma("✏️ O'zgartirish", () => ozgartir(x));
-      tugma('📩 Chatga', b => fetch('/api/qayta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      if (x.f) tugma('📩 Chatga', b => fetch('/api/qayta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, turi: x.turi, izoh: x.c }) })
         .then(r => r.json()).then(d => { b.textContent = d.ok ? '✔ Yuborildi' : '❌ Bo\'lmadi'; }));
       if (!vid) tugma('🎬 Video qilish', () => { ssYangi(); ssAudio = { f: x.f, s: x.s, name: x.n || 'Tayyor montaj', i: x.i }; ota.slaydshou = 'tayyorlar'; ochish('slaydshou'); }, 'asos', true);
@@ -968,7 +968,7 @@ function tyChiz() {
 // 💾 telefonga saqlash
 function yuklabOl(x, b) {
   const vid = turiOl(x) === 'video', nom = ((x.n || 'montajchi').replace(/\.[a-z0-9]+$/i, '') + (vid ? '_video' : '_montaj')).replace(/[^\w\-а-яёўқғҳ ]+/gi, '_');
-  const url = eshitUrl(x.f, x.s, true, nom), fayl = nom + (vid ? '.mp4' : '.mp3');
+  const url = x.katta ? location.origin + x.katta + '?yukla=1' : eshitUrl(x.f, x.s, true, nom), fayl = nom + (vid ? '.mp4' : '.mp3');
   try {
     if (tg && tg.downloadFile && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0')) {
       tg.downloadFile({ url, file_name: fayl }, ok => { if (b) b.textContent = ok ? '✔ Saqlanmoqda' : '💾 Saqlash'; }); return;
@@ -1138,10 +1138,10 @@ function ssKuzat() {
 let ssOxirgi = null;
 $('#ssjr-royxat').onclick = () => { tyFiltr = 'video'; ota.tayyorlar = 'videoMenyu'; ochish('tayyorlar'); };
 $('#ssjr-kor').onclick = () => {
-  const x = tayyorlar.find(t => t.i === ssOxirgi && t.f) || tayyorlar.find(t => t.a === 'slaydshou' && t.h === 'tayyor' && t.f);
+  const x = tayyorlar.find(t => t.i === ssOxirgi && (t.f || t.katta)) || tayyorlar.find(t => t.a === 'slaydshou' && t.h === 'tayyor' && (t.f || t.katta));
   if (!x) return $('#ssjr-royxat').click();
   const joy = $('#ssjr-tayyor'); let v = joy.querySelector('video');
-  if (!v) { v = document.createElement('video'); v.controls = true; v.playsInline = true; v.src = eshitUrl(x.f, x.s); joy.insertBefore(v, joy.firstChild); }
+  if (!v) { v = document.createElement('video'); v.controls = true; v.playsInline = true; v.src = x.katta ? location.origin + x.katta : eshitUrl(x.f, x.s); joy.insertBefore(v, joy.firstChild); }
   v.play().catch(() => {});
 };
 

@@ -491,6 +491,29 @@ def slayd_jadval(n_rasm, A, T=1.0, d_min=3.0, d_max=8.0, max_slot=45):
     return tartib, D
 
 
+def bitreyt(A, max_mb=46):
+    """Fayl max_mb dan oshmasligi uchun (video_kbps, audio_kbps). Uzun videoda o'lcham kichrayadi."""
+    jami = max_mb * 8 * 1048576 / 1000 / max(A, 1) * 0.94      # 6% konteyner zaxirasi
+    audio = 160 if A <= 240 else (128 if A <= 480 else 96)
+    return int(max(150, min(4500, jami - audio))), audio
+
+
+async def hajmga_moslash(kirish, papka, A, max_mb=46):
+    """Agar video Telegram chegarasidan (50 MB) katta chiqsa — aniq bitreyt bilan qayta siqadi."""
+    if os.path.getsize(kirish) <= max_mb * 1048576:
+        return kirish
+    v, a = bitreyt(A, max_mb - 4)
+    olcham = "540:960" if v < 900 else "720:1280"
+    out = os.path.join(papka, "siqilgan.mp4")
+    args = ["-i", kirish, "-vf", f"scale={olcham}:flags=lanczos", "-c:v", "libx264", "-preset", "veryfast",
+            "-b:v", f"{v}k", "-maxrate", f"{v}k", "-bufsize", f"{v}k", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", f"{a}k", "-movflags", "+faststart", out]
+    await bajar(args, out)
+    if os.path.getsize(out) > 49 * 1048576:
+        return None                    # juda uzun — chatga faqat havola yuboriladi
+    return out
+
+
 async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="oltin", max_mb=46, fps=24, jarayon=None):
     """Namunadagidek: animatsion fon + uchib kiruvchi ramkali rasmlar + yaltiroq zarralar."""
     import animatsiya as AN
@@ -507,7 +530,7 @@ async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="olt
     tartib, D = slayd_jadval(len(rasmlar), A, O, d_min=3.2, d_max=7.5, max_slot=90)
     if len(tartib) == 1:
         D = A
-    v_kbps = int(min(4500, max(700, (max_mb * 8192) / A - 170)))
+    v_kbps = 2800                      # to'liq sifat; Telegram uchun kichik nusxani server alohida tayyorlaydi
     out = os.path.join(papka, "slaydshou.mp4")
     try:
         await asyncio.to_thread(AN.render, rasmlar, audio, out, A, W, H, mavzu, fps, v_kbps, FFMPEG, tartib, D, O, jarayon)
@@ -542,7 +565,7 @@ async def slaydshou(rasmlar, audio, papka, nisbat="9:16", max_mb=46, fps=24):
     # harakat yo'nalishlari: (x0, y0) -> (x1, y1) — kadr ichida sekin suzish
     yol = [((0, my / 2), (mx, my / 2)), ((mx, my / 2), (0, my / 2)), ((mx / 2, 0), (mx / 2, my)),
            ((mx / 2, my), (mx / 2, 0)), ((0, 0), (mx, my)), ((mx, my), (0, 0)), ((mx, 0), (0, my)), ((0, my), (mx, 0))]
-    v_kbps = int(min(4500, max(600, (max_mb * 8192) / A - 170)))     # Telegram 50 MB chegarasi
+    v_kbps = 2800                                                     # to'liq sifat
     enc = ["-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-crf", "21",
            "-maxrate", f"{v_kbps}k", "-bufsize", f"{v_kbps * 2}k", "-pix_fmt", "yuv420p", "-r", str(fps),
            "-g", str(fps * 4), "-threads", "2"]

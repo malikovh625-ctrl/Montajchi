@@ -33,7 +33,10 @@ TG_MAX = 49 * 1024 * 1024        # Telegram bot 50 MB gacha yubora oladi
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
 JAMENDO_ID = os.environ.get("JAMENDO_CLIENT_ID", "").strip()
-TG_YUKLASH_MAX = 20 * 1024 * 1024  # bot Telegram'dan 20 MB gacha fayl yuklab oladi
+TG_YUKLASH_MAX = 20 * 1024 * 1024
+# 50 MB dan katta tayyor fayllar shu yerda saqlanadi (Render Disk ulansa — SAQLASH_PAPKA=/var/data)
+KATTA_PAPKA = os.environ.get("SAQLASH_PAPKA", "/tmp/montajchi_katta")
+KATTA_KUN = 3  # bot Telegram'dan 20 MB gacha fayl yuklab oladi
 MAXFIY = hashlib.sha256((TOKEN + "wh").encode()).hexdigest()[:32]
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -196,8 +199,28 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
             rec["holat"] = "ishlanmoqda"
             rec.setdefault("foiz", 2)
             out, turi, caption = await ish_fn()
+            katta = None
             if os.path.getsize(out) > TG_MAX:
-                raise M.MontajXato("Tayyor fayl 50 MB dan katta bo'ldi. Qisqaroq fayl yuboring.")
+                # to'liq sifatli faylni saqlab, havola beramiz; chatga 50 MB ga sig'adigan nusxa
+                rec["bosqich"] = "Katta fayl saqlanmoqda"
+                os.makedirs(KATTA_PAPKA, exist_ok=True)
+                katta = os.urandom(12).hex() + os.path.splitext(out)[1]
+                shutil.move(out, os.path.join(KATTA_PAPKA, katta))
+                hajm = os.path.getsize(os.path.join(KATTA_PAPKA, katta)) / 1048576
+                havola = f"{URL}/yukla/{katta}"
+                rec.update(katta=katta, katta_mb=round(hajm, 1))
+                caption = (caption + f"\n\n📥 To'liq sifat ({hajm:.0f} MB): {havola}\n(havola {KATTA_KUN} kun ishlaydi)")[:1024]
+                kichik = None
+                if turi == "video":
+                    dur = (await M.malumot(os.path.join(KATTA_PAPKA, katta)))["dur"]
+                    kichik = await M.hajmga_moslash(os.path.join(KATTA_PAPKA, katta), papka, dur)
+                if kichik:
+                    out = kichik
+                else:
+                    await tg(s, "sendMessage", chat_id=user_id, text=caption,
+                             reply_markup={"inline_keyboard": [[{"text": "📥 To'liq faylni yuklab olish", "url": havola}]]})
+                    rec.update(holat="tayyor", f="", turi=turi, izoh=caption, foiz=100)
+                    return
             fid = await tg_fayl(s, user_id, out, turi, caption)
             if not fid:
                 raise M.MontajXato("Faylni yuborib bo'lmadi.")
@@ -1033,6 +1056,8 @@ async def api_holat(request):
         if r["holat"] == "tayyor":
             x.update(f=r.get("f", ""), turi=r.get("turi"), izoh=r.get("izoh", ""),
                      s=imzo(r["f"]) if r.get("f") else "", manba=r.get("manba"))
+            if r.get("katta"):
+                x.update(katta=f"/yukla/{r['katta']}", katta_mb=r.get("katta_mb"))
         if r["holat"] == "xato":
             x["xato"] = r.get("xato", "")
         javob[ish] = x
@@ -1083,6 +1108,33 @@ async def api_qayta(request):
     return web.json_response({"ok": bool(r.get("ok"))})
 
 
+async def yukla_katta(request):
+    """50 MB dan katta tayyor fayllarni to'liq sifatda berish (Range qo'llab-quvvatlanadi — video oldinga suriladi)."""
+    nom = request.match_info["nom"]
+    if not re.fullmatch(r"[0-9a-f]{24}\.(mp4|mp3|m4a)", nom):
+        return web.Response(status=404)
+    path = os.path.join(KATTA_PAPKA, nom)
+    if not os.path.exists(path):
+        return web.Response(status=404, text="Havola muddati tugagan yoki fayl o'chirilgan.")
+    sarlavha = {"Cache-Control": "private, max-age=86400"}
+    if request.query.get("yukla"):
+        sarlavha["Content-Disposition"] = f'attachment; filename="montajchi{os.path.splitext(nom)[1]}"'
+    return web.FileResponse(path, headers=sarlavha)
+
+
+async def katta_tozala(app):
+    while True:
+        try:
+            if os.path.isdir(KATTA_PAPKA):
+                for f in os.listdir(KATTA_PAPKA):
+                    p = os.path.join(KATTA_PAPKA, f)
+                    if time.time() - os.path.getmtime(p) > KATTA_KUN * 86400:
+                        os.remove(p)
+        except Exception:
+            log.exception("Tozalash")
+        await asyncio.sleep(3600)
+
+
 async def index(request):
     return web.FileResponse(os.path.join(HERE, "index.html"),
                             headers={"Cache-Control": "no-cache"})
@@ -1091,6 +1143,7 @@ async def index(request):
 async def boshlash(app):
     app["s"] = ClientSession(timeout=ClientTimeout(total=60))
     app["baza"] = await B.boshlash()
+    app["tozala"] = asyncio.get_running_loop().create_task(katta_tozala(app))
     # Telegram sozlamalari fonda bajariladi — port darhol ochiladi va Render deployni tugatadi
     app["sozlash"] = asyncio.get_running_loop().create_task(telegram_sozla(app))
 
@@ -1146,6 +1199,7 @@ def main():
     app.router.add_post("/api/qoshiq/royxat", api_qoshiq_royxat)
     app.router.add_get("/api/eshit", api_eshit)
     app.router.add_post("/api/qayta", api_qayta)
+    app.router.add_get("/yukla/{nom}", yukla_katta)
     app.on_startup.append(boshlash)
     app.on_cleanup.append(tugatish)
     log.info("Server %s-portda ishga tushmoqda…", PORT)

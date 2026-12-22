@@ -240,7 +240,7 @@ def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=
            "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-i", audio, "-map", "0:v", "-map", "1:a",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", f"{v_kbps}k", "-bufsize", f"{v_kbps * 2}k",
            "-pix_fmt", "yuv420p", "-g", str(fps * 4), "-threads", "2",
-           "-af", f"afade=t=out:st={max(0, A - 1.8):.3f}:d=1.8", "-c:a", "aac", "-b:a", "160k",
+           "-af", f"afade=t=out:st={max(0, A - 1.8):.3f}:d=1.8", "-c:a", "aac", "-b:a", f"{160 if A <= 240 else (128 if A <= 480 else 96)}k",
            "-t", f"{A:.3f}", "-movflags", "+faststart", chiqish]
     pr = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     jami = int(round(A * fps))
