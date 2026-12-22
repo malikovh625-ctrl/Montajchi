@@ -881,7 +881,7 @@ async def api_ai_montaj(request):
                                                "tozala": bool(sozlama.get("tozala"))})
         q_path, q_nom = info["qoshiq"], info.get("q_nom")
         nomlar = [x.get("n", "Musiqa") for x in (tanlov * 3)[:3]]
-        L, v = 2.0, M.vaqt_yoz
+        L, v = info.get("L", 5.0), M.vaqt_yoz
         kim = {"tugilgan": "🎂 Tug'ilgan kun", "ona": "🌷 Onaga", "dada": "👨 Dadaga", "dost": "🤝 Do'stga", "amma": "👩 Amma/xolaga",
                "amaki": "🧔 Amaki/tog'aga", "ayol": "💐 Turmush o'rtog'iga", "erkak": "🤵 Turmush o'rtog'iga", "farzand": "👶 Farzandga",
                "aka": "🧑 Akaga", "uka": "👦 Ukaga"}.get(info.get("toifa"), "")

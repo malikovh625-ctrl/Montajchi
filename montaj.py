@@ -260,7 +260,9 @@ def pauzaga_yopishtir(t, pz, dur, oldin=False):
     return (eng[0] + eng[1]) / 2
 
 
-SOZ_FON = {"past": (0.22, 0.60), "orta": (0.32, 0.72), "baland": (0.45, 0.85)}
+# Namuna (tayyor tabriknoma) bo'yicha: fon musiqa butun tabrik davomida bir tekis, ovozdan ~15 dB past,
+# gapirilganda ham, pauzada ham o'zgarmaydi (pasayib-ko'tarilmaydi).
+SOZ_FON = {"past": 0.13, "orta": 0.19, "baland": 0.27}
 
 
 async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=240, jarayon=None, sozlama=None):
@@ -309,7 +311,8 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         j(38, "Mos qo'shiq tanlanmoqda")
         qoshiq, q_nom = await qoshiq(toifa)
 
-    L, TAIL, X = 2.0, 3.0, 2.0            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)
+    # Namuna: ovozdan oldin ~5 s faqat musiqa, oxirgi so'zdan so'ng qo'shiq darhol boshlanadi
+    L, TAIL, X = 5.0, 1.2, 2.0            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)
     oxir = dur + L + TAIL
     qismlar = [(0.0, t1 + L), (t1 + L, t2 + L), (t2 + L, oxir)]
 
@@ -339,32 +342,28 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         fo = X if i < 2 else 2.5
         fg.append(f"[{i + 1}:a]{fmt},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,"
                   f"atrim=0:{uzun:.3f},asetpts=PTS-STARTPTS,"
-                  f"afade=t=in:st=0:d={X if i else 1.0}:curve=qsin,"
+                  f"afade=t=in:st=0:d={X if i else 1.5}:curve=qsin,"
                   f"afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo}:curve=qsin,"
                   f"adelay={int(bosh * 1000)}:all=1,asetpts=N/SR/TB[m{i}]")
-    # Musiqa balandligi: gapirilganda O'RTACHA (ovozdan ~10 dB past), pauzalarda va boshida/oxirida baland.
-    # Kompressor o'rniga aniq jadval — pauzalar ma'lum, shuning uchun o'tishlar silliq va oldindan aytib bo'ladigan.
-    (G_NUTQ, G_PAUZA), RAMPA = SOZ_FON.get(soz.get("fon"), SOZ_FON["orta"]), 0.35
-    oraliqlar = [(-5.0, L - 0.15)] + [(a + L, b + L) for a, b in pz if b - a >= 0.6][:120] + [(dur + L + 0.1, oxir + 30)]
-    yig = "+".join(f"clip(min(t-{a:.2f}\\,{b:.2f}-t)/{RAMPA}\\,0\\,1)" for a, b in oraliqlar)
-    vol = f"{G_NUTQ}+{G_PAUZA - G_NUTQ}*min(1\\,{yig})"
-    fg.append(f"[m0][m1][m2]amix=inputs=3:duration=longest:normalize=0,volume=volume={vol}:eval=frame[fond]")
+    # Musiqa balandligi: namunadagidek butun davomida bir tekis (ovozdan ~15 dB past)
+    G = SOZ_FON.get(soz.get("fon"), SOZ_FON["orta"])
+    fg.append(f"[m0][m1][m2]amix=inputs=3:duration=longest:normalize=0,volume={G}[fond]")
     fg.append(f"[ov1][fond]amix=inputs=2:duration=longest:normalize=0,atrim=0:{oxir:.3f}[nutq]")
     if qoshiq:
-        fg.append(f"[4:a]{fmt},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100,atrim=0:{q_dur:.3f},"
-                  f"asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, q_dur - 4):.3f}:d=4[qo]")
-        fg.append("[nutq][qo]acrossfade=d=3:c1=qsin:c2=qsin,alimiter=limit=0.95[out]")
+        fg.append(f"[4:a]{fmt},loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100,atrim=0:{q_dur:.3f},"
+                  f"asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, q_dur - 3):.3f}:d=3[qo]")
+        fg.append("[nutq][qo]acrossfade=d=1.2:c1=qsin:c2=qsin,alimiter=limit=0.95[out]")
     else:
         fg.append("[nutq]alimiter=limit=0.95[out]")
     out = os.path.join(papka, "tabrik_montaj.mp3")
     args += ["-filter_complex", ";".join(fg), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "192k", out]
-    jami = oxir + (q_dur - 3 if qoshiq else 0)
+    jami = oxir + (q_dur - 1.2 if qoshiq else 0)
     j(50, "Musiqalar ovozga qo'shilmoqda")
     kod, err = await ishga_jarayon(args, jami, lambda p: j(50 + int(p * 45), "Musiqalar ovozga qo'shilmoqda"))
     if kod != 0 or not os.path.exists(out):
         raise MontajXato("Montaj bajarilmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
     j(96, "Tayyor fayl yuborilmoqda")
-    return out, {"t1": t1, "t2": t2, "dur": dur, "usul": usul, "izoh": izoh, "qoshiq": bool(qoshiq),
+    return out, {"L": L, "t1": t1, "t2": t2, "dur": dur, "usul": usul, "izoh": izoh, "qoshiq": bool(qoshiq),
                  "toifa": toifa, "q_nom": q_nom}
 
 
