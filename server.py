@@ -60,6 +60,22 @@ async def tg(session, method, **params):
         return d
 
 
+def fayl_nomi(nom, zaxira="montaj"):
+    """Fayl nomi uchun xavfsiz qism: harf/raqam/bo'sh joy/-_ qoladi."""
+    nom = os.path.splitext(str(nom or ""))[0] if re.search(r"\.[A-Za-z0-9]{2,4}$", str(nom or "")) else str(nom or "")
+    nom = re.sub(r"[^\w\s\-ʻʼ'’]+", " ", nom).replace("_", " ")
+    nom = re.sub(r"\s+", " ", nom).strip()[:60]
+    return nom or zaxira
+
+
+def nomli_nusxa(path, nom):
+    """Faylni chiroyli nom bilan qayta nomlaydi (shu papkada) -> yangi yo'l."""
+    yangi = os.path.join(os.path.dirname(path), fayl_nomi(nom) + os.path.splitext(path)[1])
+    if yangi != path:
+        os.replace(path, yangi)
+    return yangi
+
+
 async def tg_fayl(session, chat_id, path, turi, caption):
     method, field = ("sendVideo", "video") if turi == "video" else ("sendAudio", "audio")
     form = FormData()
@@ -67,6 +83,9 @@ async def tg_fayl(session, chat_id, path, turi, caption):
     form.add_field("caption", caption)
     if turi == "video":
         form.add_field("supports_streaming", "true")
+    else:
+        form.add_field("title", os.path.splitext(os.path.basename(path))[0][:60])
+        form.add_field("performer", "Montajchi")
     with open(path, "rb") as f:
         form.add_field(field, f, filename=os.path.basename(path))
         async with session.post(f"{API}/{method}", data=form,
@@ -927,6 +946,7 @@ async def api_ai_montaj(request):
         caption += f"🎤 Oxirida qo'shiq: {q_nom}\n" if q_path else ""
         caption += ("\n🧠 " + info["izoh"]) if info["usul"] == "ai" and info["izoh"] else \
                    ("\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi" if info["usul"] != "ai" else "")
+        out = nomli_nusxa(out, p.get("nom") or (fayllar[0][1] if fayllar else "") or "Tabrik montaj")
         return out, "audio", caption[:1024]
 
     navbat = kutayotganlar
@@ -1019,6 +1039,7 @@ async def api_slaydshou(request):
             out, info = await M.kartochkali_slaydshou(rasmlar_, a, papka, nisbat, mavzu_,
                                                       jarayon=lambda p: jarayon(12 + p * 86))
             qosh = info.get("mavzu", "")
+        out = nomli_nusxa(out, p.get("nom") or "Tabrik video")
         return out, "video", (f"🎬 Slaydshou video tayyor!\n🖼 {len(rasmlar_)} ta rasm · {info['slayd']} ta slayd · "
                               f"⏱ {M.vaqt_yoz(info['dur'])} · {nisbat} · {qosh}")
 
@@ -1171,7 +1192,32 @@ async def api_qayta(request):
     if not user or not f or not hmac.compare_digest(imzo(f), d.get("s", "")):
         return web.json_response({"ok": False})
     method, field = ("sendVideo", "video") if d.get("turi") == "video" else ("sendAudio", "audio")
-    r = await tg(s, method, chat_id=user["id"], **{field: f}, caption=(d.get("izoh") or "")[:1024])
+    izoh = (d.get("izoh") or "")[:1024]
+    nom = fayl_nomi(d.get("nom"), "")
+    if nom:
+        # file_id bilan yuborilsa nom o'zgarmaydi — faylni yangi nom bilan qayta yuklaymiz (20 MB gacha)
+        papka = tempfile.mkdtemp(prefix="qy_")
+        try:
+            asl = await tg_yukla(s, f, papka, "asl")
+            # Telegram bir xil faylni taniydi va eski nomini qaytaradi — shuning uchun teglarini yangilab,
+            # fayl mazmunini o'zgartiramiz (qayta kodlamasdan, sifat o'zgarmaydi)
+            ext = ".mp4" if d.get("turi") == "video" else (os.path.splitext(asl)[1] or ".mp3")
+            yol = os.path.join(papka, fayl_nomi(nom) + ext)
+            kod, _ = await M.ishga(["-i", asl, "-map", "0", "-c", "copy", "-map_metadata", "-1",
+                                    "-metadata", f"title={nom}", "-metadata", "artist=Montajchi",
+                                    "-metadata", f"comment={time.time():.0f}"]
+                                   + (["-movflags", "+faststart"] if ext == ".mp4" else ["-id3v2_version", "3"] if ext == ".mp3" else [])
+                                   + [yol], timeout=120)
+            if kod != 0 or not os.path.exists(yol):
+                yol = nomli_nusxa(asl, nom)
+            if await tg_fayl(s, user["id"], yol, d.get("turi") or "audio", izoh):
+                return web.json_response({"ok": True})
+            log.warning("Nom bilan yuborilmadi: %s", nom)
+        except Exception:
+            log.exception("Nom bilan qayta yuborib bo'lmadi, file_id bilan yuboramiz")
+        finally:
+            shutil.rmtree(papka, ignore_errors=True)
+    r = await tg(s, method, chat_id=user["id"], **{field: f}, caption=izoh)
     if not r.get("ok"):
         r = await tg(s, "sendDocument", chat_id=user["id"], document=f)
     return web.json_response({"ok": bool(r.get("ok"))})
