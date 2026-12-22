@@ -246,11 +246,17 @@ def pauzaga_yopishtir(t, pz, dur, oldin=False):
     oldin=True — "Assalomu alaykum" chegarasi: musiqa so'z boshlanishidan biroz OLDIN almashsin."""
     if not pz:
         return t
+    if oldin:
+        # "Assalomu alaykum" boshlanishi: so'z boshlanadigan joy — pauzaning OXIRI. AI vaqti ±1-2 s xato bo'lishi mumkin,
+        # shuning uchun t atrofidagi (−3.5…+1.5 s) pauzalardan uzunroq va yaqinrog'ini tanlaymiz.
+        nomzod = [p for p in pz if t - 3.5 <= p[1] <= t + 1.5]
+        if nomzod:
+            eng = max(nomzod, key=lambda p: min(p[1] - p[0], 1.5) - abs(p[1] - t) * 0.45)
+            return max(eng[0], eng[1] - 0.35)  # yangi musiqa so'zdan ~0.35 s oldin kiradi
+        return max(0.0, t - 0.35)
     eng = min(pz, key=lambda p: abs((p[0] + p[1]) / 2 - t))
     if abs((eng[0] + eng[1]) / 2 - t) > max(3.0, dur * 0.08):
         return t
-    if oldin:                                 # pauza oxiridan 0.35 s oldin — yangi musiqa so'zdan oldin kirib ulguradi
-        return max(eng[0], eng[1] - 0.35)
     return (eng[0] + eng[1]) / 2
 
 

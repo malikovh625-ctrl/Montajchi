@@ -398,27 +398,57 @@ async def tg_yukla(s, file_id, papka, nom):
 
 # ---------------- AI: nutqni tushunib 3 qismga ajratish ----------------
 PROMPT = """You are a professional audio editor for spoken greetings (usually in Uzbek).
-Listen to the recording: understand the WORDS and feel the INTONATION.
-Split it into exactly 3 consecutive parts (each gets its own background music):
- 1) Part one — everything BEFORE the main greeting starts.
- 2) Part two — starts EXACTLY where the speaker says the greeting "Assalomu alaykum" (or "Assalomu aleykum",
-    "Ассалому алайкум", "Salom" used as the main greeting) and continues with the congratulation words.
-    This part is usually the longest (often 2-4 minutes).
- 3) Part three — the final block: a poem or closing wishes that clearly differs from part two in words and tone.
-Rules for t1 (start of part two):
- - If "Assalomu alaykum" is said after at least 4 seconds from the start, t1 = the pause JUST BEFORE those words.
- - If the recording starts directly with "Assalomu alaykum" (within the first 4 seconds), then t1 = the end of the
-   greeting and self-introduction (the pause after the speaker introduces themselves / whom they greet).
-Boundaries MUST be placed inside one of these detected pauses (seconds, start-end):
+Listen carefully to the WORDS and the INTONATION of the whole recording.
+Typical structure:
+ A) Salom-alik and introduction (the speaker greets and introduces themselves / the occasion).
+ B) The congratulation itself — very often it STARTS with the words "Assalomu alaykum" (again), e.g. after the
+    introduction a new block begins: "Assalomu alaykum, aziz onajonim...". Usually 2-4 minutes long.
+ C) The final block: a poem or closing wishes, different in words and tone.
+Your most important job: find EVERY moment where "Assalomu alaykum" (also "Assalomu aleykum", "Ассалому алайкум",
+"Assalom", "Salom" used as a greeting) is spoken, with the time in seconds where the word STARTS.
+Part 2 (second music) must start right at the "Assalomu alaykum" that opens block B — NOT at a greeting in the
+first seconds of the recording.
+Detected pauses (seconds, start-end) — boundaries must be in one of them:
 {pauzalar}
 Total duration: {dur:.1f} s.
-Also decide WHOM the greeting is addressed to, from the words (e.g. "onajon", "dadajon", "do'stim", "akajon",
-"turmush o'rtog'im", "qizim/o'g'lim", "tug'ilgan kuning"...). Pick exactly one id:
+Also decide WHOM the greeting is addressed to. Pick exactly one id:
  tugilgan (general birthday), ona (mother), dada (father), dost (friend), amma (aunt), amaki (uncle),
  ayol (wife, said by husband), erkak (husband, said by wife), farzand (child), aka (elder brother), uka (younger brother).
 Answer with JSON only:
-{{"t1": <start of part 2, seconds>, "t2": <start of part 3, seconds>, "salom": <seconds where "Assalomu alaykum" starts, or null>,
-  "kimga": "<id>", "izoh": "<very short Uzbek description: kimga, 1-qism ..., 2-qism ..., 3-qism ...>"}}"""
+{{"salomlar": [<start second of each "Assalomu alaykum">, ...],
+  "t1": <start of block B in seconds (the "Assalomu alaykum" that opens the congratulation; if there is none,
+         the end of the introduction)>,
+  "t2": <start of block C in seconds>,
+  "kimga": "<id>", "matn": "<what the speaker says, transcribed, max 500 characters>",
+  "izoh": "<very short Uzbek description: kimga, 1-qism ..., 2-qism ..., 3-qism ...>"}}"""
+
+
+KIMGA_SOZLAR = {   # (lotin/kirill, normallashtirilgan) murojaat so'zlari -> toifa
+    "ona": ["onajon", "onaxon", "onamga", "onam", "onaginam", "oyijon", "oyi", "ayajon", "aya", "mamajon", "mama",
+            "volidam", "volida", "onajonim", "onagina"],
+    "dada": ["dadajon", "dadam", "dadamga", "otajon", "otam", "otamga", "padarim", "papajon", "papa", "dadagina"],
+    "farzand": ["qizim", "qizimga", "o g lim", "oglim", "o'g'lim", "bolam", "bolajonim", "farzandim", "jigarim"],
+    "aka": ["akajon", "akam", "akamga", "akaxon", "akajonim"],
+    "uka": ["ukajon", "ukam", "ukamga", "ukaxon", "ukajonim", "singlim", "singiljon"],
+    "dost": ["do stim", "dostim", "do'stim", "jo ram", "joram", "dugonam", "dugonajon", "o rtog im", "ortogim"],
+    "amma": ["ammajon", "ammam", "xolajon", "xolam", "xolaginam"],
+    "amaki": ["amakijon", "amakim", "tog ajon", "togajon", "tog am", "togam"],
+    "ayol": ["xotinim", "rafiqam", "umr yo ldoshim", "umr yoldoshim", "jonim xotin", "malikam", "sevgilim"],
+    "erkak": ["turmush o rtog im", "eri m", "erim", "erimga", "umr yo ldoshim erim", "kuyovim"],
+    "tugilgan": ["tug ilgan kun", "tugilgan kun", "tavallud"],
+}
+
+
+def kimga_sozdan(matn):
+    """Matndagi murojaat so'zlarini sanab, eng ko'p uchragan toifani qaytaradi (bo'lmasa '')."""
+    m = " " + B.normal(matn) + " "
+    hisob = {}
+    for toifa, sozlar in KIMGA_SOZLAR.items():
+        for sz in sozlar:
+            n = m.count(" " + B.normal(sz) + " ")
+            if n:
+                hisob[toifa] = hisob.get(toifa, 0) + n * (1 if toifa == "tugilgan" else 2)
+    return max(hisob, key=hisob.get) if hisob else ""
 
 
 def gemini_chegara_fn(s):
@@ -445,7 +475,23 @@ def gemini_chegara_fn(s):
         matn = d["candidates"][0]["content"]["parts"][0]["text"]
         j = json.loads(matn[matn.find("{"):matn.rfind("}") + 1])
         kimga = str(j.get("kimga", "")).strip().lower()
-        return float(j["t1"]), float(j["t2"]), str(j.get("izoh", ""))[:300], (kimga if kimga in B.TOIFALAR else "")
+        kimga = kimga if kimga in B.TOIFALAR else ""
+        # 2-musiqa: tanishtiruvdan keyingi birinchi "Assalomu alaykum" (yozuv boshidagi salom hisobga olinmaydi)
+        t1 = float(j["t1"])
+        try:
+            salomlar = sorted(float(x) for x in (j.get("salomlar") or []) if x is not None)
+        except (TypeError, ValueError):
+            salomlar = []
+        keyingi = [x for x in salomlar if x >= 4.0 and x < float(j["t2"]) - 2]
+        if keyingi:
+            t1 = keyingi[0]
+        log.info("Salomlar=%s, t1=%.1f (AI: %s)", salomlar, t1, j.get("t1"))
+        # so'zlar bo'yicha qo'shimcha tekshiruv: matnda aniq murojaat bo'lsa, o'shani olamiz
+        soz = kimga_sozdan(str(j.get("matn", "")) + " " + str(j.get("izoh", "")))
+        if soz and soz != kimga:
+            log.info("Kimga: AI=%s, so'zlar=%s -> %s", kimga, soz, soz)
+            kimga = soz
+        return t1, float(j["t2"]), str(j.get("izoh", ""))[:300], kimga
     return fn
 
 
@@ -768,18 +814,25 @@ async def api_ai_montaj(request):
             if tanlangan.get("j"):
                 return await jamendo_yukla(s, jamendo_ochir(tanlangan["j"]), papka)
             return await tg_yukla(s, tanlangan["f"], papka, "qoshiq"), tanlangan.get("nom") or "Tanlangan qo'shiq"
+        # Tartib: har bir toifa uchun avval foydalanuvchining o'z qo'shiqlari, keyin umumiy baza.
+        # Toifa: AI aniqlagani -> topilmasa «Tug'ilgan kun» -> oxirida istalgan qo'shiq.
         royxat = []
-        try:
-            for t in ([toifa] if toifa else []) + ["tugilgan"]:
+        for t in ([toifa] if toifa else []) + ([] if toifa == "tugilgan" else ["tugilgan"]):
+            ozim = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar if x.get("c") == t]
+            if ozim:
+                random.shuffle(ozim)
+                royxat = ozim
+                break
+            try:
                 royxat = await B.toifadan(t, 1)
-                if royxat:
-                    break
-        except Exception:
-            log.exception("Baza")
-        if not royxat:
-            oz = [x for x in qoshiqlar if toifa and x.get("c") == toifa] or [x for x in qoshiqlar if x.get("c") == "tugilgan"] or qoshiqlar
-            royxat = [{"f": x["f"], "nom": x.get("n", "")} for x in oz[:50]]
+            except Exception:
+                log.exception("Baza")
+            if royxat:
+                break
+        if not royxat and qoshiqlar:
+            royxat = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar]
             random.shuffle(royxat)
+        log.info("Avto qo'shiq: toifa=%s, tanlandi=%s", toifa or "-", (royxat[0].get("nom") if royxat else "yo'q"))
         if royxat:
             x = royxat[0]
             nom = " — ".join(y for y in (x.get("ijrochi"), x.get("nom")) if y) or "Qo'shiq"
