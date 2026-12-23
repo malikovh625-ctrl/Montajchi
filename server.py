@@ -379,7 +379,29 @@ async def tugma_bosildi(s, cq):
         await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="Umumiy bazaga faqat bot egasi qo'sha oladi.")
         return
     try:
-        if data == "qosh":
+        if data == "fon" or data.startswith("fk:"):
+            if data == "fon":
+                await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="⏳ Saqlanmoqda, kayfiyati aniqlanmoqda…")
+            papka = tempfile.mkdtemp(prefix="fon_")
+            try:
+                if data == "fon":
+                    yol = await tg_yukla(s, obj["file_id"], papka, "fon")
+                    kayf = await kayfiyat_aniqla(s, yol)
+                else:
+                    kayf = "kayfiyatli" if data == "fk:kayfiyatli" else "tasirli"
+                await B.fon_qosh(obj["file_id"], nom[:120], kayf, int(obj.get("duration") or 0), cq["from"]["id"])
+            finally:
+                shutil.rmtree(papka, ignore_errors=True)
+            kn = "😊 Kayfiyatli" if kayf == "kayfiyatli" else "🥺 Ta'sirli"
+            boshqa = "tasirli" if kayf == "kayfiyatli" else "kayfiyatli"
+            await tg(s, "editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"], parse_mode="HTML",
+                     text=f"✅ <b>{nom}</b> fon musiqalarga qo'shildi!\nKayfiyati: {kn}\n\n"
+                          "Endi hamma foydalanuvchilarning montajida ishlatiladi.",
+                     reply_markup={"inline_keyboard": [[{"text": ("Kayfiyatli 😊" if boshqa == "kayfiyatli" else "Ta'sirli 🥺")
+                                                         + " deb o'zgartirish", "callback_data": "fk:" + boshqa}]]})
+            if data != "fon":
+                await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="✅ Saqlandi")
+        elif data == "qosh":
             await B.qosh(obj["file_id"], nom[:120], ijrochi[:120], "boshqa", int(obj.get("duration") or 0), cq["from"]["id"])
             klav = [[{"text": t, "callback_data": "t:" + k} for t, k in TOIFA_TUGMALAR[i:i + 2]] for i in range(0, len(TOIFA_TUGMALAR), 2)]
             await tg(s, "editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"], parse_mode="HTML",
@@ -530,13 +552,16 @@ async def fayl_keldi(s, msg):
     klaviatura = [[tugma]]
     qoshiqmi = bool(msg.get("audio")) or str(obj.get("mime_type", "")).startswith("audio/")
     egasi = admin((msg.get("from") or {}).get("id"))
-    qoshiqmi = qoshiqmi and egasi          # umumiy bazaga faqat bot egasi qo'sha oladi
-    if qoshiqmi and not msg.get("voice"):
-        klaviatura.append([{"text": "🎤 Qo'shiqlar bazasiga qo'shish", "callback_data": "qosh"}])
+    qoshiqmi = qoshiqmi and egasi and not msg.get("voice")   # musiqani faqat bot egasi qo'sha oladi
+    if qoshiqmi:
+        klaviatura = [[{"text": "🎼 Fon musiqa sifatida saqlash", "callback_data": "fon"}],
+                      [{"text": "🎤 Qo'shiq sifatida saqlash", "callback_data": "qosh"}], [tugma]]
     await tg(s, "sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"], parse_mode="HTML",
-             text=f"🎙 <b>{nom[:40]}</b> qabul qilindi!\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi.\n"
-                  + ("🎤 <b>Qo'shiqlar bazasiga qo'shish</b> — bu qo'shiq tabriklar oxiriga qo'yiladigan qo'shiqlar qatoriga qo'shiladi."
-                     if qoshiqmi and not msg.get("voice") else "Boshlash uchun tugmani bosing 👇"),
+             text=(f"🎵 <b>{nom[:40]}</b>\n\nBu musiqani botga qo'shamizmi? U hamma foydalanuvchilar uchun bo'ladi:\n"
+                   "🎼 <b>Fon musiqa</b> — tabrik ostida chaladi\n🎤 <b>Qo'shiq</b> — tabrik oxiriga qo'yiladi"
+                   if qoshiqmi else
+                   f"🎙 <b>{nom[:40]}</b> qabul qilindi!\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi.\n"
+                   "Boshlash uchun tugmani bosing 👇"),
              reply_markup={"inline_keyboard": klaviatura})
 
 
@@ -1185,7 +1210,7 @@ async def api_ai_montaj(request):
         except Exception:
             log.exception("Umumiy fonlar")
         if not fonlar:
-            raise web.HTTPBadRequest(text="Hali fon musiqa yo'q. «Mening profilim → Fon musiqalarim» bo'limiga kamida 1 ta fon musiqa yuklang.")
+            raise web.HTTPBadRequest(text="Botda hali fon musiqa yo'q — bot egasi qo'shgach montaj qilish mumkin bo'ladi.")
     except Exception as e:
         shutil.rmtree(papka, ignore_errors=True)
         return xato_javob(e)
