@@ -1,5 +1,6 @@
 """
-Umumiy qo'shiqlar bazasi: bot egasi va foydalanuvchilar yuklagan qo'shiqlar.
+Botning umumiy (doimiy) bazasi: FAQAT bot egasi (ADMIN_IDS) yuklagan qo'shiqlar va fon musiqalar —
+ular hamma foydalanuvchilar uchun. Foydalanuvchilar yuklaganlari esa faqat o'z profilida (Telegram CloudStorage).
 DATABASE_URL (Neon Postgres) bo'lsa — doimiy saqlanadi; bo'lmasa — vaqtinchalik JSON fayl
 (server qayta ishga tushganda yo'qolishi mumkin).
 """
@@ -16,6 +17,13 @@ TOIFALAR = ["tugilgan", "ona", "dada", "dost", "amma", "amaki", "ayol", "erkak",
 
 _pool = None
 _json = None
+_fon = None
+FON_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonlar.json")
+ADMINLAR = set()          # server.py o'rnatadi; bo'sh bo'lsa — eski holat (filtrsiz)
+
+
+def _admin_filtr(x):
+    return not ADMINLAR or (x.get("u") in ADMINLAR)
 
 
 async def boshlash():
@@ -30,7 +38,11 @@ async def boshlash():
                     id SERIAL PRIMARY KEY, file_id TEXT UNIQUE NOT NULL, nom TEXT NOT NULL DEFAULT '',
                     ijrochi TEXT NOT NULL DEFAULT '', toifa TEXT NOT NULL DEFAULT 'boshqa',
                     davom INT NOT NULL DEFAULT 0, yuklagan BIGINT, vaqt TIMESTAMPTZ DEFAULT now());
-                CREATE INDEX IF NOT EXISTS mj_qoshiqlar_toifa ON mj_qoshiqlar(toifa);""")
+                CREATE INDEX IF NOT EXISTS mj_qoshiqlar_toifa ON mj_qoshiqlar(toifa);
+                CREATE TABLE IF NOT EXISTS mj_fonlar(
+                    id SERIAL PRIMARY KEY, file_id TEXT UNIQUE NOT NULL, nom TEXT NOT NULL DEFAULT '',
+                    kayfiyat TEXT NOT NULL DEFAULT '', davom INT NOT NULL DEFAULT 0, yuklagan BIGINT,
+                    vaqt TIMESTAMPTZ DEFAULT now());""")
             log.info("Qo'shiqlar bazasi: Postgres ✔")
             return "postgres"
         except Exception:
@@ -41,6 +53,11 @@ async def boshlash():
             _json = json.load(f)
     except Exception:
         _json = []
+    try:
+        with open(FON_FAYL) as f:
+            globals()["_fon"] = json.load(f)
+    except Exception:
+        globals()["_fon"] = []
     log.warning("Qo'shiqlar bazasi: vaqtinchalik fayl (DATABASE_URL qo'yilmagan)")
     return "json"
 
@@ -98,9 +115,10 @@ async def toifadan(toifa, son=1):
     if _pool:
         async with _pool.acquire() as c:
             rows = await c.fetch("SELECT file_id f, nom n, ijrochi i, toifa t, davom d FROM mj_qoshiqlar "
-                                 "WHERE toifa=$1 ORDER BY random() LIMIT $2", _toifa(toifa), son)
+                                 "WHERE toifa=$1 AND ($3::bigint[] IS NULL OR yuklagan = ANY($3)) ORDER BY random() LIMIT $2",
+                                 _toifa(toifa), son, _adm())
         return [_yoz(r) for r in rows]
-    l = [x for x in _json if x["t"] == toifa]
+    l = [x for x in _json if x["t"] == toifa and _admin_filtr(x)]
     random.shuffle(l)
     return [_yoz(x) for x in l[:son]]
 
@@ -135,10 +153,10 @@ async def izla(q, son=15):
     if _pool:
         async with _pool.acquire() as c:
             rows = await c.fetch("SELECT file_id f, nom n, ijrochi i, toifa t, davom d FROM mj_qoshiqlar "
-                                 "ORDER BY vaqt DESC LIMIT 20000")
+                                 "WHERE ($1::bigint[] IS NULL OR yuklagan = ANY($1)) ORDER BY vaqt DESC LIMIT 20000", _adm())
         hammasi = [dict(r) for r in rows]
     else:
-        hammasi = list(reversed(_json))
+        hammasi = [x for x in reversed(_json) if _admin_filtr(x)]
     baho = []
     for x in hammasi:
         matn = normal(f"{x['i']} {x['n']}")
@@ -155,8 +173,8 @@ async def izla(q, son=15):
 async def soni():
     if _pool:
         async with _pool.acquire() as c:
-            return await c.fetchval("SELECT count(*) FROM mj_qoshiqlar")
-    return len(_json)
+            return await c.fetchval("SELECT count(*) FROM mj_qoshiqlar WHERE ($1::bigint[] IS NULL OR yuklagan = ANY($1))", _adm())
+    return len([x for x in _json if _admin_filtr(x)])
 
 
 async def statistika():
@@ -168,6 +186,85 @@ async def statistika():
     for x in _json:
         st[x["t"]] = st.get(x["t"], 0) + 1
     return st
+
+
+def _adm():
+    return sorted(ADMINLAR) if ADMINLAR else None
+
+
+async def qoshiq_royxat(son=500):
+    """Bot egasining qo'shiqlari (umumiy ro'yxat)."""
+    if _pool:
+        async with _pool.acquire() as c:
+            rows = await c.fetch("SELECT file_id f, nom n, ijrochi i, toifa t, davom d FROM mj_qoshiqlar "
+                                 "WHERE ($2::bigint[] IS NULL OR yuklagan = ANY($2)) ORDER BY vaqt DESC LIMIT $1", son, _adm())
+        return [_yoz(r) for r in rows]
+    return [_yoz(x) for x in list(reversed(_json)) if _admin_filtr(x)][:son]
+
+
+async def qoshiq_ochir(file_id):
+    global _json
+    if _pool:
+        async with _pool.acquire() as c:
+            await c.execute("DELETE FROM mj_qoshiqlar WHERE file_id=$1", file_id)
+        return
+    _json = [x for x in _json if x["f"] != file_id]
+    _json_yoz()
+
+
+# ---------- Umumiy fon musiqalar (bot egasi yuklaydi, hamma ishlatadi) ----------
+def _fon_yoz():
+    try:
+        with open(FON_FAYL, "w") as f:
+            json.dump(_fon, f, ensure_ascii=False)
+    except Exception:
+        log.exception("Fon JSON yozilmadi")
+
+
+async def fon_qosh(file_id, nom="", kayfiyat="", davom=0, yuklagan=None):
+    if _pool:
+        async with _pool.acquire() as c:
+            await c.execute("""INSERT INTO mj_fonlar(file_id, nom, kayfiyat, davom, yuklagan) VALUES($1,$2,$3,$4,$5)
+                               ON CONFLICT(file_id) DO UPDATE SET nom=EXCLUDED.nom,
+                               kayfiyat=CASE WHEN EXCLUDED.kayfiyat='' THEN mj_fonlar.kayfiyat ELSE EXCLUDED.kayfiyat END""",
+                            file_id, nom[:120], kayfiyat or "", int(davom or 0), yuklagan)
+        return
+    for x in _fon:
+        if x["f"] == file_id:
+            x.update(n=nom or x["n"], k=kayfiyat or x.get("k", ""))
+            break
+    else:
+        _fon.append({"f": file_id, "n": nom[:120], "k": kayfiyat or "", "d": int(davom or 0), "u": yuklagan, "v": time.time()})
+    _fon_yoz()
+
+
+async def fon_royxat():
+    if _pool:
+        async with _pool.acquire() as c:
+            rows = await c.fetch("SELECT file_id f, nom n, kayfiyat k, davom d FROM mj_fonlar ORDER BY vaqt DESC LIMIT 1000")
+        return [dict(r) for r in rows]
+    return [{"f": x["f"], "n": x["n"], "k": x.get("k", ""), "d": x.get("d", 0)} for x in reversed(_fon)]
+
+
+async def fon_kayfiyat(file_id, kayfiyat):
+    if _pool:
+        async with _pool.acquire() as c:
+            await c.execute("UPDATE mj_fonlar SET kayfiyat=$2 WHERE file_id=$1", file_id, kayfiyat)
+        return
+    for x in _fon:
+        if x["f"] == file_id:
+            x["k"] = kayfiyat
+    _fon_yoz()
+
+
+async def fon_ochir(file_id):
+    global _fon
+    if _pool:
+        async with _pool.acquire() as c:
+            await c.execute("DELETE FROM mj_fonlar WHERE file_id=$1", file_id)
+        return
+    _fon = [x for x in _fon if x["f"] != file_id]
+    _fon_yoz()
 
 
 async def tugatish():

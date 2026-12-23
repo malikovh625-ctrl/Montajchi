@@ -26,6 +26,15 @@ import baza as B
 
 TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 # 50 MB dan katta fayllarni to'liq sifatda yuborish uchun (MTProto, 2000 MB gacha) — my.telegram.org dan olinadi
+# Bot egasi(lar)ining Telegram ID si: ular yuklagan fon musiqa va qo'shiqlar botning umumiy bazasiga tushadi
+ADMIN_IDS = {int(x) for x in re.findall(r"\d+", os.environ.get("ADMIN_IDS", "") or os.environ.get("ADMIN_ID", ""))}
+B.ADMINLAR = ADMIN_IDS
+
+
+def admin(uid):
+    return bool(uid) and int(uid) in ADMIN_IDS
+
+
 TG_API_ID = os.environ.get("TG_API_ID", "").strip()
 TG_API_HASH = os.environ.get("TG_API_HASH", "").strip()
 URL = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
@@ -264,6 +273,9 @@ async def webhook(request):
             tugma = {"text": "🎬 Montajchini ochish", "url": URL + "/"}
         await tg(request.app["s"], "sendMessage", chat_id=chat, text=SALOM, parse_mode="HTML",
                  reply_markup={"inline_keyboard": [[tugma], [{"text": "🎞 Video montaj", "callback_data": "vm"}]]})
+    elif chat and shaxsiy and matn.split("@")[0].lower() in ("/id", "/myid"):
+        await tg(request.app["s"], "sendMessage", chat_id=chat, parse_mode="HTML",
+                 text=f"🆔 Sizning Telegram ID: <code>{uid}</code>" + ("\n👑 Siz bot egasisiz." if admin(uid) else ""))
     elif chat and shaxsiy and (matn.startswith(("/video", "/rasm")) or matn == "🎞 Video montaj"):
         await rasm_boshla(request.app["s"], chat, uid)
     elif chat and shaxsiy and matn.split("@")[0].lower() in ("/yuborildi", "/yoborildi", "/tayyor", "/tugadi"):
@@ -363,6 +375,9 @@ async def tugma_bosildi(s, cq):
             if ajr in nom:
                 ijrochi, nom = [y.strip() for y in nom.split(ajr, 1)]
                 break
+    if not admin((cq.get("from") or {}).get("id")):
+        await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="Umumiy bazaga faqat bot egasi qo'sha oladi.")
+        return
     try:
         if data == "qosh":
             await B.qosh(obj["file_id"], nom[:120], ijrochi[:120], "boshqa", int(obj.get("duration") or 0), cq["from"]["id"])
@@ -514,6 +529,8 @@ async def fayl_keldi(s, msg):
              else {"text": "🤖 Montaj qilish", "url": url})
     klaviatura = [[tugma]]
     qoshiqmi = bool(msg.get("audio")) or str(obj.get("mime_type", "")).startswith("audio/")
+    egasi = admin((msg.get("from") or {}).get("id"))
+    qoshiqmi = qoshiqmi and egasi          # umumiy bazaga faqat bot egasi qo'sha oladi
     if qoshiqmi and not msg.get("voice"):
         klaviatura.append([{"text": "🎤 Qo'shiqlar bazasiga qo'shish", "callback_data": "qosh"}])
     await tg(s, "sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"], parse_mode="HTML",
@@ -599,14 +616,19 @@ async def api_musiqa(request):
             d = await tg_saqla(s, user["id"], path, nom)
             if d:
                 d["d"] = round(m["dur"])
+                egasi = admin(user["id"])
                 if maydon.get("tur", "fon") == "fon":
                     d["k"] = await kayfiyat_aniqla(s, path)
-                else:
+                    if egasi:      # bot egasi yuklagan fon — hamma uchun, doimiy bazada
+                        await B.fon_qosh(d["f"], d["n"], d["k"], d["d"], user["id"])
+                elif egasi:
                     try:
                         q_nom, q_ijr = await meta(path)
                         await B.qosh(d["f"], q_nom or d["n"], q_ijr, "boshqa", round(m["dur"]), user["id"])
                     except Exception:
                         log.exception("Bazaga qo'shiq")
+                d["umumiy"] = egasi
+                d["s"] = imzo(d["f"])
                 natija.append(d)
             else:
                 natija.append({"xato": f"«{nom}» saqlanmadi"})
@@ -932,6 +954,8 @@ async def api_qoshiq_royxat(request):
     if not user:
         return web.json_response({"ok": False})
     n = 0
+    if not admin(user["id"]):        # oddiy foydalanuvchi qo'shiqlari faqat o'z profilida qoladi
+        return web.json_response({"ok": True, "qoshildi": 0})
     for x in (d.get("qoshiqlar") or [])[:300]:
         if not isinstance(x, dict) or not x.get("f"):
             continue
@@ -983,10 +1007,11 @@ async def qoshiq_saqla(s, uid, path, asl_nom):
     d = await tg_saqla(s, uid, path, (f"{ijrochi} - {nom}" if ijrochi else nom)[:80] + os.path.splitext(path)[1])
     if not d:
         raise web.HTTPBadRequest(text="Qo'shiqni saqlab bo'lmadi.")
-    try:
-        await B.qosh(d["f"], nom, ijrochi, "boshqa", round(m["dur"]), uid)
-    except Exception:
-        log.exception("Bazaga yozish")
+    if admin(uid):
+        try:
+            await B.qosh(d["f"], nom, ijrochi, "boshqa", round(m["dur"]), uid)
+        except Exception:
+            log.exception("Bazaga yozish")
     return {"f": d["f"], "s": imzo(d["f"]), "nom": nom, "ijrochi": ijrochi, "d": round(m["dur"])}
 
 
@@ -1034,7 +1059,7 @@ async def api_qoshiq_fayl(request):
         if not fayllar:
             raise web.HTTPBadRequest(text="Qo'shiq tanlanmadi.")
         natija = await qoshiq_saqla(request.app["s"], user["id"], fayllar[0][0], fayllar[0][1])
-        if maydon.get("toifa"):
+        if maydon.get("toifa") and admin(user["id"]):
             await B.toifa_qoy(natija["f"], maydon["toifa"])
         return web.json_response({"ok": True, "qoshiq": natija})
     except Exception as e:
@@ -1047,6 +1072,8 @@ async def api_qoshiq_toifa(request):
     d, user = await json_user(request)
     if not user or not d.get("f"):
         return web.json_response({"ok": False})
+    if not admin(user["id"]):
+        return web.json_response({"ok": True})     # foydalanuvchi toifasi faqat o'z profilida
     try:
         await B.toifa_qoy(str(d["f"]), str(d.get("toifa", "boshqa")))
     except Exception:
@@ -1151,8 +1178,14 @@ async def api_ai_montaj(request):
             raise web.HTTPBadRequest(text="Avval «Audio yuklash» orqali ovozni yuklang.")
         fonlar = [x for x in p.get("fonlar", []) if isinstance(x, dict) and x.get("f")][:500]
         qoshiqlar = [x for x in p.get("qoshiqlar", []) if isinstance(x, dict) and x.get("f")][:500]
+        # bot egasining umumiy fon musiqalari — hamma uchun (foydalanuvchinikiga qo'shiladi)
+        try:
+            bor = {x["f"] for x in fonlar}
+            fonlar += [{"f": x["f"], "n": x["n"], "k": x.get("k") or ""} for x in await B.fon_royxat() if x["f"] not in bor]
+        except Exception:
+            log.exception("Umumiy fonlar")
         if not fonlar:
-            raise web.HTTPBadRequest(text="«Mening profilim → Fon musiqalarim» bo'limiga kamida 1 ta fon musiqa yuklang.")
+            raise web.HTTPBadRequest(text="Hali fon musiqa yo'q. «Mening profilim → Fon musiqalarim» bo'limiga kamida 1 ta fon musiqa yuklang.")
     except Exception as e:
         shutil.rmtree(papka, ignore_errors=True)
         return xato_javob(e)
@@ -1487,6 +1520,49 @@ async def api_eshit(request):
     return javob
 
 
+async def api_umumiy(request):
+    """Botning umumiy musiqalari (bot egasi yuklagan) + foydalanuvchi bot egasimi."""
+    try:
+        d = await request.json()
+    except Exception:
+        return web.json_response({"ok": False})
+    user = tekshir_initdata(d.get("initData", ""))
+    if not user:
+        return web.json_response({"ok": False})
+    try:
+        fonlar = [dict(x, s=imzo(x["f"])) for x in await B.fon_royxat()]
+        qoshiqlar = [dict(x, s=imzo(x["f"])) for x in await B.qoshiq_royxat(500)]
+    except Exception:
+        log.exception("Umumiy ro'yxat")
+        fonlar, qoshiqlar = [], []
+    return web.json_response({"ok": True, "admin": admin(user["id"]), "admin_bor": bool(ADMIN_IDS),
+                              "fonlar": fonlar, "qoshiqlar": qoshiqlar})
+
+
+async def api_umumiy_ozgartir(request):
+    """Faqat bot egasi: umumiy musiqani o'chirish, kayfiyati yoki toifasini o'zgartirish."""
+    try:
+        d = await request.json()
+    except Exception:
+        return web.json_response({"ok": False})
+    user = tekshir_initdata(d.get("initData", ""))
+    f = str(d.get("f") or "")
+    if not user or not admin(user["id"]) or not f:
+        return web.json_response({"ok": False, "xato": "Faqat bot egasi o'zgartira oladi."})
+    amal, tur = d.get("amal"), d.get("tur")
+    try:
+        if amal == "ochir":
+            await (B.fon_ochir(f) if tur == "fon" else B.qoshiq_ochir(f))
+        elif amal == "kayfiyat" and tur == "fon":
+            await B.fon_kayfiyat(f, "kayfiyatli" if d.get("qiymat") == "kayfiyatli" else "tasirli")
+        elif amal == "toifa" and tur == "qoshiq":
+            await B.toifa_qoy(f, str(d.get("qiymat") or "boshqa"))
+    except Exception:
+        log.exception("Umumiy o'zgartirish")
+        return web.json_response({"ok": False})
+    return web.json_response({"ok": True})
+
+
 async def api_sher_yubor(request):
     """She'rni bot chatiga matn qilib yuborish."""
     try:
@@ -1707,6 +1783,8 @@ def main():
     app.router.add_post("/api/qayta", api_qayta)
     app.router.add_post("/api/hajm", api_hajm)
     app.router.add_post("/api/sher_yubor", api_sher_yubor)
+    app.router.add_post("/api/umumiy", api_umumiy)
+    app.router.add_post("/api/umumiy/ozgartir", api_umumiy_ozgartir)
     app.router.add_post("/api/muqova", api_muqova)
     app.router.add_post("/api/bot_rasmlar", api_bot_rasmlar)
     app.router.add_get("/yukla/{nom}", yukla_katta)

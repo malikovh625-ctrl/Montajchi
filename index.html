@@ -413,6 +413,12 @@
   #ss-boshla:disabled{opacity:.85}
   .ss-chegara{margin-top:12px;padding:10px 12px;border-radius:14px;font-size:13.5px;line-height:1.4;color:#ffe9c2;
     background:rgba(255,170,60,.14);border:1.3px solid rgba(255,190,110,.6)}
+  .mus-bolim{font-size:13px;font-weight:800;letter-spacing:.3px;color:#cfe3ff;margin:12px 2px 6px;display:flex;gap:6px;align-items:center}
+  .mus-bolim:first-child{margin-top:0}
+  .mus .mus-bolim{background:none!important;border:none!important;padding:0!important}
+  .mus-bolim span{flex:none!important;background:rgba(120,190,255,.2);border-radius:999px;padding:1px 8px;font-size:12px}
+  .mus .bot-q{background:rgba(60,170,255,.08)}
+  .mus button:disabled{opacity:.85}
 </style>
 </head>
 <body>
@@ -1002,6 +1008,23 @@ function kutubxonaYukla() {
     }));
   });
 }
+// 🌐 Botning umumiy musiqalari (bot egasi yuklagan — hamma uchun)
+let umumiy = { admin: false, admin_bor: false, fonlar: [], qoshiqlar: [] }, umumiyTayyor = false;
+const umumiyP = new Promise(ok => {
+  if (!tg || !tg.initData) { umumiyTayyor = true; return ok(); }
+  fetch('/api/umumiy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: tg.initData }) })
+    .then(r => r.json()).then(d => { if (d.ok) umumiy = d; })
+    .catch(() => {}).finally(() => { umumiyTayyor = true; musSon(); if (joriy === 'musiqalarim') musChiz(); if (joriy === 'aiMontaj') aiChiz(); ok(); });
+});
+function umumiyOzgartir(tur, f, amal, qiymat) {
+  return fetch('/api/umumiy/ozgartir', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initData: tg.initData, tur, f, amal, qiymat }) }).then(r => r.json()).catch(() => ({ ok: false }));
+}
+function adminToifa(royxat) {   // bot egasi yuklagan qo'shiqlarni toifaga ajratish
+  const x = royxat.shift(); if (!x) { musChiz(); return; }
+  pardaOch(`🎤 «${x.n}»`, "Bu qo'shiq qaysi toifaga tegishli?" + (royxat.length ? ` (yana ${royxat.length} ta)` : ''),
+    x.t, id => { x.t = id; x.toifa = id; umumiyOzgartir('qoshiq', x.f, 'toifa', id); setTimeout(() => adminToifa(royxat), 250); }, false);
+}
 function musQosh(x) {
   const k = 'm_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const item = { k, f: x.f, n: x.n, t: musTab, d: x.d || 0, m: x.k || '', c: '' };
@@ -1042,7 +1065,8 @@ function musOchir(k) {
   musChiz(); musSon();
 }
 function musSon() {
-  const nf = kutubxona.filter(x => x.t === 'fon').length, nq = kutubxona.filter(x => x.t === 'qoshiq').length;
+  const nf = kutubxona.filter(x => x.t === 'fon').length + umumiy.fonlar.length,
+        nq = kutubxona.filter(x => x.t === 'qoshiq').length + umumiy.qoshiqlar.length;
   $('#n-fon').textContent = nf; $('#n-qoshiq').textContent = nq;
   $('#p-mus').textContent = `${nf} ta fon musiqa · ${nq} ta qo'shiq`;
   return [nf, nq];
@@ -1051,36 +1075,61 @@ $('#mus-tab').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   musTab = b.dataset.v; $$('#mus-tab button').forEach(x => x.classList.toggle('tan', x === b)); musChiz();
 });
+function musQator(x, bot) {
+  const fon = musTab === 'fon', d = document.createElement('div');
+  if (bot) d.className = 'bot-q';
+  d.innerHTML = `<span class="no">${bot ? '🌐' : fon ? '🎼' : '🎤'}</span><span></span><small>${x.d ? vaqtYoz(x.d).replace(/\.\d$/, '') : ''}</small>` +
+    (fon ? '<button class="kf"></button>' : '<button class="kt"></button>') + (!bot || umumiy.admin ? '<button class="och">✕</button>' : '');
+  d.children[1].textContent = bot && !fon && x.ijrochi ? x.ijrochi + ' — ' + x.nom : (x.n || x.nom);
+  const och = d.querySelector('.och');
+  if (och) och.onclick = () => {
+    const nom = x.n || x.nom;
+    if (!confirm(bot ? `«${nom}» botdan (hamma uchun) o'chirilsinmi?` : `«${nom}» o'chirilsinmi?`)) return;
+    if (!bot) return musOchir(x.k);
+    umumiyOzgartir(musTab, x.f, 'ochir').then(r => { if (r.ok) { const l = fon ? umumiy.fonlar : umumiy.qoshiqlar; l.splice(l.indexOf(x), 1); musChiz(); } else ogoh('musiqalarim', "❌ O'chirilmadi"); });
+  };
+  const kt = d.querySelector('.kt');
+  if (kt) {
+    const t = toifaOl(bot ? x.toifa : x.c);
+    kt.textContent = t ? t[1] + ' ' + t[2].replace(' uchun', '') : (bot ? '—' : '➕ Toifa');
+    if (!t) kt.classList.add('yoq');
+    if (!bot) kt.onclick = () => toifagaAjrat([x]);
+    else if (umumiy.admin) kt.onclick = () => adminToifa([Object.assign(x, { n: x.nom, t: x.toifa, _set: 1 })]);
+    else kt.disabled = true;
+  }
+  const kf = d.querySelector('.kf');
+  if (kf) {
+    const m = bot ? x.k : x.m;
+    kf.className = 'kf ' + (m === 'kayfiyatli' ? 'kf-k' : m === 'tasirli' ? 'kf-t' : 'kf-n');
+    kf.textContent = m === 'kayfiyatli' ? '😊 Kayfiyatli' : m === 'tasirli' ? "🥺 Ta'sirli" : '⏳ aniqlanmoqda';
+    if (!bot) kf.onclick = () => { if (!x.m) return; x.m = x.m === 'kayfiyatli' ? 'tasirli' : 'kayfiyatli'; musYangila(x); musChiz(); };
+    else if (umumiy.admin) kf.onclick = () => { x.k = x.k === 'kayfiyatli' ? 'tasirli' : 'kayfiyatli'; umumiyOzgartir('fon', x.f, 'kayfiyat', x.k); musChiz(); };
+    else kf.disabled = true;
+  }
+  return d;
+}
 function musChiz() {
   musSon(); kayfiyatAniqla();
-  $('#mus-qosh-matn').textContent = musTab === 'fon' ? "➕ Fon musiqa qo'shish" : "➕ Qo'shiq qo'shish";
-  $('#mus-izoh').textContent = musTab === 'fon'
-    ? "Xohlagancha fon musiqa yuklang (20 MB gacha). Bot ohangini tinglab 😊 kayfiyatli yoki 🥺 ta'sirli deb ajratadi — belgini bosib o'zingiz ham o'zgartira olasiz."
-    : "Qo'shiqlarni yuklang va toifaga ajrating (Tug'ilgan kun, Ona uchun…). Montajda tanlangan toifadagi qo'shiq oxiriga qo'yiladi.";
-  const r = $('#mus-royxat'), list = kutubxona.filter(x => x.t === musTab);
-  if (musTab === 'qoshiq') list.sort((a, b) => TOIFALAR.findIndex(t => t[0] === a.c) - TOIFALAR.findIndex(t => t[0] === b.c));
-  if (!list.length) { r.innerHTML = '<p class="izoh">Hali ' + (musTab === 'fon' ? 'fon musiqa' : "qo'shiq") + " yo'q</p>"; return; }
-  r.innerHTML = '';
-  list.forEach((x, i) => {
-    const d = document.createElement('div');
-    d.innerHTML = `<span class="no">${musTab === 'fon' ? '🎼' : '🎤'}</span><span></span><small>${x.d ? vaqtYoz(x.d).replace(/\.\d$/, '') : ''}</small>${musTab === 'fon' ? '<button class="kf"></button>' : '<button class="kt"></button>'}<button class="och">✕</button>`;
-    d.children[1].textContent = x.n;
-    d.querySelector('.och').onclick = () => { if (confirm(`«${x.n}» o'chirilsinmi?`)) musOchir(x.k); };
-    const kt = d.querySelector('.kt');
-    if (kt) {
-      const t = toifaOl(x.c);
-      kt.textContent = t ? t[1] + ' ' + t[2].replace(' uchun', '') : '➕ Toifa';
-      if (!t) kt.classList.add('yoq');
-      kt.onclick = () => toifagaAjrat([x]);
-    }
-    const kf = d.querySelector('.kf');
-    if (kf) {
-      kf.className = 'kf ' + (x.m === 'kayfiyatli' ? 'kf-k' : x.m === 'tasirli' ? 'kf-t' : 'kf-n');
-      kf.textContent = x.m === 'kayfiyatli' ? '😊 Kayfiyatli' : x.m === 'tasirli' ? "🥺 Ta'sirli" : '⏳ aniqlanmoqda';
-      kf.onclick = () => { if (!x.m) return; x.m = x.m === 'kayfiyatli' ? 'tasirli' : 'kayfiyatli'; musYangila(x); musChiz(); };
-    }
-    r.appendChild(d);
-  });
+  const fon = musTab === 'fon', ad = umumiy.admin;
+  $('#mus-qosh-matn').textContent = ad ? (fon ? "➕ Botga fon musiqa qo'shish (hamma uchun)" : "➕ Botga qo'shiq qo'shish (hamma uchun)")
+    : (fon ? "➕ Fon musiqa qo'shish" : "➕ Qo'shiq qo'shish");
+  $('#mus-izoh').textContent = ad
+    ? "👑 Siz bot egasisiz: yuklaganingiz botning doimiy xotirasiga tushadi va HAMMA foydalanuvchilar ishlatadi."
+    : (fon ? "🌐 belgili musiqalarni bot egasi qo'ygan — ular hamma uchun. Siz yuklaganlaringiz faqat o'z profilingizda saqlanadi."
+           : "🌐 belgili qo'shiqlar — botniki (hamma uchun). Siz yuklaganlaringiz faqat o'z profilingizda saqlanadi va avval o'shalar qo'yiladi.");
+  const r = $('#mus-royxat'); r.innerHTML = '';
+  const oz = kutubxona.filter(x => x.t === musTab);
+  if (!fon) oz.sort((a, b) => TOIFALAR.findIndex(t => t[0] === a.c) - TOIFALAR.findIndex(t => t[0] === b.c));
+  const bot = fon ? umumiy.fonlar : umumiy.qoshiqlar;
+  const bolim = (sarl, list, botmi, bosh) => {
+    const h3 = document.createElement('div'); h3.className = 'mus-bolim'; h3.innerHTML = sarl + ` <span>${list.length}</span>`; r.appendChild(h3);
+    if (!list.length) { const p = document.createElement('p'); p.className = 'izoh'; p.textContent = bosh; r.appendChild(p); return; }
+    list.forEach(x => r.appendChild(musQator(x, botmi)));
+  };
+  bolim(fon ? '🌐 Bot musiqalari · hamma uchun' : "🌐 Bot qo'shiqlari · hamma uchun", bot, true,
+    umumiyTayyor ? (umumiy.admin_bor ? "Bot egasi hali qo'shmagan" : "Hali yo'q") : 'Yuklanmoqda…');
+  if (!ad || oz.length) bolim(fon ? '👤 Mening fon musiqalarim' : "👤 Mening qo'shiqlarim", oz, false,
+    fon ? "Hali yuklamagansiz — yuqoridagi tugma orqali qo'shing" : "Hali qo'shiq yuklamagansiz");
 }
 $('#mus-input').onchange = () => {
   const inp = $('#mus-input'), fl = [...inp.files]; inp.value = '';
@@ -1099,8 +1148,16 @@ $('#mus-input').onchange = () => {
     if (d.ok) {
       const xatolar = [];
       const yangilar = [];
-      d.musiqalar.forEach(m => m.f ? yangilar.push(musQosh(m)) : xatolar.push(m.xato));
+      const botga = [];
+      d.musiqalar.forEach(m => {
+        if (!m.f) return xatolar.push(m.xato);
+        if (m.umumiy) {     // bot egasi: botning doimiy bazasiga
+          const u = musTab === 'fon' ? { f: m.f, s: m.s, n: m.n, k: m.k || '', d: m.d || 0 } : { f: m.f, s: m.s, nom: m.n, ijrochi: '', toifa: 'boshqa', d: m.d || 0, n: m.n, t: 'boshqa' };
+          (musTab === 'fon' ? umumiy.fonlar : umumiy.qoshiqlar).unshift(u); botga.push(u);
+        } else yangilar.push(musQosh(m));
+      });
       if (musTab === 'qoshiq' && yangilar.length) setTimeout(() => toifagaAjrat(yangilar.slice()), 300);
+      if (musTab === 'qoshiq' && botga.length) setTimeout(() => adminToifa(botga.slice()), 300);
       if (xatolar.length) ogoh('musiqalarim', '⚠️ ' + xatolar.join(', '));
       tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
     } else ogoh('musiqalarim', '❌ ' + (d.xato || 'Server javob bermadi.'));
@@ -1816,7 +1873,7 @@ function aiChiz() {
   ovozKorsat();
   if (!joriyIsh) $('#jarayon').style.display = 'none';
   const [nf] = musSon();
-  const kk = kutubxona.filter(x => x.t === 'fon' && x.m === 'kayfiyatli').length;
+  const kk = kutubxona.filter(x => x.t === 'fon' && x.m === 'kayfiyatli').length + umumiy.fonlar.filter(x => x.k === 'kayfiyatli').length;
   $('#ai-mus').innerHTML = nf === 0 ? "⚠️ Fon musiqa yo'q — <u>Sozlamalar → Fon musiqalarim</u> bo'limiga yuklang"
     : `🎼 ${nf} ta fon musiqa` + (nf < 3 ? ` · yana ${3 - nf} ta qo'shsangiz har qismga boshqa musiqa qo'yiladi` : kk ? ' ✔' : " · tanishuv uchun kayfiyatli musiqa qo'shing");
 }
@@ -1954,7 +2011,7 @@ $('#ai-boshla').onclick = () => {
   ogoh('aiMontaj', '');
   if (!ovoz && !ovozTg) return ogoh('aiMontaj', "Avval «Audio yuklash» orqali tabrik ovozini yuklang.");
   const fonlar = kutubxona.filter(x => x.t === 'fon').map(x => ({ f: x.f, n: x.n, k: x.m || '' }));
-  if (!fonlar.length) return ogoh('aiMontaj', "Sozlamalar → Fon musiqalarim bo'limiga kamida 1 ta fon musiqa yuklang.");
+  if (!fonlar.length && !umumiy.fonlar.length) return ogoh('aiMontaj', "Hali fon musiqa yo'q. Sozlamalar → Fon musiqalarim bo'limiga kamida 1 ta fon musiqa yuklang.");
   if ((qoshiqRejim === 'tanlash' || qoshiqRejim === 'yuklash') && !tanlanganQoshiq)
     return ogoh('aiMontaj', qoshiqRejim === 'tanlash' ? "Qo'shiqni izlab, ro'yxatdan birini tanlang." : "Qo'shiq havolasini yuklang yoki fayldan tanlang.");
   if (!tg || !tg.initData) return ogoh('aiMontaj', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
@@ -2175,10 +2232,11 @@ if (ovozTg) {
   ochish('aiMontaj');
   const boshla = () => {
     aiChiz();
-    if (!kutubxona.some(x => x.t === 'fon')) return ogoh('aiMontaj', "Montaj uchun avval «Fon musiqalarim» bo'limiga fon musiqa yuklang, keyin «Montajni boshlash»ni bosing.");
+    if (!kutubxona.some(x => x.t === 'fon') && !umumiy.fonlar.length) return ogoh('aiMontaj', "Montaj uchun avval «Fon musiqalarim» bo'limiga fon musiqa yuklang, keyin «Montajni boshlash»ni bosing.");
     $('#ai-boshla').click();
   };
-  kutubxonaTayyor ? boshla() : kutubxonaKut.push(boshla);
+  const kut = () => umumiyP.then(boshla);
+  kutubxonaTayyor ? kut() : kutubxonaKut.push(kut);
 }
 </script>
 </body>

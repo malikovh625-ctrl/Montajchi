@@ -15,6 +15,7 @@ Foydalanuvchi bot ichida **Montajchi** sahifasini ochadi, fayl tanlaydi, server 
 - Start Command: `python server.py`
 - Environment: `BOT_TOKEN`, `PYTHON_VERSION=3.12.7`
 - `GEMINI_API_KEY` (ixtiyoriy, tavsiya): AI ovozni tinglab 3 qismni so'z va ohang bo'yicha ajratadi. Kalit: https://aistudio.google.com/apikey
+- `ADMIN_IDS` (tavsiya): bot egasining Telegram ID si (botga /id yozing). Bir nechta bo'lsa vergul bilan. Shu odam yuklagan fon musiqa va qo'shiqlar botning doimiy bazasiga tushadi va hamma ishlatadi; boshqalarniki faqat o'z profilida.
 - `TG_API_ID`, `TG_API_HASH` (ixtiyoriy, tavsiya): 50 MB dan katta video/audio siqilmasdan, to'liq sifatda (2000 MB gacha) yuboriladi. https://my.telegram.org → API development tools
 - `DATABASE_URL` (tavsiya): Neon Postgres manzili — umumiy qo'shiqlar bazasi doimiy saqlanadi (jadval: `mj_qoshiqlar`).
 - `JAMENDO_CLIENT_ID` (ixtiyoriy): «Qo'shiqlar» bo'sh bo'lsa, litsenziyali (Creative Commons) qo'shiq internetdan olinadi. https://devportal.jamendo.com
