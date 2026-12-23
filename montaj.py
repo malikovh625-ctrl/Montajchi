@@ -267,8 +267,9 @@ def pauzaga_yopishtir(t, pz, dur, oldin=False):
 SOZ_FON = {"past": 0.13, "orta": 0.19, "baland": 0.27}
 
 
-async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=240, jarayon=None, sozlama=None):
+async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=240, jarayon=None, sozlama=None, boshlangich=None):
     """
+    boshlangich — boshlang'ich musiqa: tabrikdan (va uning musiqali kirishidan) oldin to'liq chalinadi
     ovoz       — yozilgan tabrik (audio yoki video)
     musiqalar  — fon musiqalar: [0] — tanishuv uchun (kayfiyatli), qolganlari keyingi qismlarga navbat bilan
     qoshiq     — qo'shiq fayli, None, yoki async fn(toifa) -> (fayl, nom) — AI aniqlagan toifa bo'yicha tanlash
@@ -359,6 +360,12 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         qoshiq = await jimlikni_kes(qoshiq, os.path.join(papka, "toza_q.m4a"), max_sek=qoshiq_max)
         q_dur = (await malumot(qoshiq))["dur"] or qoshiq_max
         args += ["-i", qoshiq]
+    b_dur = 0.0
+    if boshlangich:
+        boshlangich = await jimlikni_kes(boshlangich, os.path.join(papka, "toza_b.m4a"))
+        b_dur = (await malumot(boshlangich))["dur"] or 0.0
+        if b_dur < 1:
+            raise MontajXato("Boshlang'ich musiqa juda qisqa yoki bo'sh. Sozlamalarda boshqasini yuklang.")
 
     fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
     tozalash = "afftdn=nf=-28:nr=12," if soz.get("tozala") else ""
@@ -393,8 +400,24 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     kod, err = await ishga_jarayon(args, jami, lambda p: j(50 + int(p * 45), "Musiqalar ovozga qo'shilmoqda"))
     if kod != 0 or not os.path.exists(out):
         raise MontajXato("Montaj bajarilmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
+    B = 0.0                                # tabrik montaji boshlanadigan vaqt
+    if boshlangich:
+        # xotira tejash uchun alohida o'tishda: musiqa ohista tugaydi, montaj qayta siqilmasdan ortidan ulanadi
+        j(95, "Boshlang'ich musiqa ulanmoqda")
+        b_mp3, royxat, birga = (os.path.join(papka, x) for x in ("bosh_q.mp3", "bosh_r.txt", "tabrik_birga.mp3"))
+        fo = min(1.5, b_dur / 3)
+        kod, err = await ishga(["-i", boshlangich, "-vn", "-af", f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100,afade=t=out:st={b_dur - fo:.3f}:d={fo:.3f}",
+                                "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", "-map_metadata", "-1", b_mp3], timeout=600)
+        if kod == 0:
+            with open(royxat, "w") as f:
+                f.write("file 'bosh_q.mp3'\nfile 'tabrik_montaj.mp3'\n")
+            kod, err = await ishga(["-f", "concat", "-safe", "0", "-i", royxat, "-c", "copy", birga], timeout=300)
+        if kod != 0 or not os.path.exists(birga):
+            raise MontajXato("Boshlang'ich musiqani ulab bo'lmadi. Sozlamalarda boshqasini yuklab ko'ring.")
+        os.replace(birga, out)
+        B = b_dur
     j(96, "Tayyor fayl yuborilmoqda")
-    info_q = [{"tur": turlar[i] if i < len(turlar) else "tabrik", "bosh": a, "oxir": min(b, dur + L), "mus": tanlov[i]}
+    info_q = [{"tur": turlar[i] if i < len(turlar) else "tabrik", "bosh": B + a, "oxir": B + min(b, dur + L), "mus": tanlov[i]}
               for i, (a, b) in enumerate(qismlar)]
     return out, {"L": L, "qismlar": info_q, "t1": chegaralar[0], "t2": chegaralar[-1], "dur": dur, "usul": usul, "izoh": izoh, "qoshiq": bool(qoshiq),
                  "toifa": toifa, "q_nom": q_nom}

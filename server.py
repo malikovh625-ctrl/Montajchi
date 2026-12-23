@@ -202,11 +202,32 @@ async def mt_yubor(user_id, path, turi, caption, nom, bz=None):
         return False
 
 
+def izoh_bol(matn, chek=1024):
+    """Telegram izohi 1024 belgigacha: uzun matnni (avto matn + she'r) xatboshi joyidan ikkiga bo'ladi -> (izoh, qoldiq)."""
+    uz = lambda m: len(m.encode("utf-16-le")) // 2
+    matn = matn or ""
+    if uz(matn) <= chek:
+        return matn, ""
+    n = chek
+    while uz(matn[:n]) > chek:
+        n -= 1
+    for belgi in ("\n\n", "\n", " "):
+        k = matn.rfind(belgi, 0, n + 1)
+        if k > n // 4:
+            return matn[:k].rstrip(), matn[k:].strip()
+    return matn[:n], matn[n:]
+
+
+async def qoldiq_yubor(s, uid, qoldiq):
+    if qoldiq:
+        await tg(s, "sendMessage", chat_id=uid, text=qoldiq[:4096])
+
+
 def bezak_sozlama(soz):
     """Mini App sozlamasidan: matn (izoh), ijrochi, muqova {f, s} — tekshirilgan holda."""
     soz = soz if isinstance(soz, dict) else {}
     mq = soz.get("muqova")
-    return {"matn": str(soz.get("matn") or "").strip()[:1000],
+    return {"matn": str(soz.get("matn") or "").strip()[:5000],
             "ijrochi": re.sub(r"\s+", " ", str(soz.get("ijrochi") or "")).strip()[:60],
             "muqova": mq if imzo_togri(mq) else None}
 
@@ -576,7 +597,8 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
             rec["holat"] = "ishlanmoqda"
             rec.setdefault("foiz", 2)
             natija = await ish_fn()
-            out, turi, caption = natija[:3]
+            out, turi, toliq = natija[:3]
+            caption, qoldiq = izoh_bol(toliq)          # sig'magan qismi audio ortidan alohida xabar bo'lib boradi
             bz = natija[3] if len(natija) > 3 else None
             rec["mb"] = round(os.path.getsize(out) / 1048576, 1)
             if turi == "video" and rec["mb"] > VIDEO_MAX_MB:
@@ -595,10 +617,13 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
                 # 1) Imkon bo'lsa — to'liq sifatda, siqmasdan (MTProto, 2000 MB gacha)
                 rec["bosqich"] = "Katta fayl Telegram'ga yuklanmoqda"
                 if await mt_yubor(user_id, os.path.join(KATTA_PAPKA, katta), turi, caption, rec["katta_nom"], bz):
-                    rec.update(holat="tayyor", f="", turi=turi, izoh=caption, foiz=100)
+                    await qoldiq_yubor(s, user_id, qoldiq)
+                    rec.update(holat="tayyor", f="", turi=turi, izoh=toliq, foiz=100)
                     return
                 # 2) Bo'lmasa — havola + 50 MB lik nusxa
-                caption = (caption + f"\n\n📥 To'liq sifat ({hajm:.0f} MB): {havola}\n(havola {KATTA_KUN} kun ishlaydi)")[:1024]
+                ilova = f"\n\n📥 To'liq sifat ({hajm:.0f} MB): {havola}\n(havola {KATTA_KUN} kun ishlaydi)"
+                caption, qoldiq = izoh_bol(toliq, 1024 - len(ilova) - 4)
+                caption += ilova
                 kichik = None
                 if turi == "video":
                     dur = (await M.malumot(os.path.join(KATTA_PAPKA, katta)))["dur"]
@@ -608,12 +633,14 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
                 else:
                     await tg(s, "sendMessage", chat_id=user_id, text=caption,
                              reply_markup={"inline_keyboard": [[{"text": "📥 To'liq faylni yuklab olish", "url": havola}]]})
-                    rec.update(holat="tayyor", f="", turi=turi, izoh=caption, foiz=100)
+                    await qoldiq_yubor(s, user_id, qoldiq)
+                    rec.update(holat="tayyor", f="", turi=turi, izoh=toliq, foiz=100)
                     return
             fid = await tg_fayl(s, user_id, out, turi, caption, bz)
             if not fid:
                 raise M.MontajXato("Faylni yuborib bo'lmadi.")
-            rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=caption, foiz=100)
+            await qoldiq_yubor(s, user_id, qoldiq)
+            rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=toliq, foiz=100)
     except M.MontajXato as e:
         rec.update(holat="xato", xato=str(e))
         await olmos_qaytar(s, user_id, rec)
@@ -752,7 +779,7 @@ async def api_musiqa(request):
             d = await tg_saqla(s, user["id"], path, nom)
             if d:
                 d["d"] = round(m["dur"])
-                egasi = admin(user["id"])
+                egasi = admin(user["id"]) and maydon.get("tur") != "bosh"      # boshlang'ich musiqa — faqat o'z sozlamasida
                 if maydon.get("tur", "fon") == "fon":
                     d["k"] = await kayfiyat_aniqla(s, path)
                     if egasi:      # bot egasi yuklagan fon — hamma uchun, doimiy bazada
@@ -1340,6 +1367,10 @@ async def api_ai_montaj(request):
         shutil.rmtree(papka, ignore_errors=True)
         return web.json_response({"ok": False, "xato": "Qo'shiq tanlanmagan. Qo'shiqni tanlang yoki «Avto qo'shiq»ni belgilang."})
     sozlama = p.get("sozlama") if isinstance(p.get("sozlama"), dict) else {}
+    bosh_m = sozlama.get("bosh") if isinstance(sozlama.get("bosh"), dict) else None
+    if bosh_m and not imzo_togri(bosh_m):
+        shutil.rmtree(papka, ignore_errors=True)
+        return web.json_response({"ok": False, "xato": "Boshlang'ich musiqa topilmadi. Sozlamalarda uni o'chirib, qaytadan yuklang."})
     s, ovoz0 = request.app["s"], (fayllar[0][0] if fayllar else None)
     kalit = takror_kalit(user["id"], "ai" + (maydon.get("params") or ""), [f[0] for f in fayllar])
     eski_ish = takror_bormi(kalit)
@@ -1392,16 +1423,26 @@ async def api_ai_montaj(request):
             ISHLAR[ish]["manba"] = {"ovoz": mb}
         jarayon(4, "Fon musiqalar yuklanmoqda")
         paths = [await tg_yukla(s, x["f"], papka, f"fon{i}") for i, x in enumerate(tanlov)]
+        bosh_yol = None
+        if bosh_m:
+            try:
+                bosh_yol = await tg_yukla(s, bosh_m["f"], papka, "boshlangich")
+            except M.MontajXato:
+                raise M.MontajXato("Boshlang'ich musiqani olib bo'lmadi. Sozlamalarda uni o'chirib, qaytadan yuklang.")
         jarayon(10, "Ovoz tayyorlanmoqda")
         out, info = await M.ai_tabrik(ovoz, paths, qoshiq_fn, papka, gemini_chegara_fn(s), jarayon=jarayon,
                                       sozlama={"fon": sozlama.get("fon"), "qoshiq_max": int(sozlama.get("qoshiq_max") or 240),
-                                               "tozala": bool(sozlama.get("tozala"))})
+                                               "tozala": bool(sozlama.get("tozala"))}, boshlangich=bosh_yol)
+        if ish in ISHLAR:
+            ISHLAR[ish]["dur"] = M.vaqt_yoz((await M.malumot(out))["dur"])
         q_path, q_nom = info["qoshiq"], info.get("q_nom")
         v = M.vaqt_yoz
         kim = {"tugilgan": "🎂 Tug'ilgan kun", "ona": "🌷 Onaga", "dada": "👨 Dadaga", "dost": "🤝 Do'stga", "amma": "👩 Amma/xolaga",
                "amaki": "🧔 Amaki/tog'aga", "ayol": "💐 Turmush o'rtog'iga", "erkak": "🤵 Turmush o'rtog'iga", "farzand": "👶 Farzandga",
                "aka": "🧑 Akaga", "uka": "👦 Ukaga"}.get(info.get("toifa"), "")
         caption = "🤖 Tabrik montaji tayyor!" + (f" · {kim}" if kim else "") + "\n\n"
+        if bosh_yol:
+            caption += f"🎬 Boshida: {str(bosh_m.get('n') or 'musiqa')[:60]}\n"
         for k, q in enumerate(info["qismlar"]):
             mus = tanlov[q["mus"]].get("n", "Musiqa") if q["mus"] < len(tanlov) else "Musiqa"
             caption += f"{k + 1}. {QISM_NOMI.get(q['tur'], q['tur'])}  {v(q['bosh'])}–{v(q['oxir'])} · 🎵 {mus}\n"
@@ -1412,8 +1453,8 @@ async def api_ai_montaj(request):
         bz = bezak_sozlama(sozlama)
         out, bz_tg = await bezak_qoll(s, out, papka, nom, bz)
         if bz["matn"]:
-            caption = bz["matn"]          # foydalanuvchi yozgan matn fayl bilan birga boradi
-        return out, "audio", caption[:1024], bz_tg
+            caption = bz["matn"]          # avto matn va/yoki tanlangan she'r fayl bilan birga boradi
+        return out, "audio", caption, bz_tg
 
     yechildi, qoldi = await olmos_yech(user["id"], "audio")
     if yechildi is None:
@@ -1627,7 +1668,7 @@ async def api_holat(request):
         x = {"holat": r["holat"], "foiz": r.get("foiz", 0), "bosqich": r.get("bosqich", "")}
         if r["holat"] == "tayyor":
             x.update(f=r.get("f", ""), turi=r.get("turi"), izoh=r.get("izoh", ""),
-                     s=imzo(r["f"]) if r.get("f") else "", manba=r.get("manba"), mb=r.get("mb"))
+                     s=imzo(r["f"]) if r.get("f") else "", manba=r.get("manba"), mb=r.get("mb"), dur=r.get("dur", ""))
             if r.get("katta"):
                 x.update(katta=f"/yukla/{r['katta']}", katta_mb=r.get("katta_mb"))
         if r["holat"] == "xato":
@@ -2022,20 +2063,23 @@ async def api_qayta(request):
     f = d.get("f", "")
     s = request.app["s"]
     katta = str(d.get("katta") or "")
+    izoh, qoldiq = izoh_bol(str(d.get("izoh") or "")[:5000])
     if user and not f and re.fullmatch(r"/yukla/[0-9a-f]{24}\.(mp4|mp3|m4a)", katta):
         if not os.path.exists(os.path.join(KATTA_PAPKA, katta.rsplit("/", 1)[1])):
             return web.json_response({"ok": False})
         yol = os.path.join(KATTA_PAPKA, katta.rsplit("/", 1)[1])
-        if await mt_yubor(user["id"], yol, d.get("turi") or "video", (d.get("izoh") or "")[:1024],
+        if await mt_yubor(user["id"], yol, d.get("turi") or "video", izoh,
                           d.get("nom") or "Montajchi video"):
+            await qoldiq_yubor(s, user["id"], qoldiq)
             return web.json_response({"ok": True})
-        r = await tg(s, "sendMessage", chat_id=user["id"], text=(d.get("izoh") or "🎬 Video")[:1000],
+        r = await tg(s, "sendMessage", chat_id=user["id"], text=izoh or "🎬 Video",
                      reply_markup={"inline_keyboard": [[{"text": "📥 Videoni yuklab olish", "url": URL + katta}]]})
+        if r.get("ok"):
+            await qoldiq_yubor(s, user["id"], qoldiq)
         return web.json_response({"ok": bool(r.get("ok"))})
     if not user or not f or not hmac.compare_digest(imzo(f), d.get("s", "")):
         return web.json_response({"ok": False})
     method, field = ("sendVideo", "video") if d.get("turi") == "video" else ("sendAudio", "audio")
-    izoh = (d.get("izoh") or "")[:1024]
     nom = fayl_nomi(d.get("nom"), "")
     if nom:
         # file_id bilan yuborilsa nom o'zgarmaydi — faylni yangi nom bilan qayta yuklaymiz (20 MB gacha)
@@ -2057,6 +2101,7 @@ async def api_qayta(request):
             if d.get("turi") != "video":
                 yol, bz_tg = await bezak_qoll(s, yol, papka, nom, bezak_sozlama(d.get("bezak")))
             if await tg_fayl(s, user["id"], yol, d.get("turi") or "audio", izoh, bz_tg):
+                await qoldiq_yubor(s, user["id"], qoldiq)
                 return web.json_response({"ok": True})
             log.warning("Nom bilan yuborilmadi: %s", nom)
         except Exception:
@@ -2065,7 +2110,9 @@ async def api_qayta(request):
             shutil.rmtree(papka, ignore_errors=True)
     r = await tg(s, method, chat_id=user["id"], **{field: f}, caption=izoh)
     if not r.get("ok"):
-        r = await tg(s, "sendDocument", chat_id=user["id"], document=f)
+        r = await tg(s, "sendDocument", chat_id=user["id"], document=f, caption=izoh)
+    if r.get("ok"):
+        await qoldiq_yubor(s, user["id"], qoldiq)
     return web.json_response({"ok": bool(r.get("ok"))})
 
 
