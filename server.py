@@ -50,6 +50,8 @@ SALOM = ("🎬 <b>Montajchi</b> — audio va videolarni tez montaj qiluvchi bot!
          "📐 Siqish va format (9:16, 1:1, 16:9)\n🎧 Audio montaj\n🎞 Rasmlardan video montaj\n\n"
          "Boshlash uchun pastdagi <b>Montajchi</b> tugmasini bosing 👇")
 
+VIDEO_MAX_MB = 512          # tayyor video shundan katta bo'lsa yuborilmaydi
+
 # 🎞 Bot orqali video montaj uchun rasm yig'ish: uid -> {"faol": bool, "rasmlar": [file_id], "vaqt": t}
 BOT_RASM = {}
 RASM_MAX = 150
@@ -379,6 +381,9 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
             out, turi, caption = natija[:3]
             bz = natija[3] if len(natija) > 3 else None
             rec["mb"] = round(os.path.getsize(out) / 1048576, 1)
+            if turi == "video" and rec["mb"] > VIDEO_MAX_MB:
+                raise M.MontajXato(f"Video hajmi {rec['mb']:.0f} MB chiqdi — {VIDEO_MAX_MB} MB dan oshgani uchun yuborilmadi. "
+                                   "Qisqaroq audio tanlang.")
             katta = None
             if os.path.getsize(out) > TG_MAX:
                 # to'liq sifatli faylni saqlab, havola beramiz; chatga 50 MB ga sig'adigan nusxa

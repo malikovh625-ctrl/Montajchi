@@ -401,6 +401,8 @@
   .sh-tug .sh-matnga{grid-column:1/-1;background:linear-gradient(110deg,rgba(255,120,180,.55),rgba(180,90,255,.55))}
   .sh-tug .sh-och{background:rgba(255,80,110,.2);border-color:rgba(255,120,140,.55)}
   .sh-f-tug{display:grid;grid-template-columns:1fr 2fr;gap:10px;margin-top:12px}.sh-f-tug button{margin:0}
+  .ss-chegara{margin-top:12px;padding:10px 12px;border-radius:14px;font-size:13.5px;line-height:1.4;color:#ffe9c2;
+    background:rgba(255,170,60,.14);border:1.3px solid rgba(255,190,110,.6)}
 </style>
 </head>
 <body>
@@ -754,6 +756,7 @@
       <button class="ikkinchi" id="ssjr-royxat">📦 Tayyor videolar</button>
     </div>
   </div>
+  <div class="ss-chegara">⚠️ Video hajmi <b>512 MB</b> dan oshmasligi kerak — oshsa, video yuborilmaydi.</div>
   <p class="izoh" style="margin-top:10px" id="ss-uslub-izoh">Rasmlar ramkali kartochka bo'lib chiroyli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi. Har bir videoga boshqa fon tanlanadi. Video 9:16 o'lchamda tayyorlanadi.</p>
 </section>
 
@@ -1643,6 +1646,12 @@ $('#ss-boshla').onclick = async () => {
   if (!ssAudio && !ssAudioFayl) return ogoh('slaydshou', 'Avval audio yuklang yoki tayyor montajdan tanlang.');
   if (!ssRasmlar.length) return ogoh('slaydshou', "Galereyadan kamida 1 ta rasm qo'shing.");
   if (!tg || !tg.initData) return ogoh('slaydshou', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
+  // ⚠️ 512 MB chegara: yuklanadigan fayllar va videoning taxminiy hajmi
+  const MB = 1048576, yuk = (ssAudioFayl ? ssAudioFayl.size : 0) + ssRasmlar.reduce((a, x) => a + (x.f ? x.f.size : 0), 0);
+  if (yuk > 512 * MB) return ogoh('slaydshou', `⚠️ Yuklanadigan fayllar ${Math.round(yuk / MB)} MB — 512 MB dan oshmasligi kerak. Rasm yoki audioni kamaytiring.`);
+  const dm = String((ssAudio && ssAudio.dur) || '').match(/^(\d+):(\d{2})$/);
+  const sek = dm ? +dm[1] * 60 + +dm[2] : 0, taxmin = sek * (2800 + 160) / 8 / 1024;
+  if (taxmin > 512) return ogoh('slaydshou', `⚠️ Bu audio bilan video ~${Math.round(taxmin)} MB bo'ladi — 512 MB dan oshgani uchun yuborilmaydi. Qisqaroq audio tanlang.`);
   ssIsh = 'yuklanmoqda'; ssJr(0, false); $('#ss-jarayon').scrollIntoView({ behavior: 'smooth', block: 'center' });
   const fd = new FormData();
   fd.append('initData', tg.initData);
