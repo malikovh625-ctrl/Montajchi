@@ -39,6 +39,7 @@ async def boshlash():
                     ijrochi TEXT NOT NULL DEFAULT '', toifa TEXT NOT NULL DEFAULT 'boshqa',
                     davom INT NOT NULL DEFAULT 0, yuklagan BIGINT, vaqt TIMESTAMPTZ DEFAULT now());
                 CREATE INDEX IF NOT EXISTS mj_qoshiqlar_toifa ON mj_qoshiqlar(toifa);
+                CREATE TABLE IF NOT EXISTS mj_sher_yashirin(kalit TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS mj_olmos(uid BIGINT PRIMARY KEY, balans INT NOT NULL DEFAULT 0);
                 ALTER TABLE mj_olmos ADD COLUMN IF NOT EXISTS bepul_a INT NOT NULL DEFAULT 2;
                 ALTER TABLE mj_olmos ADD COLUMN IF NOT EXISTS bepul_v INT NOT NULL DEFAULT 1;
@@ -272,6 +273,35 @@ async def fon_ochir(file_id):
         return
     _fon = [x for x in _fon if x["f"] != file_id]
     _fon_yoz()
+
+
+# ---------- 📜 Bot egasi o'chirgan tayyor she'rlar ----------
+SHER_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sher_yashirin.json")
+
+
+async def sher_yashirin():
+    if _pool:
+        async with _pool.acquire() as c:
+            return [r["kalit"] for r in await c.fetch("SELECT kalit FROM mj_sher_yashirin")]
+    try:
+        with open(SHER_FAYL) as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+async def sher_yashir(kalitlar, ochir=True):
+    if _pool:
+        async with _pool.acquire() as c:
+            if ochir:
+                await c.executemany("INSERT INTO mj_sher_yashirin(kalit) VALUES($1) ON CONFLICT DO NOTHING", [(k,) for k in kalitlar])
+            else:
+                await c.execute("DELETE FROM mj_sher_yashirin WHERE kalit = ANY($1::text[])", kalitlar)
+        return
+    bor = set(await sher_yashirin())
+    bor = bor | set(kalitlar) if ochir else bor - set(kalitlar)
+    with open(SHER_FAYL, "w") as f:
+        json.dump(sorted(bor), f, ensure_ascii=False)
 
 
 # ---------- 💎 Olmoslar: balans va to'lovlar ----------

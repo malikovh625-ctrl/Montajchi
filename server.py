@@ -664,10 +664,11 @@ async def fayl_keldi(s, msg):
     egasi = admin((msg.get("from") or {}).get("id"))
     qoshiqmi = qoshiqmi and egasi and not msg.get("voice")   # musiqani faqat bot egasi qo'sha oladi
     if qoshiqmi:
-        klaviatura = [[{"text": "🎼 Fon musiqa sifatida saqlash", "callback_data": "fon"}],
-                      [{"text": "🎤 Qo'shiq sifatida saqlash", "callback_data": "qosh"}], [tugma]]
+        klaviatura = [[tugma], [{"text": "🎼 Fon musiqa sifatida saqlash", "callback_data": "fon"}],
+                      [{"text": "🎤 Qo'shiq sifatida saqlash", "callback_data": "qosh"}]]
     await tg(s, "sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"], parse_mode="HTML",
-             text=(f"🎵 <b>{nom[:40]}</b>\n\nBu musiqani botga qo'shamizmi? U hamma foydalanuvchilar uchun bo'ladi:\n"
+             text=(f"🎵 <b>{nom[:40]}</b> qabul qilindi!\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi\n\n"
+                   "Yoki botga saqlang (hamma foydalanuvchilar uchun):\n"
                    "🎼 <b>Fon musiqa</b> — tabrik ostida chaladi\n🎤 <b>Qo'shiq</b> — tabrik oxiriga qo'yiladi"
                    if qoshiqmi else
                    f"🎙 <b>{nom[:40]}</b> qabul qilindi!\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi.\n"
@@ -1648,7 +1649,9 @@ async def api_eshit(request):
     kichik = fp.lower()
     tur = ("video/mp4" if kichik.endswith((".mp4", ".mov")) else
            "image/jpeg" if kichik.endswith((".jpg", ".jpeg", ".png", ".webp")) else
-           "audio/mp4" if kichik.endswith((".m4a", ".aac")) else "audio/mpeg")
+           "audio/mp4" if kichik.endswith((".m4a", ".aac")) else
+           "audio/wav" if kichik.endswith(".wav") else
+           "audio/ogg" if kichik.endswith((".ogg", ".oga", ".opus")) else "audio/mpeg")
     sarlavha = {"Content-Type": tur, "Cache-Control": "private, max-age=86400"}
     if request.query.get("yukla"):
         from urllib.parse import quote
@@ -1879,7 +1882,12 @@ async def api_umumiy(request):
     except Exception:
         log.exception("Umumiy ro'yxat")
         fonlar, qoshiqlar = [], []
-    return web.json_response({"ok": True, "admin": admin(user["id"]), "admin_bor": bool(ADMIN_IDS),
+    try:
+        sherlar_y = await B.sher_yashirin()
+    except Exception:
+        log.exception("Yashirin she'rlar")
+        sherlar_y = []
+    return web.json_response({"ok": True, "admin": admin(user["id"]), "admin_bor": bool(ADMIN_IDS), "sherlar_y": sherlar_y,
                               "fonlar": fonlar, "qoshiqlar": qoshiqlar})
 
 
@@ -1905,6 +1913,35 @@ async def api_umumiy_ozgartir(request):
         log.exception("Umumiy o'zgartirish")
         return web.json_response({"ok": False})
     return web.json_response({"ok": True})
+
+
+async def api_sher_ochir(request):
+    """Faqat bot egasi: tayyor she'rni hamma uchun o'chirish yoki qaytarish."""
+    try:
+        d = await request.json()
+    except Exception:
+        return web.json_response({"ok": False})
+    user = tekshir_initdata(d.get("initData", ""))
+    if not user or not admin(user["id"]):
+        return web.json_response({"ok": False})
+    kalitlar = [str(k)[:120] for k in (d.get("kalitlar") or [])][:100]
+    try:
+        await B.sher_yashir(kalitlar, d.get("amal") == "ochir")
+        return web.json_response({"ok": True, "sherlar_y": await B.sher_yashirin()})
+    except Exception:
+        log.exception("She'r o'chirish")
+        return web.json_response({"ok": False})
+
+
+async def api_imzola(request):
+    """Foydalanuvchining o'z profilidagi musiqalarini tinglashi uchun imzo."""
+    try:
+        d = await request.json()
+    except Exception:
+        return web.json_response({"ok": False})
+    if not tekshir_initdata(d.get("initData", "")):
+        return web.json_response({"ok": False})
+    return web.json_response({"ok": True, "imzo": {f: imzo(f) for f in (d.get("fayllar") or [])[:100] if isinstance(f, str) and f}})
 
 
 async def api_sher_yubor(request):
@@ -2129,6 +2166,8 @@ def main():
     app.router.add_post("/api/qayta", api_qayta)
     app.router.add_post("/api/hajm", api_hajm)
     app.router.add_post("/api/sher_yubor", api_sher_yubor)
+    app.router.add_post("/api/sher_ochir", api_sher_ochir)
+    app.router.add_post("/api/imzola", api_imzola)
     app.router.add_post("/api/umumiy", api_umumiy)
     app.router.add_post("/api/olmos", api_olmos)
     app.router.add_post("/api/tolov", api_tolov)
