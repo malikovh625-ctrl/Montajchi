@@ -86,7 +86,9 @@ async def malumot(path):
     audio = bool(re.search(r"Stream #.*Audio:", err))
     if not d and not video and not audio:
         raise MontajXato("Fayl o'qilmadi. Video yoki audio fayl yuboring.")
-    return {"dur": dur, "video": video, "audio": audio}
+    wh = re.search(r"Stream #.*Video: (?!mjpeg|png)\w+.*?, (\d{2,5})x(\d{2,5})", err)
+    return {"dur": dur, "video": video, "audio": audio,
+            "w": int(wh[1]) if wh else 0, "h": int(wh[2]) if wh else 0}
 
 
 async def bajar(args, chiqish):

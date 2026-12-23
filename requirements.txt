@@ -3,3 +3,4 @@ imageio-ffmpeg==0.*
 numpy==2.*
 opencv-python-headless==4.*
 asyncpg==0.*
+telethon==1.*

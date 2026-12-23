@@ -25,6 +25,9 @@ import montaj as M
 import baza as B
 
 TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+# 50 MB dan katta fayllarni to'liq sifatda yuborish uchun (MTProto, 2000 MB gacha) — my.telegram.org dan olinadi
+TG_API_ID = os.environ.get("TG_API_ID", "").strip()
+TG_API_HASH = os.environ.get("TG_API_HASH", "").strip()
 URL = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
 PORT = int(os.environ.get("PORT", 10000))
 API = f"https://api.telegram.org/bot{TOKEN}"
@@ -73,6 +76,63 @@ def fayl_nomi(nom, zaxira="montaj"):
     nom = re.sub(r"[^\w\s\-ʻʼ'’]+", " ", nom).replace("_", " ")
     nom = re.sub(r"\s+", " ", nom).strip()[:60]
     return nom or zaxira
+
+
+# ---------- 📦 Katta fayllar: Telethon (MTProto) orqali 2000 MB gacha ----------
+_MT = {"c": None, "qulf": None, "xato": False}
+
+
+async def mt_mijoz():
+    """Bot nomidan MTProto ulanishi (bir marta ochiladi). TG_API_ID/HASH bo'lmasa yoki telethon yo'q bo'lsa — None."""
+    if not (TG_API_ID and TG_API_HASH) or _MT["xato"]:
+        return None
+    if _MT["qulf"] is None:
+        _MT["qulf"] = asyncio.Lock()
+    async with _MT["qulf"]:
+        c = _MT["c"]
+        if c is not None and c.is_connected():
+            return c
+        try:
+            from telethon import TelegramClient
+            from telethon.sessions import StringSession
+            c = TelegramClient(StringSession(), int(TG_API_ID), TG_API_HASH)
+            await c.start(bot_token=TOKEN)
+            _MT["c"] = c
+            log.info("MTProto ulandi: katta fayllar to'liq sifatda yuboriladi")
+            return c
+        except ImportError:
+            log.warning("telethon o'rnatilmagan — katta fayllar havola bilan yuboriladi")
+            _MT["xato"] = True
+        except Exception:
+            log.exception("MTProto ulanmadi")
+        return None
+
+
+async def mt_yubor(user_id, path, turi, caption, nom, bz=None):
+    """50 MB dan katta faylni to'liq sifatda yuboradi. Muvaffaqiyatli bo'lsa True."""
+    c = await mt_mijoz()
+    if not c:
+        return False
+    try:
+        from telethon import types
+        ma = await M.malumot(path)
+        dur = int(ma.get("dur") or 0)
+        ext = os.path.splitext(path)[1] or (".mp4" if turi == "video" else ".mp3")
+        attr = [types.DocumentAttributeFilename(fayl_nomi(nom) + ext)]
+        thumb = (bz or {}).get("thumb")
+        if turi == "video":
+            attr.append(types.DocumentAttributeVideo(duration=dur, w=ma.get("w") or 720, h=ma.get("h") or 1280,
+                                                     supports_streaming=True))
+        else:
+            attr.append(types.DocumentAttributeAudio(duration=dur, title=fayl_nomi(nom)[:60],
+                                                     performer=((bz or {}).get("ijrochi") or "Montajchi")[:60]))
+        await c.send_file(types.InputPeerUser(int(user_id), 0), path, caption=caption[:1024], attributes=attr,
+                          supports_streaming=(turi == "video"), thumb=thumb if thumb and os.path.exists(thumb) else None,
+                          force_document=False)
+        return True
+    except Exception:
+        log.exception("MTProto orqali yuborilmadi")
+        return False
 
 
 def bezak_sozlama(soz):
@@ -394,7 +454,13 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
                 shutil.move(out, os.path.join(KATTA_PAPKA, katta))
                 hajm = os.path.getsize(os.path.join(KATTA_PAPKA, katta)) / 1048576
                 havola = f"{URL}/yukla/{katta}"
-                rec.update(katta=katta, katta_mb=round(hajm, 1))
+                rec.update(katta=katta, katta_mb=round(hajm, 1), katta_nom=os.path.splitext(os.path.basename(out))[0])
+                # 1) Imkon bo'lsa — to'liq sifatda, siqmasdan (MTProto, 2000 MB gacha)
+                rec["bosqich"] = "Katta fayl Telegram'ga yuklanmoqda"
+                if await mt_yubor(user_id, os.path.join(KATTA_PAPKA, katta), turi, caption, rec["katta_nom"], bz):
+                    rec.update(holat="tayyor", f="", turi=turi, izoh=caption, foiz=100)
+                    return
+                # 2) Bo'lmasa — havola + 50 MB lik nusxa
                 caption = (caption + f"\n\n📥 To'liq sifat ({hajm:.0f} MB): {havola}\n(havola {KATTA_KUN} kun ishlaydi)")[:1024]
                 kichik = None
                 if turi == "video":
@@ -1502,6 +1568,10 @@ async def api_qayta(request):
     if user and not f and re.fullmatch(r"/yukla/[0-9a-f]{24}\.(mp4|mp3|m4a)", katta):
         if not os.path.exists(os.path.join(KATTA_PAPKA, katta.rsplit("/", 1)[1])):
             return web.json_response({"ok": False})
+        yol = os.path.join(KATTA_PAPKA, katta.rsplit("/", 1)[1])
+        if await mt_yubor(user["id"], yol, d.get("turi") or "video", (d.get("izoh") or "")[:1024],
+                          d.get("nom") or "Montajchi video"):
+            return web.json_response({"ok": True})
         r = await tg(s, "sendMessage", chat_id=user["id"], text=(d.get("izoh") or "🎬 Video")[:1000],
                      reply_markup={"inline_keyboard": [[{"text": "📥 Videoni yuklab olish", "url": URL + katta}]]})
         return web.json_response({"ok": bool(r.get("ok"))})
