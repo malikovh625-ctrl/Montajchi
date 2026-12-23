@@ -557,7 +557,7 @@ async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="olt
         raise MontajXato("Audio juda qisqa.")
     W, H = SLAYD_OLCHAM.get(nisbat, SLAYD_OLCHAM["9:16"])
     O = 0.45
-    tartib, D = slayd_jadval(len(rasmlar), A, O, d_min=3.2, d_max=7.5, max_slot=90)
+    tartib, D = slayd_jadval(len(rasmlar), A, O, d_min=2.6, d_max=7.5, max_slot=150)
     if len(tartib) == 1:
         D = A
     v_kbps = 2800                      # to'liq sifat; Telegram uchun kichik nusxani server alohida tayyorlaydi

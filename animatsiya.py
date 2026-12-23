@@ -5,6 +5,7 @@ Fon: gradient + bokeh nurlar + yaltiroq zarralar (har xil mavzular).
 Kadrlar Python'da (numpy + OpenCV) chiziladi va to'g'ridan-to'g'ri ffmpeg'ga uzatiladi.
 """
 import math
+import os
 import random
 import subprocess
 
@@ -218,23 +219,32 @@ def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=
     n = len(tartib)
     portret = H >= W
     box_w, box_h = (W * 0.84, H * 0.70) if portret else (W * 0.56, H * 0.80)
-    rasmlar = []
+    # Xotira tejash: rasmlar oldindan yuklanmaydi. Har bir kartochka faqat ekranga chiqishidan oldin
+    # yasaladi va ekrandan ketgach o'chiriladi — 150 ta rasm bo'lsa ham xotirada 2-3 tasi turadi.
     for p in rasm_yollari:
-        im = cv2.imread(p, cv2.IMREAD_COLOR)
-        if im is None:
-            raise ValueError(f"Rasm o'qilmadi: {p}")
-        rasmlar.append(im)
+        if not os.path.exists(p):
+            raise ValueError(f"Rasm topilmadi: {p}")
     fonlar = {mv: fon_yasash(mv, W, H, seed=i + 3) for i, mv in enumerate(mavzular)}
     orqa = {mv: Zarralar(mv, W, H, int(W * H / 26000), False, 11 + i) for i, mv in enumerate(mavzular)}
     oldi = {mv: Zarralar(mv, W, H, int(W * H / 14000), True, 29 + i) for i, mv in enumerate(mavzular)}
-    slotlar, kesh = [], {}
+    rejalar = []
     for k, idx in enumerate(tartib):
         mv = mavzular[k % len(mavzular)]
         rang = MAVZULAR[mv]["ramka"][k % len(MAVZULAR[mv]["ramka"])]
-        key = (idx, rang)
-        if key not in kesh:
-            kesh[key] = kartochka(rasmlar[idx], box_w, box_h, rang)
-        slotlar.append((Slot(kesh[key], k * (D - OVERLAP), D, k, W, H), mv))
+        rejalar.append({"k": k, "idx": idx, "rang": rang, "mv": mv, "bosh": k * (D - OVERLAP), "sl": None, "tugadi": False})
+
+    def slot_ol(r):
+        if r["sl"] is None:
+            im = cv2.imread(rasm_yollari[r["idx"]], cv2.IMREAD_COLOR)
+            if im is None:
+                raise ValueError(f"Rasm o'qilmadi: {rasm_yollari[r['idx']]}")
+            h0, w0 = im.shape[:2]
+            kk = min(1.0, 1600 / max(h0, w0))
+            if kk < 1:
+                im = cv2.resize(im, (int(w0 * kk), int(h0 * kk)), interpolation=cv2.INTER_AREA)
+            r["sl"] = Slot(kartochka(im, box_w, box_h, r["rang"]), r["bosh"], D, r["k"], W, H)
+            del im
+        return r["sl"]
 
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
            "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-i", audio, "-map", "0:v", "-map", "1:a",
@@ -248,7 +258,16 @@ def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=
         for f in range(jami):
             t = f / fps
             # fon: aralash mavzuda kartochkalar almashganda fon ham silliq almashadi
-            faol = [(sl, mv) for sl, mv in slotlar if sl.bosh <= t <= sl.bosh + sl.D]
+            faol = []
+            for r in rejalar:
+                if r["tugadi"]:
+                    continue
+                if t > r["bosh"] + D:
+                    r["sl"], r["tugadi"] = None, True      # ekrandan ketdi — xotiradan o'chiramiz
+                elif r["bosh"] <= t:
+                    faol.append((slot_ol(r), r["mv"]))
+                else:
+                    break
             if len(mavzular) == 1 or not faol:
                 mv0 = faol[-1][1] if faol else mavzular[0]
                 img = fonlar[mv0].copy()

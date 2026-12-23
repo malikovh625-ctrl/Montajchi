@@ -1174,7 +1174,7 @@ function tekshir() {
           if (joriy === 'tayyor') { $('#tayyor-matn').textContent = '✅ Montaj tayyor! Uni chatda yoki «Tayyor montajlar»da tinglashingiz mumkin.'; tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } }
         else if (r.holat === 'xato') { Object.assign(x, { h: 'xato', c: r.xato }); tySaqla(x); ozg = true; }
         else if (r.foiz != null && r.foiz !== x.foiz) { x.foiz = r.foiz; ozg = true; }
-        else if (r.holat === 'nomalum') { x.h = 'chat'; tySaqla(x); ozg = true; }
+        else if (r.holat === 'nomalum') { Object.assign(x, { h: 'xato', c: "Natija topilmadi — server qayta ishga tushgan. Chatga kelmagan bo'lsa, qaytadan tayyorlang." }); tySaqla(x); ozg = true; }
       });
       if (ozg) { tySon(); if (joriy === 'tayyorlar') tyChiz(); }
     }).catch(() => {}).finally(() => {
