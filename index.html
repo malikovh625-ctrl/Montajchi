@@ -605,10 +605,10 @@
   .kp{display:grid!important;grid-template-columns:repeat(4,1fr);gap:7px}.kp button{padding:11px 2px!important;font-size:13.5px}
   .tgn-t em{color:#ffd9a0;font-style:normal}
   .bm .mr-qosh{margin-top:0}
-  .tn-b{display:flex;align-items:center;gap:10px;width:100%;min-height:54px;padding:10px 14px;border-radius:16px;border:2px dashed rgba(214,196,255,.85);background:rgba(40,24,120,.28);color:#fff;text-align:left;font:700 16px system-ui,-apple-system,Roboto,sans-serif}
-  .tn-b b{flex:1;min-width:0;overflow-wrap:anywhere}.tn-b span{font-size:19px}
-  .tn-b.bor{border-style:solid;border-color:#dcaaff;background:rgba(130,80,220,.4);box-shadow:0 0 12px rgba(210,130,255,.45)}
-  .tn-q{gap:9px}.tn-q input{flex:1;min-width:0}.tn-q button{width:54px;flex:none;border-radius:14px;border:2px solid #f0ccff;background:linear-gradient(110deg,#8a5cff,#d35cff);color:#fff;font-size:21px;font-weight:800}
+  .ov-q{display:flex;gap:10px;align-items:stretch}.ov-q .fayl{flex:1;min-width:0;margin:0}.ov-q .fayl b{overflow-wrap:anywhere;font-size:15.5px}
+  .ov-qalam{flex:none;width:68px;display:flex;align-items:center;justify-content:center;font-size:25px;border-radius:18px;border:2px solid rgba(214,196,255,.85);background:rgba(40,24,120,.28);box-shadow:0 0 12px rgba(200,150,255,.45)}
+  .ov-qalam:active{transform:translateY(2px)}
+  .tn-q{gap:9px}.tn-q input{flex:1;min-width:0;min-height:62px}.tn-q button{width:54px;flex:none;border-radius:14px;border:2px solid #f0ccff;background:linear-gradient(110deg,#8a5cff,#d35cff);color:#fff;font-size:21px;font-weight:800}
 </style>
 </head>
 <body>
@@ -904,21 +904,15 @@
 
   <div class="karta">
     <div class="yorliq">1. Tabrik ovozi</div>
-    <label class="fayl"><input type="file" accept="audio/*,video/*" id="ovoz-input"><b id="ovoz-matn">📁 Audio yuklash</b></label>
+    <div class="ov-q" id="ov-q"><label class="fayl"><input type="file" accept="audio/*,video/*" id="ovoz-input"><b id="ovoz-matn">📁 Audio yuklash</b></label><button class="ov-qalam" id="tn-b" style="display:none" aria-label="Nomini o'zgartirish">✏️</button></div>
+    <div class="tn-q" id="tn-q" style="display:none"><input type="text" class="bz-inp" id="tn-inp" maxlength="40" placeholder="Tabrik nomini yozing" autocomplete="off"><button id="tn-ok" aria-label="Saqlash">✓</button></div>
     <div id="ovoz-oldindan"></div>
     <button class="tahrir-tug" id="tahrir-och" style="display:none"><span>✂️</span><b>Audioni tahrirlash<small>Montajdan oldin keraksiz joyini kesing yoki boshqa audio ulang</small></b><i>›</i></button>
     <p class="izoh" id="ovoz-izoh">«Assalomu alaykum»dan boshlab tanishuv, tabrik so'zlari va she'r bo'lgan yozuvni yuklang</p>
   </div>
 
   <div class="karta">
-    <div class="yorliq">2. Tabrik nomi</div>
-    <button class="tn-b" id="tn-b"><span>✏️</span><b id="tn-m">Tabrik nomini kiritish</b></button>
-    <div class="tn-q" id="tn-q" style="display:none"><input type="text" class="bz-inp" id="tn-inp" maxlength="40" placeholder="Masalan: Mavluda opa uchun" autocomplete="off"><button id="tn-ok" aria-label="Saqlash">✓</button></div>
-    <p class="izoh" id="tn-izoh"></p>
-  </div>
-
-  <div class="karta">
-    <div class="yorliq">3. Oxiridagi qo'shiq</div>
+    <div class="yorliq">2. Oxiridagi qo'shiq</div>
     <div class="qr2">
       <div class="qr" data-r="avto"><span class="qr-b">✅</span><b>🤖 Avto qo'shiq</b></div>
       <div class="qr" data-r="yuklash"><span class="qr-b"></span><b>📱 Qo'shiq yuklash</b></div>
@@ -929,7 +923,7 @@
   </div>
 
   <div class="karta">
-    <div class="yorliq">4. She'r (ixtiyoriy)</div>
+    <div class="yorliq">3. She'r (ixtiyoriy)</div>
     <div class="st-tan" id="st-tan" style="display:none"><div><b id="st-tan-n"></b><small id="st-tan-m"></small></div><button id="st-tan-x" aria-label="Olib tashlash">✕</button></div>
     <div class="st-2"><button id="st-toifa">📂 Toifalardan tanlash</button><button id="st-qidir">🔍 Izlash</button></div>
     <p class="izoh" id="st-izoh">Tanlangan she'r tayyor audio bilan birga botga yuboriladi</p>
@@ -2369,41 +2363,39 @@ async function ssBoshla() {
 let ovoz = null;
 const qp = new URLSearchParams(location.search);
 let ovozTg = qp.get('ovoz') ? { f: qp.get('ovoz'), s: qp.get('s') || '', name: qp.get('n') || 'Chatdan yuborilgan ovoz' } : null;
-function ovozKorsat() {
+function ovozKorsat(faqatNom) {       // faqatNom — nom o'zgardi, pleer joyida qoladi
+  if (faqatNom && (ovoz || ovozTg)) { $('#ovoz-matn').textContent = '✔\u00a0' + ovozNomi() + (ovoz && ovoz.uzun ? ' · ' + vaqtYoz(ovoz.uzun) : ''); return; }
   const label = $('#ovoz-input').parentElement, joy = $('#ovoz-oldindan'); joy.innerHTML = '';
   label.classList.toggle('tanlangan', !!(ovoz || ovozTg));
   $('#tahrir-och').style.display = (ovoz || ovozTg) ? 'flex' : 'none';
   if (ovoz) {
-    $('#ovoz-matn').textContent = '✔ ' + ovoz.name + ' · ' + hajmMB(ovoz);
+    $('#ovoz-matn').textContent = '✔\u00a0' + ovozNomi() + ' · ' + hajmMB(ovoz);
     const el = document.createElement(ovoz.type.startsWith('video') ? 'video' : 'audio');
     el.controls = true; el.playsInline = true; el.preload = 'metadata'; el.src = URL.createObjectURL(ovoz);
-    el.onloadedmetadata = () => { if (isFinite(el.duration)) { ovoz.uzun = el.duration; $('#ovoz-matn').textContent = '✔ ' + ovoz.name + ' · ' + vaqtYoz(el.duration); } };
+    el.onloadedmetadata = () => { if (isFinite(el.duration)) { ovoz.uzun = el.duration; $('#ovoz-matn').textContent = '✔\u00a0' + ovozNomi() + ' · ' + vaqtYoz(el.duration); } };
     joy.appendChild(el);
-    $('#am-holat').textContent = '✔ ' + ovoz.name;
+    $('#am-holat').textContent = '✔ ' + ovozNomi();
   } else if (ovozTg) {
-    $('#ovoz-matn').textContent = '✔ ' + ovozTg.name;
+    $('#ovoz-matn').textContent = '✔\u00a0' + ovozNomi();
     if (ovozTg.s) { const el = document.createElement('audio'); el.controls = true; el.preload = 'none'; el.src = eshitUrl(ovozTg.f, ovozTg.s); joy.appendChild(el); }
   } else $('#ovoz-matn').textContent = '📁 Audio yuklash';
 }
 $('#ovoz-input').onchange = () => {
   const f = $('#ovoz-input').files[0]; ogoh('aiMontaj', ''); $('#ovoz-input').value = ''; if (!f) return;
   if (f.size > MAX) { ogoh('aiMontaj', `${hajmMB(f)} — 50 MB dan katta.`); return; }
-  if (boshlangan) { boshlangan = ''; tabNom = ''; stSher = null; stTanChiz(); }      // yangi tabrik — nom va she'r ham yangidan
+  tabNom = ''; if (boshlangan) { boshlangan = ''; stSher = null; stTanChiz(); }      // yangi tabrik — nom va she'r ham yangidan
   ovoz = f; ovozTg = null; ovozKorsat(); tnChiz();
 };
 // ✏️ Tabrik nomi: tayyor audio shu nom bilan chiqadi
 let tabNom = '', boshlangan = '';          // boshlangan — montajga yuborilgan ovoz (ikki marta tayyorlanmasin)
 const ovozKalit = () => ovoz ? [ovoz.name, ovoz.size, ovoz.lastModified].join('|') : ovozTg ? ovozTg.f : '';
-function tnChiz() {
-  $('#tn-m').textContent = tabNom || 'Tabrik nomini kiritish'; $('#tn-b').classList.toggle('bor', !!tabNom);
-  const asl = ovoz ? ovoz.name : ovozTg ? ovozTg.name : '';
-  $('#tn-izoh').textContent = tabNom ? 'Tayyor audio shu nom bilan yuboriladi' : asl ? `Kiritilmasa, fayl nomi qo'yiladi: ${toza(asl)}` : "Kiritilmasa, fayl nomi qo'yiladi";
-}
+const ovozNomi = () => tabNom || (ovoz ? ovoz.name : ovozTg ? ovozTg.name : '');
+function tnChiz() { $('#tn-b').style.display = ovoz || ovozTg ? 'flex' : 'none'; }
 function tnSaqla() {
   tabNom = $('#tn-inp').value.replace(/[.\/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
-  $('#tn-q').style.display = 'none'; $('#tn-b').style.display = 'flex'; tnChiz();
+  $('#tn-q').style.display = 'none'; $('#ov-q').style.display = 'flex'; ovozKorsat(true); tnChiz();
 }
-$('#tn-b').onclick = () => { $('#tn-b').style.display = 'none'; $('#tn-q').style.display = 'flex'; $('#tn-inp').value = tabNom; $('#tn-inp').focus(); };
+$('#tn-b').onclick = () => { $('#ov-q').style.display = 'none'; $('#tn-q').style.display = 'flex'; const i = $('#tn-inp'); i.value = toza(ovozNomi()).slice(0, 40); i.focus(); i.select(); };
 $('#tn-ok').onclick = tnSaqla;
 $('#tn-inp').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#tn-inp').blur(); } };
 $('#tn-inp').onblur = () => { if ($('#tn-q').style.display !== 'none') tnSaqla(); };
@@ -2830,7 +2822,7 @@ function yuborish(amal, fl, params, manzil = '/api/montaj', nom = '') {
 if (ovozTg) {
   ota.aiMontaj = 'bosh';
   ochish('aiMontaj');
-  $('#ovoz-izoh').textContent = "Audio chatdan olindi ✔ Nomini va she'rini tanlab, pastdagi «Montajni boshlash»ni bosing";
+  $('#ovoz-izoh').textContent = "Audio chatdan olindi ✔ She'rini tanlab, pastdagi «Montajni boshlash»ni bosing";
 }
 </script>
 </body>
