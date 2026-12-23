@@ -1110,9 +1110,10 @@ function musQator(x, bot) {
 function musChiz() {
   musSon();
   const fon = musTab === 'fon', ad = umumiy.admin;
-  $('#mus-input').closest('label').style.display = 'none';      // yuklash faqat bot orqali (bot egasi)
+  $('#mus-input').closest('label').style.display = ad ? '' : 'none';      // musiqani faqat bot egasi qo'sha oladi
+  if (ad && !$('#mus-qosh-matn').textContent.startsWith('⏳')) $('#mus-qosh-matn').textContent = fon ? "➕ Fon musiqa qo'shish" : "➕ Qo'shiq qo'shish";
   $('#mus-izoh').innerHTML = ad
-    ? "👑 Musiqa qo'shish uchun uni <b>botga yuboring</b> va «🎼 Fon musiqa» yoki «🎤 Qo'shiq» tugmasini bosing."
+    ? "👑 Bu yerdan yuklang yoki musiqani <b>botga yuboring</b>. Qo'shganingiz hamma foydalanuvchilar uchun bo'ladi."
     : (fon ? "Montajda shu fon musiqalar ishlatiladi." : "Tabrik oxiriga shu qo'shiqlardan mosi qo'yiladi.");
   const r = $('#mus-royxat'); r.innerHTML = '';
   const list = fon ? umumiy.fonlar : umumiy.qoshiqlar;

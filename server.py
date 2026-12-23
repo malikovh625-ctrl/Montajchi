@@ -632,6 +632,8 @@ async def api_musiqa(request):
         fayllar, maydon, user = await formani_oqi(request, papka, max_fayl=20, max_mb=20)
         if not fayllar:
             raise web.HTTPBadRequest(text="Musiqa tanlanmadi.")
+        if not admin(user["id"]):
+            raise web.HTTPForbidden(text="Musiqani faqat bot egasi qo'sha oladi.")
         s, natija = request.app["s"], []
         for path, nom in fayllar:
             m = await M.malumot(path)
