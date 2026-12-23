@@ -39,6 +39,11 @@ async def boshlash():
                     ijrochi TEXT NOT NULL DEFAULT '', toifa TEXT NOT NULL DEFAULT 'boshqa',
                     davom INT NOT NULL DEFAULT 0, yuklagan BIGINT, vaqt TIMESTAMPTZ DEFAULT now());
                 CREATE INDEX IF NOT EXISTS mj_qoshiqlar_toifa ON mj_qoshiqlar(toifa);
+                CREATE TABLE IF NOT EXISTS mj_olmos(uid BIGINT PRIMARY KEY, balans INT NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS mj_tolovlar(
+                    id SERIAL PRIMARY KEY, uid BIGINT NOT NULL, paket INT, olmos INT NOT NULL, narx INT,
+                    holat TEXT NOT NULL DEFAULT 'kutilmoqda', chek TEXT, xabarlar JSONB DEFAULT '{}'::jsonb,
+                    vaqt TIMESTAMPTZ DEFAULT now(), hal TIMESTAMPTZ);
                 CREATE TABLE IF NOT EXISTS mj_fonlar(
                     id SERIAL PRIMARY KEY, file_id TEXT UNIQUE NOT NULL, nom TEXT NOT NULL DEFAULT '',
                     kayfiyat TEXT NOT NULL DEFAULT '', davom INT NOT NULL DEFAULT 0, yuklagan BIGINT,
@@ -265,6 +270,144 @@ async def fon_ochir(file_id):
         return
     _fon = [x for x in _fon if x["f"] != file_id]
     _fon_yoz()
+
+
+# ---------- 💎 Olmoslar: balans va to'lovlar ----------
+OLMOS_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "olmos.json")
+_ol = None
+
+
+def _ol_yukla():
+    global _ol
+    if _ol is None:
+        try:
+            with open(OLMOS_FAYL) as f:
+                _ol = json.load(f)
+        except Exception:
+            _ol = {"balans": {}, "tolovlar": []}
+    return _ol
+
+
+def _ol_yoz():
+    try:
+        with open(OLMOS_FAYL, "w") as f:
+            json.dump(_ol, f, ensure_ascii=False)
+    except Exception:
+        log.exception("Olmos JSON yozilmadi")
+
+
+async def balans(uid):
+    if _pool:
+        async with _pool.acquire() as c:
+            return int(await c.fetchval("SELECT balans FROM mj_olmos WHERE uid=$1", int(uid)) or 0)
+    return int(_ol_yukla()["balans"].get(str(uid), 0))
+
+
+async def balans_qosh(uid, n):
+    """Balansga n olmos qo'shadi (manfiy bo'lsa — ayiradi, 0 dan pastga tushmaydi) -> yangi balans."""
+    if _pool:
+        async with _pool.acquire() as c:
+            return int(await c.fetchval(
+                "INSERT INTO mj_olmos(uid, balans) VALUES($1, GREATEST($2, 0)) "
+                "ON CONFLICT(uid) DO UPDATE SET balans=GREATEST(mj_olmos.balans + $2, 0) RETURNING balans", int(uid), int(n)))
+    d = _ol_yukla()["balans"]
+    d[str(uid)] = max(0, int(d.get(str(uid), 0)) + int(n))
+    _ol_yoz()
+    return d[str(uid)]
+
+
+async def balans_yech(uid, n):
+    """Yetarli bo'lsa n olmosni yechadi -> yangi balans; yetmasa None (hech narsa yechilmaydi)."""
+    if _pool:
+        async with _pool.acquire() as c:
+            v = await c.fetchval("UPDATE mj_olmos SET balans=balans-$2 WHERE uid=$1 AND balans>=$2 RETURNING balans",
+                                 int(uid), int(n))
+            return None if v is None else int(v)
+    d = _ol_yukla()["balans"]
+    b = int(d.get(str(uid), 0))
+    if b < n:
+        return None
+    d[str(uid)] = b - n
+    _ol_yoz()
+    return d[str(uid)]
+
+
+async def tolov_qosh(uid, paket, olmos, narx, chek):
+    if _pool:
+        async with _pool.acquire() as c:
+            return int(await c.fetchval("INSERT INTO mj_tolovlar(uid, paket, olmos, narx, chek) VALUES($1,$2,$3,$4,$5) RETURNING id",
+                                        int(uid), paket, olmos, narx, chek))
+    d = _ol_yukla()
+    i = max([t["id"] for t in d["tolovlar"]] or [0]) + 1
+    d["tolovlar"].append({"id": i, "uid": int(uid), "paket": paket, "olmos": olmos, "narx": narx, "chek": chek,
+                          "holat": "kutilmoqda", "xabarlar": {}, "vaqt": time.time()})
+    _ol_yoz()
+    return i
+
+
+async def tolov_xabar(tid, xabarlar):
+    """To'lovga bog'liq Telegram xabarlari (admin xabarlari, foydalanuvchining kutish xabari)."""
+    if _pool:
+        async with _pool.acquire() as c:
+            await c.execute("UPDATE mj_tolovlar SET xabarlar = xabarlar || $2::jsonb WHERE id=$1", int(tid), json.dumps(xabarlar))
+        return
+    for t in _ol_yukla()["tolovlar"]:
+        if t["id"] == int(tid):
+            t["xabarlar"].update(xabarlar)
+    _ol_yoz()
+
+
+def _tl(r):
+    r = dict(r)
+    if isinstance(r.get("xabarlar"), str):
+        r["xabarlar"] = json.loads(r["xabarlar"] or "{}")
+    for k in ("vaqt", "hal"):
+        if hasattr(r.get(k), "timestamp"):
+            r[k] = r[k].timestamp()
+    return r
+
+
+async def tolov_ol(tid):
+    if _pool:
+        async with _pool.acquire() as c:
+            r = await c.fetchrow("SELECT * FROM mj_tolovlar WHERE id=$1", int(tid))
+        return _tl(r) if r else None
+    return next((dict(t) for t in _ol_yukla()["tolovlar"] if t["id"] == int(tid)), None)
+
+
+async def tolov_hal(tid, holat):
+    """Kutilayotgan to'lovni 'qabul' yoki 'rad' qiladi. Faqat BIR marta ishlaydi: qaytadan bosilsa None.
+    Qabul bo'lsa olmoslar balansga qo'shiladi. -> (to'lov, yangi balans)"""
+    if _pool:
+        async with _pool.acquire() as c:
+            async with c.transaction():
+                r = await c.fetchrow("UPDATE mj_tolovlar SET holat=$2, hal=now() WHERE id=$1 AND holat='kutilmoqda' RETURNING *",
+                                     int(tid), holat)
+                if not r:
+                    return None, None
+                b = None
+                if holat == "qabul":
+                    b = int(await c.fetchval(
+                        "INSERT INTO mj_olmos(uid, balans) VALUES($1,$2) ON CONFLICT(uid) DO UPDATE "
+                        "SET balans=mj_olmos.balans+$2 RETURNING balans", r["uid"], r["olmos"]))
+                return _tl(r), b
+    for t in _ol_yukla()["tolovlar"]:
+        if t["id"] == int(tid):
+            if t["holat"] != "kutilmoqda":
+                return None, None
+            t["holat"], t["hal"] = holat, time.time()
+            _ol_yoz()
+            b = await balans_qosh(t["uid"], t["olmos"]) if holat == "qabul" else None
+            return dict(t), b
+    return None, None
+
+
+async def tolovlar(uid, son=5):
+    if _pool:
+        async with _pool.acquire() as c:
+            rows = await c.fetch("SELECT * FROM mj_tolovlar WHERE uid=$1 ORDER BY id DESC LIMIT $2", int(uid), son)
+        return [_tl(r) for r in rows]
+    return [dict(t) for t in reversed(_ol_yukla()["tolovlar"]) if t["uid"] == int(uid)][:son]
 
 
 async def tugatish():

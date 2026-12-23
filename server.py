@@ -63,6 +63,61 @@ SALOM = ("🎬 <b>Montajchi</b> — audio va videolarni tez montaj qiluvchi bot!
          "Boshlash uchun pastdagi <b>Montajchi</b> tugmasini bosing 👇")
 
 VIDEO_MAX_MB = 512          # tayyor video shundan katta bo'lsa yuborilmaydi
+
+# 💎 Olmoslar: montaj narxi va sotib olish paketlari (olmos, narx so'mda, bonus)
+NARX = {"audio": 2, "video": 3}
+PAKETLAR = [(25, 20000, 0), (50, 40000, 2), (100, 80000, 5), (200, 160000, 12),
+            (500, 400000, 30), (1000, 800000, 65), (2000, 1600000, 150)]
+KARTA_RAQAM = re.sub(r"\D", "", os.environ.get("KARTA_RAQAM", "6262910042299313"))
+KARTA_EGASI = os.environ.get("KARTA_EGASI", "Malikov Husan").strip()
+BOT_TOLOV = {}              # uid -> {"paket": i, "vaqt": t} — botda chek kutilmoqda
+
+
+def som(n):
+    return (f"{n / 1e6:g} mln" if n >= 1_000_000 else f"{n // 1000} ming") + " so'm"
+
+
+def karta_chiroyli():
+    return " ".join(KARTA_RAQAM[i:i + 4] for i in range(0, len(KARTA_RAQAM), 4))
+
+
+def paket_matn(i):
+    o, n, b = PAKETLAR[i]
+    return f"💎 {o} olmos" + (f" + {b} bonus" if b else "") + f" — {som(n)}"
+
+
+def tolov_matni(i):
+    return (f"<b>{paket_matn(i)}</b>\n\nTo'lovni shu kartaga o'tkazing:\n<code>{karta_chiroyli()}</code>\n"
+            f"{KARTA_EGASI} ✅\n(Chekni ham yuboring)")
+
+
+KUTISH_MATN = "⏳ Chekingiz yuborildi va tekshirilmoqda, tez orada xabar keladi!"
+
+
+def qabul_matn(olmos, b):
+    return (f"To'lov muvaffaqiyatli ✅\n\nSizga {olmos} ta olmos berildi — ulardan foydalanishingiz mumkin.\n"
+            f"Olmoslar hisobi profilingizda ko'rinadi!\n\n💎 Hisobingizda: {b} olmos")
+
+
+RAD_MATN = ("❌ To'lovingiz tasdiqlanmadi.\n\nChek noto'g'ri yoki to'lov topilmadi. "
+            "Xato bo'lsa, chekni qaytadan yuboring yoki bot egasiga yozing.")
+
+
+async def olmos_yech(uid, tur):
+    """Montaj uchun olmos yechadi. -> (yechildi, qoldi) yoki (None, balans) — yetmasa. Bot egasi uchun bepul."""
+    if admin(uid):
+        return 0, await B.balans(uid)
+    narx = NARX[tur]
+    qoldi = await B.balans_yech(uid, narx)
+    if qoldi is None:
+        return None, await B.balans(uid)
+    return narx, qoldi
+
+
+def olmos_yetmadi(tur, balans):
+    return web.json_response({"ok": False, "kod": "olmos", "kerak": NARX[tur], "balans": balans,
+                              "xato": f"💎 Olmos yetarli emas: {'audio montaj' if tur == 'audio' else 'video'} uchun "
+                                      f"{NARX[tur]} ta kerak, hisobingizda {balans} ta."})
 VIDEO_MAX_DAQ = 40          # video uchun audio uzunligi chegarasi (daqiqa) — undan uzunini server ulgurmaydi
 
 # 🎞 Bot orqali video montaj uchun rasm yig'ish: uid -> {"faol": bool, "rasmlar": [file_id], "vaqt": t}
@@ -272,7 +327,16 @@ async def webhook(request):
         else:
             tugma = {"text": "🎬 Montajchini ochish", "url": URL + "/"}
         await tg(request.app["s"], "sendMessage", chat_id=chat, text=SALOM, parse_mode="HTML",
-                 reply_markup={"inline_keyboard": [[tugma], [{"text": "🎞 Video montaj", "callback_data": "vm"}]]})
+                 reply_markup={"inline_keyboard": [[tugma], [{"text": "🎞 Video montaj", "callback_data": "vm"}],
+                                                   [{"text": "💎 Olmos sotib olish", "callback_data": "ol"},
+                                                    {"text": "💎 Hisobim", "callback_data": "hisob"}]]})
+    elif chat and shaxsiy and (matn.split("@")[0].lower() in ("/olmos", "/sotib") or matn == "💎 Olmos sotib olish"):
+        await olmos_menyu(request.app["s"], chat, uid)
+    elif chat and shaxsiy and (matn.split("@")[0].lower() in ("/hisob", "/balans") or matn == "💎 Hisobim"):
+        await hisob_xabar(request.app["s"], chat, uid)
+    elif chat and shaxsiy and uid in BOT_TOLOV and (
+            msg.get("photo") or str((msg.get("document") or {}).get("mime_type", "")).startswith("image/")):
+        await chek_keldi(request.app["s"], chat, msg)
     elif chat and shaxsiy and matn.split("@")[0].lower() in ("/id", "/myid"):
         await tg(request.app["s"], "sendMessage", chat_id=chat, parse_mode="HTML",
                  text=f"🆔 Sizning Telegram ID: <code>{uid}</code>" + ("\n👑 Siz bot egasisiz." if admin(uid) else ""))
@@ -290,9 +354,26 @@ async def webhook(request):
                  text="🖼 Rasmlardan video qilish uchun avval «🎞 Video montaj» tugmasini bosing yoki /video buyrug'ini yuboring.")
     elif upd.get("callback_query"):
         cq = upd["callback_query"]
-        if cq.get("data") == "vm":
-            await tg(request.app["s"], "answerCallbackQuery", callback_query_id=cq["id"])
-            await rasm_boshla(request.app["s"], cq["message"]["chat"]["id"], cq["from"]["id"])
+        dt, ss = cq.get("data") or "", request.app["s"]
+        cchat = (cq.get("message") or {}).get("chat", {}).get("id")
+        if dt == "vm":
+            await tg(ss, "answerCallbackQuery", callback_query_id=cq["id"])
+            await rasm_boshla(ss, cchat, cq["from"]["id"])
+        elif dt == "ol":
+            await tg(ss, "answerCallbackQuery", callback_query_id=cq["id"])
+            await olmos_menyu(ss, cchat, cq["from"]["id"])
+        elif dt == "hisob":
+            await tg(ss, "answerCallbackQuery", callback_query_id=cq["id"])
+            await hisob_xabar(ss, cchat, cq["from"]["id"])
+        elif dt.startswith("pk:"):
+            await paket_tanlandi(ss, cq)
+        elif dt == "pkx":
+            BOT_TOLOV.pop(cq["from"]["id"], None)
+            await tg(ss, "answerCallbackQuery", callback_query_id=cq["id"], text="Bekor qilindi")
+            await tg(ss, "editMessageReplyMarkup", chat_id=cchat, message_id=cq["message"]["message_id"],
+                     reply_markup={"inline_keyboard": []})
+        elif dt.startswith(("tq:", "tr:")):
+            await tolov_tugma(ss, cq)
         else:
             await tugma_bosildi(request.app["s"], cq)
     return web.Response(text="ok")
@@ -465,6 +546,18 @@ def imzo(file_id):
 
 
 # ---------------- Navbat ----------------
+async def olmos_qaytar(s, user_id, rec):
+    """Montaj bajarilmasa — yechilgan olmoslar qaytariladi."""
+    n = rec.pop("olmos", 0) or 0
+    if n:
+        try:
+            b = await B.balans_qosh(user_id, n)
+            rec["qoldi"] = b
+            await tg(s, "sendMessage", chat_id=user_id, text=f"💎 {n} ta olmos hisobingizga qaytarildi. Hisobingizda: {b} olmos")
+        except Exception:
+            log.exception("Olmos qaytarilmadi")
+
+
 async def navbatda(app, user_id, ish_fn, papka, ish=None):
     """ish_fn() -> (fayl, turi, izoh). Bitta-bitta bajariladi, natija chatga yuboriladi."""
     global kutayotganlar
@@ -516,13 +609,18 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
             rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=caption, foiz=100)
     except M.MontajXato as e:
         rec.update(holat="xato", xato=str(e))
+        await olmos_qaytar(s, user_id, rec)
         await tg(s, "sendMessage", chat_id=user_id, text=f"❌ {e}")
     except Exception:
         log.exception("Ishda xato")
         rec.update(holat="xato", xato="Kutilmagan xato")
         await tg(s, "sendMessage", chat_id=user_id, text="❌ Kutilmagan xato. Qaytadan urinib ko'ring.")
+        await olmos_qaytar(s, user_id, rec)
     finally:
         shutil.rmtree(papka, ignore_errors=True)
+        if rec.get("holat") == "tayyor" and rec.get("olmos"):
+            await tg(s, "sendMessage", chat_id=user_id,
+                     text=f"💎 Montaj uchun {rec['olmos']} ta olmos yechildi. Hisobingizda: {rec.get('qoldi', 0)} olmos")
 
 
 # ---------------- Chatga yuborilgan fayl -> "Montaj qilish" tugmasi ----------------
@@ -1304,12 +1402,17 @@ async def api_ai_montaj(request):
             caption = bz["matn"]          # foydalanuvchi yozgan matn fayl bilan birga boradi
         return out, "audio", caption[:1024], bz_tg
 
+    yechildi, qoldi = await olmos_yech(user["id"], "audio")
+    if yechildi is None:
+        shutil.rmtree(papka, ignore_errors=True)
+        return olmos_yetmadi("audio", qoldi)
     navbat = kutayotganlar
     kutayotganlar += 1
     ish = yangi_ish(user["id"])
+    ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi)
     TAKROR[kalit] = (ish, time.time())
     asyncio.get_running_loop().create_task(navbatda(request.app, user["id"], ish_fn, papka, ish))
-    return web.json_response({"ok": True, "navbat": navbat, "ish": ish})
+    return web.json_response({"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi})
 
 
 # ---------------- Rasmlardan video (slaydshou) ----------------
@@ -1435,12 +1538,17 @@ async def api_slaydshou(request):
     if eski_ish:
         shutil.rmtree(papka, ignore_errors=True)
         return web.json_response({"ok": True, "navbat": 0, "ish": eski_ish})
+    yechildi, qoldi = await olmos_yech(user["id"], "video")
+    if yechildi is None:
+        shutil.rmtree(papka, ignore_errors=True)
+        return olmos_yetmadi("video", qoldi)
     navbat = kutayotganlar
     kutayotganlar += 1
     ish = yangi_ish(user["id"])
+    ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi)
     TAKROR[kalit] = (ish, time.time())
     asyncio.get_running_loop().create_task(navbatda(request.app, user["id"], ish_fn, papka, ish))
-    return web.json_response({"ok": True, "navbat": navbat, "ish": ish})
+    return web.json_response({"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi})
 
 
 async def api_montaj(request):
@@ -1543,6 +1651,194 @@ async def api_eshit(request):
             await javob.write(chunk)
     await javob.write_eof()
     return javob
+
+
+# ---------------- 💎 Olmos sotib olish (Mini App va bot) ----------------
+def paketlar_json():
+    return [{"olmos": o, "narx": n, "bonus": b, "jami": o + b, "som": som(n)} for o, n, b in PAKETLAR]
+
+
+async def tolov_adminga(s, tid, user, i, rasm_yol=None, rasm_fid=None):
+    """Chekni bot egasi(lar)iga yuboradi: «Qabul qilish» / «Qabul qilmaslik» tugmalari bilan."""
+    o, n, b = PAKETLAR[i]
+    ism = " ".join(x for x in (user.get("first_name"), user.get("last_name")) if x) or "Foydalanuvchi"
+    caption = (f"💎 Yangi to'lov #{tid}\n👤 {ism}" + (f" (@{user['username']})" if user.get("username") else "")
+               + f" · ID {user['id']}\n📦 {o} olmos" + (f" + {b} bonus = {o + b} 💎" if b else " 💎")
+               + f"\n💰 {n:,} so'm".replace(",", " ") + "\n\nChekni tekshirib, tugmani bosing 👇")
+    tugmalar = {"inline_keyboard": [[{"text": "✅ Qabul qilish", "callback_data": f"tq:{tid}"},
+                                     {"text": "❌ Qabul qilmaslik", "callback_data": f"tr:{tid}"}]]}
+    xabarlar, fid = {}, rasm_fid
+    for a in sorted(ADMIN_IDS):
+        try:
+            if fid:
+                r = await tg(s, "sendPhoto", chat_id=a, photo=fid, caption=caption, reply_markup=tugmalar)
+            else:
+                form = FormData()
+                form.add_field("chat_id", str(a))
+                form.add_field("caption", caption)
+                form.add_field("reply_markup", json.dumps(tugmalar))
+                with open(rasm_yol, "rb") as f:
+                    form.add_field("photo", f, filename="chek.jpg", content_type="image/jpeg")
+                    async with s.post(f"{API}/sendPhoto", data=form, timeout=ClientTimeout(total=120)) as rr:
+                        r = await rr.json()
+            if r.get("ok"):
+                xabarlar[str(a)] = r["result"]["message_id"]
+                fid = fid or max(r["result"]["photo"], key=lambda p: p.get("file_size", 0))["file_id"]
+        except Exception:
+            log.exception("Chek adminga yuborilmadi")
+    return xabarlar, fid
+
+
+async def tolov_yarat(s, user, i, rasm_yol=None, rasm_fid=None):
+    o, n, b = PAKETLAR[i]
+    tid = await B.tolov_qosh(user["id"], i, o + b, n, rasm_fid or "")
+    xabarlar, fid = await tolov_adminga(s, tid, user, i, rasm_yol, rasm_fid)
+    if not xabarlar:
+        await B.tolov_hal(tid, "rad")
+        return None
+    await B.tolov_xabar(tid, {"admin": xabarlar})
+    return tid
+
+
+async def api_olmos(request):
+    """Balans, paketlar, karta va oxirgi to'lovlar holati."""
+    try:
+        d = await request.json()
+    except Exception:
+        return web.json_response({"ok": False})
+    user = tekshir_initdata(d.get("initData", ""))
+    if not user:
+        return web.json_response({"ok": False})
+    tl = await B.tolovlar(user["id"], 5)
+    return web.json_response({"ok": True, "balans": await B.balans(user["id"]), "admin": admin(user["id"]),
+                              "narx": NARX, "paketlar": paketlar_json(), "karta": karta_chiroyli(), "egasi": KARTA_EGASI,
+                              "tolovlar": [{"id": t["id"], "olmos": t["olmos"], "narx": t.get("narx"), "holat": t["holat"]} for t in tl]})
+
+
+async def api_tolov(request):
+    """Mini App: tanlangan paket + chek rasmi -> bot egasiga tekshirishga yuboriladi."""
+    papka = tempfile.mkdtemp(prefix="tl_")
+    try:
+        reader = await request.multipart()
+        maydon, rasm = {}, None
+        async for part in reader:
+            if part.filename:
+                rasm = await part.read(decode=False)
+                if len(rasm) > 15 * 1048576:
+                    return web.json_response({"ok": False, "xato": "Chek rasmi 15 MB dan katta."})
+            else:
+                maydon[part.name] = (await part.text())[:20000]
+        user = tekshir_initdata(maydon.get("initData", ""))
+        if not user:
+            return web.json_response({"ok": False, "xato": "Ilovani Telegram bot ichidan oching."})
+        try:
+            i = int(maydon.get("paket", -1))
+            assert 0 <= i < len(PAKETLAR)
+        except Exception:
+            return web.json_response({"ok": False, "xato": "Paketni tanlang."})
+        if not ADMIN_IDS:
+            return web.json_response({"ok": False, "xato": "To'lov qabul qilish hali sozlanmagan. Keyinroq urinib ko'ring."})
+        import cv2
+        import numpy as np
+        im = cv2.imdecode(np.frombuffer(rasm or b"", np.uint8), cv2.IMREAD_COLOR) if rasm else None
+        if im is None:
+            return web.json_response({"ok": False, "xato": "Chek rasmini yuklang (JPG yoki PNG)."})
+        h, w = im.shape[:2]
+        k = min(1.0, 2000 / max(h, w))
+        if k < 1:
+            im = cv2.resize(im, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
+        yol = os.path.join(papka, "chek.jpg")
+        cv2.imwrite(yol, im, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        tid = await tolov_yarat(request.app["s"], user, i, rasm_yol=yol)
+        if not tid:
+            return web.json_response({"ok": False, "xato": "Chekni yuborib bo'lmadi. Qaytadan urinib ko'ring."})
+        return web.json_response({"ok": True, "id": tid})
+    except Exception:
+        log.exception("To'lov")
+        return web.json_response({"ok": False, "xato": "Chek yuborilmadi. Qaytadan urinib ko'ring."})
+    finally:
+        shutil.rmtree(papka, ignore_errors=True)
+
+
+async def tolov_tugma(s, cq):
+    """Bot egasi: «Qabul qilish» / «Qabul qilmaslik»."""
+    data, msg = cq.get("data", ""), cq.get("message") or {}
+    if not admin((cq.get("from") or {}).get("id")):
+        return await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="Faqat bot egasi uchun.")
+    tid = int(data[3:])
+    holat = "qabul" if data.startswith("tq:") else "rad"
+    t, b = await B.tolov_hal(tid, holat)
+    if not t:
+        t = await B.tolov_ol(tid)
+        return await tg(s, "answerCallbackQuery", callback_query_id=cq["id"],
+                        text=f"Bu to'lov allaqachon hal qilingan: {(t or {}).get('holat', '?')}")
+    await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="✅ Qabul qilindi" if holat == "qabul" else "❌ Rad etildi")
+    belgi = (f"\n\n✅ QABUL QILINDI — {t['olmos']} olmos berildi" if holat == "qabul" else "\n\n❌ QABUL QILINMADI")
+    for a, mid in ((t.get("xabarlar") or {}).get("admin") or {}).items():
+        await tg(s, "editMessageCaption", chat_id=int(a), message_id=int(mid),
+                 caption=((msg.get("caption") or f"💎 To'lov #{tid}").split("\n\nChekni")[0] + belgi)[:1024])
+    matn = qabul_matn(t["olmos"], b) if holat == "qabul" else RAD_MATN
+    u = (t.get("xabarlar") or {}).get("user")
+    tugma = {"inline_keyboard": [[{"text": "🎬 Montajchini ochish", "web_app": {"url": URL + "/"}}]]} if holat == "qabul" else \
+        {"inline_keyboard": [[{"text": "💎 Qaytadan sotib olish", "callback_data": "ol"}]]}
+    if u:      # botda yuborilgan bo'lsa — «tekshirilmoqda» xabarining o'zi o'zgaradi
+        r = await tg(s, "editMessageText", chat_id=u[0], message_id=u[1], text=matn, reply_markup=tugma)
+        if r.get("ok"):
+            return
+    await tg(s, "sendMessage", chat_id=t["uid"], text=matn, reply_markup=tugma)
+
+
+async def olmos_menyu(s, chat, uid):
+    b = await B.balans(uid)
+    await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
+             text=f"💎 <b>Olmos sotib olish</b>\n\nHisobingizda: <b>{b} olmos</b>\n🎙 Audio montaj — {NARX['audio']} olmos\n"
+                  f"🎬 Video montaj — {NARX['video']} olmos\n\nPaketni tanlang 👇",
+             reply_markup={"inline_keyboard": [[{"text": paket_matn(i), "callback_data": f"pk:{i}"}] for i in range(len(PAKETLAR))]})
+
+
+async def hisob_xabar(s, chat, uid):
+    b = await B.balans(uid)
+    await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
+             text=f"💎 Hisobingizda: <b>{b} olmos</b>\n\n🎙 Audio montaj — {NARX['audio']} olmos\n🎬 Video montaj — {NARX['video']} olmos"
+                  + ("\n👑 Bot egasi uchun montaj bepul." if admin(uid) else ""),
+             reply_markup={"inline_keyboard": [[{"text": "💎 Olmos sotib olish", "callback_data": "ol"}]]})
+
+
+async def paket_tanlandi(s, cq):
+    i = int(cq["data"][3:])
+    uid, chat = cq["from"]["id"], cq["message"]["chat"]["id"]
+    await tg(s, "answerCallbackQuery", callback_query_id=cq["id"])
+    if not (0 <= i < len(PAKETLAR)):
+        return
+    BOT_TOLOV[uid] = {"paket": i, "vaqt": time.time()}
+    BOT_RASM.get(uid, {}).update(faol=False)          # rasm yig'ish rejimi bo'lsa — chek ustun turadi
+    await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
+             text=tolov_matni(i) + "\n\n📸 To'lov chekini (skrinshot) shu yerga rasm qilib yuboring 👇",
+             reply_markup={"inline_keyboard": [[{"text": "❌ Bekor qilish", "callback_data": "pkx"}]]})
+
+
+async def chek_keldi(s, chat, msg):
+    uid = msg["from"]["id"]
+    i = BOT_TOLOV.pop(uid)["paket"]
+    if not ADMIN_IDS:
+        return await tg(s, "sendMessage", chat_id=chat, text="To'lov qabul qilish hali sozlanmagan. Keyinroq urinib ko'ring.")
+    fid = (max(msg["photo"], key=lambda p: p.get("file_size", 0))["file_id"] if msg.get("photo")
+           else msg["document"]["file_id"])
+    kut = await tg(s, "sendMessage", chat_id=chat, text=KUTISH_MATN, reply_to_message_id=msg["message_id"])
+    if msg.get("photo"):
+        tid = await tolov_yarat(s, msg["from"], i, rasm_fid=fid)
+    else:       # rasm hujjat bo'lib kelsa — yuklab olib, rasm qilib yuboramiz
+        papka = tempfile.mkdtemp(prefix="tl_")
+        try:
+            tid = await tolov_yarat(s, msg["from"], i, rasm_yol=await tg_yukla(s, fid, papka, "chek"))
+        finally:
+            shutil.rmtree(papka, ignore_errors=True)
+    if not tid:
+        await tg(s, "editMessageText", chat_id=chat, message_id=kut["result"]["message_id"],
+                 text="❌ Chekni yuborib bo'lmadi. Qaytadan urinib ko'ring.")
+        return
+    if kut.get("ok"):
+        await B.tolov_xabar(tid, {"user": [chat, kut["result"]["message_id"]]})
 
 
 async def api_umumiy(request):
@@ -1772,6 +2068,8 @@ async def _telegram_sozla(s):
              menu_button={"type": "web_app", "text": "Montajchi", "web_app": {"url": URL + "/"}})
     await tg(s, "setMyCommands", commands=[{"command": "start", "description": "Montajchini ochish"},
                                            {"command": "video", "description": "Rasmlardan video montaj"},
+                                           {"command": "olmos", "description": "💎 Olmos sotib olish"},
+                                           {"command": "hisob", "description": "💎 Hisobim"},
                                            {"command": "yuborildi", "description": "Rasmlar yuborib bo'lindi"}])
     await tg(s, "setMyDescription", description=(
         "🎬 Montajchi — videoni qirqish, MP3 ajratish, musiqa qo'shish, format (9:16) "
@@ -1809,6 +2107,8 @@ def main():
     app.router.add_post("/api/hajm", api_hajm)
     app.router.add_post("/api/sher_yubor", api_sher_yubor)
     app.router.add_post("/api/umumiy", api_umumiy)
+    app.router.add_post("/api/olmos", api_olmos)
+    app.router.add_post("/api/tolov", api_tolov)
     app.router.add_post("/api/umumiy/ozgartir", api_umumiy_ozgartir)
     app.router.add_post("/api/muqova", api_muqova)
     app.router.add_post("/api/bot_rasmlar", api_bot_rasmlar)
