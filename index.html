@@ -605,6 +605,10 @@
   .kp{display:grid!important;grid-template-columns:repeat(4,1fr);gap:7px}.kp button{padding:11px 2px!important;font-size:13.5px}
   .tgn-t em{color:#ffd9a0;font-style:normal}
   .bm .mr-qosh{margin-top:0}
+  .tn-b{display:flex;align-items:center;gap:10px;width:100%;min-height:54px;padding:10px 14px;border-radius:16px;border:2px dashed rgba(214,196,255,.85);background:rgba(40,24,120,.28);color:#fff;text-align:left;font:700 16px system-ui,-apple-system,Roboto,sans-serif}
+  .tn-b b{flex:1;min-width:0;overflow-wrap:anywhere}.tn-b span{font-size:19px}
+  .tn-b.bor{border-style:solid;border-color:#dcaaff;background:rgba(130,80,220,.4);box-shadow:0 0 12px rgba(210,130,255,.45)}
+  .tn-q{gap:9px}.tn-q input{flex:1;min-width:0}.tn-q button{width:54px;flex:none;border-radius:14px;border:2px solid #f0ccff;background:linear-gradient(110deg,#8a5cff,#d35cff);color:#fff;font-size:21px;font-weight:800}
 </style>
 </head>
 <body>
@@ -907,7 +911,14 @@
   </div>
 
   <div class="karta">
-    <div class="yorliq">2. Oxiridagi qo'shiq</div>
+    <div class="yorliq">2. Tabrik nomi</div>
+    <button class="tn-b" id="tn-b"><span>✏️</span><b id="tn-m">Tabrik nomini kiritish</b></button>
+    <div class="tn-q" id="tn-q" style="display:none"><input type="text" class="bz-inp" id="tn-inp" maxlength="40" placeholder="Masalan: Mavluda opa uchun" autocomplete="off"><button id="tn-ok" aria-label="Saqlash">✓</button></div>
+    <p class="izoh" id="tn-izoh"></p>
+  </div>
+
+  <div class="karta">
+    <div class="yorliq">3. Oxiridagi qo'shiq</div>
     <div class="qr2">
       <div class="qr" data-r="avto"><span class="qr-b">✅</span><b>🤖 Avto qo'shiq</b></div>
       <div class="qr" data-r="yuklash"><span class="qr-b"></span><b>📱 Qo'shiq yuklash</b></div>
@@ -918,7 +929,7 @@
   </div>
 
   <div class="karta">
-    <div class="yorliq">3. She'r (ixtiyoriy)</div>
+    <div class="yorliq">4. She'r (ixtiyoriy)</div>
     <div class="st-tan" id="st-tan" style="display:none"><div><b id="st-tan-n"></b><small id="st-tan-m"></small></div><button id="st-tan-x" aria-label="Olib tashlash">✕</button></div>
     <div class="st-2"><button id="st-toifa">📂 Toifalardan tanlash</button><button id="st-qidir">🔍 Izlash</button></div>
     <p class="izoh" id="st-izoh">Tanlangan she'r tayyor audio bilan birga botga yuboriladi</p>
@@ -1237,15 +1248,16 @@ function kichikKarta(x) {
   return w;
 }
 // 📤 tayyor faylni bot chatiga (yangi nomi bilan) yuborish
-function botgaYubor(x, b, bitdi) {
+function botgaYubor(x, b, bitdi) {      // bitdi berilsa — she'r qo'yildi: chatdagi eski nusxa o'rniga yangisi yuboriladi
   const vid = turiOl(x) === 'video', nom = toza(x.n), dur = vid ? ((x.c || '').match(/⏱\s*([\d:]+)/) || [])[1] : davom(x);
   const yoz = m => { const n = b.lastChild; if (n && n.nodeType === 3) n.textContent = m; else b.textContent = m; };
   b.disabled = true; yoz('Yuborilmoqda…');
   return fetch('/api/qayta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, turi: vid ? 'video' : (x.turi || 'audio'),
+    body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, eski: bitdi ? (x.mid || []) : [], turi: vid ? 'video' : (x.turi || 'audio'),
       izoh: (!vid && izohYasa(sherTop(x.sk))) || (vid ? '🎬 ' : '🎧 ') + nom + (dur ? ' · ⏱ ' + dur : ''), katta: x.katta || '', nom,
       bezak: vid ? null : { matn: soz.matn || '', ijrochi: soz.ijrochi || '', muqova: soz.muqova || null } }) })
     .then(r => r.json()).then(d => { yoz(d.ok ? (bitdi || 'Yuborildi ✔') : 'Bo\'lmadi'); b.disabled = false;
+      if (d.ok && d.mid) { x.mid = (bitdi ? [] : x.mid || []).concat(d.mid).slice(-8); tySaqla(x); }
       if (d.ok && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success'); return !!d.ok; })
     .catch(() => { yoz('Internet yo\'q'); b.disabled = false; return false; });
 }
@@ -1538,7 +1550,7 @@ function tekshir() {
       let ozg = false;
       kut.forEach(x => {
         const r = d.ishlar[x.i]; if (!r) return;
-        if (r.holat === 'tayyor') { Object.assign(x, { h: (r.f || r.katta) ? 'tayyor' : 'chat', dur: r.dur || x.dur || '', f: r.f, s: r.s, turi: r.turi, c: r.izoh, katta: r.katta || '', kmb: r.katta_mb || 0, hj: r.katta_mb || r.mb || 0 });
+        if (r.holat === 'tayyor') { Object.assign(x, { h: (r.f || r.katta) ? 'tayyor' : 'chat', dur: r.dur || x.dur || '', mid: r.mid || [], f: r.f, s: r.s, turi: r.turi, c: r.izoh, katta: r.katta || '', kmb: r.katta_mb || 0, hj: r.katta_mb || r.mb || 0 });
           if (r.manba) { const m = r.manba; x.mbr = m.rasmlar || []; x.mb = { ovoz: m.ovoz, audio: m.audio, nisbat: m.nisbat, uslub: m.uslub, mavzu: m.mavzu, rn: (m.rasmlar || []).length }; }
           tySaqla(x); ozg = true;
           if (joriy === 'tayyor') { $('#tayyor-matn').textContent = '✅ Montaj tayyor! Uni chatda yoki «Tayyor montajlar»da tinglashingiz mumkin.'; tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } }
@@ -1708,7 +1720,7 @@ function yuklabOl(x, b) {
 // ✏️ o'zgartirish: asl fayllar bilan qayta montaj
 async function ozgartir(x) {
   if (x.a === 'aiMontaj') {
-    ovoz = null; ovozTg = { f: x.mb.ovoz.f, s: x.mb.ovoz.s, name: x.n || 'Oldingi ovoz' };
+    ovoz = null; ovozTg = { f: x.mb.ovoz.f, s: x.mb.ovoz.s, name: x.n || 'Oldingi ovoz' }; boshlangan = ''; tabNom = '';
     ovozKorsat();
     ota.aiMontaj = 'tayyorlar'; ochish('aiMontaj');
     ogoh('aiMontaj', '');
@@ -2376,10 +2388,27 @@ function ovozKorsat() {
 $('#ovoz-input').onchange = () => {
   const f = $('#ovoz-input').files[0]; ogoh('aiMontaj', ''); $('#ovoz-input').value = ''; if (!f) return;
   if (f.size > MAX) { ogoh('aiMontaj', `${hajmMB(f)} — 50 MB dan katta.`); return; }
-  ovoz = f; ovozTg = null; ovozKorsat();
+  if (boshlangan) { boshlangan = ''; tabNom = ''; stSher = null; stTanChiz(); }      // yangi tabrik — nom va she'r ham yangidan
+  ovoz = f; ovozTg = null; ovozKorsat(); tnChiz();
 };
+// ✏️ Tabrik nomi: tayyor audio shu nom bilan chiqadi
+let tabNom = '', boshlangan = '';          // boshlangan — montajga yuborilgan ovoz (ikki marta tayyorlanmasin)
+const ovozKalit = () => ovoz ? [ovoz.name, ovoz.size, ovoz.lastModified].join('|') : ovozTg ? ovozTg.f : '';
+function tnChiz() {
+  $('#tn-m').textContent = tabNom || 'Tabrik nomini kiritish'; $('#tn-b').classList.toggle('bor', !!tabNom);
+  const asl = ovoz ? ovoz.name : ovozTg ? ovozTg.name : '';
+  $('#tn-izoh').textContent = tabNom ? 'Tayyor audio shu nom bilan yuboriladi' : asl ? `Kiritilmasa, fayl nomi qo'yiladi: ${toza(asl)}` : "Kiritilmasa, fayl nomi qo'yiladi";
+}
+function tnSaqla() {
+  tabNom = $('#tn-inp').value.replace(/[.\/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
+  $('#tn-q').style.display = 'none'; $('#tn-b').style.display = 'flex'; tnChiz();
+}
+$('#tn-b').onclick = () => { $('#tn-b').style.display = 'none'; $('#tn-q').style.display = 'flex'; $('#tn-inp').value = tabNom; $('#tn-inp').focus(); };
+$('#tn-ok').onclick = tnSaqla;
+$('#tn-inp').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#tn-inp').blur(); } };
+$('#tn-inp').onblur = () => { if ($('#tn-q').style.display !== 'none') tnSaqla(); };
 function aiChiz() {
-  ovozKorsat();
+  ovozKorsat(); tnChiz();
   if (!joriyIsh) $('#jarayon').style.display = 'none';
   const [nf] = musSon();
   const kk = umumiy.fonlar.filter(x => x.k === 'kayfiyatli').length + kutubxona.filter(x => x.t === 'fon' && x.m === 'kayfiyatli').length;
@@ -2571,6 +2600,10 @@ sozChiz();
 $('#ai-boshla').onclick = () => {
   ogoh('aiMontaj', '');
   if (!ovoz && !ovozTg) return ogoh('aiMontaj', "Avval «Audio yuklash» orqali tabrik ovozini yuklang.");
+  if (boshlangan && boshlangan === ovozKalit()) {       // bitta ovozdan bexosdan ikkita montaj chiqmasin
+    if (joriyIsh) return ogoh('aiMontaj', "Bu tabrik hozir tayyorlanmoqda. Tugashini kuting.");
+    if (!confirm("Bu tabrik montaji allaqachon tayyorlangan. Yana bitta montaj qilinsinmi?")) return;
+  }
   const fonlar = kutubxona.filter(x => x.t === 'fon').map(x => ({ f: x.f, n: x.n, k: x.m || '' }));   // + server botnikini qo'shadi
   if (!fonlar.length && !umumiy.fonlar.length) return ogoh('aiMontaj', "Hali fon musiqa yo'q. Sozlamalar → Fon musiqalar bo'limiga kamida 1 ta fon musiqa yuklang.");
   if ((qoshiqRejim === 'tanlash' || qoshiqRejim === 'yuklash') && !tanlanganQoshiq)
@@ -2578,14 +2611,14 @@ $('#ai-boshla').onclick = () => {
   if (!tg || !tg.initData) return ogoh('aiMontaj', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
   if (!olmosBormi('audio')) return;
   const qoshiqlar = kutubxona.filter(x => x.t === 'qoshiq').map(x => ({ f: x.f, n: x.n, c: x.c || '' }));
-  const params = { nom: (ovoz ? ovoz.name : ovozTg.name) || '', fonlar, qoshiqlar, qoshiq_rejim: qoshiqRejim, tanlangan: tanlanganQoshiq,
+  const params = { nom: tabNom ? tabNom + '.mp3' : (ovoz ? ovoz.name : ovozTg.name) || '', fonlar, qoshiqlar, qoshiq_rejim: qoshiqRejim, tanlangan: tanlanganQoshiq,
                    sozlama: { fon: soz.fon, qoshiq_max: +soz.qoshiq_max, tozala: soz.tozala === '1', matn: izohYasa(stSher && stSher.sh), bosh: soz.bosh || null, ijrochi: soz.ijrochi || '', muqova: soz.muqova || null } };
   const sk = stSher ? stSher.k : '';
   const fd = new FormData();
   fd.append('initData', tg.initData);
   if (ovoz) fd.append('fayl0', ovoz, ovoz.name); else Object.assign(params, { ovoz_f: ovozTg.f, ovoz_s: ovozTg.s });
   fd.append('params', JSON.stringify(params));
-  const nom = ovoz ? ovoz.name : ovozTg.name;
+  const nom = tabNom || (ovoz ? ovoz.name : ovozTg.name), kalit = ovozKalit();
   jrKorsat(0, ovoz ? 'Ovoz yuklanmoqda…' : 'Navbatga qo\'yilmoqda…', false);
   $('#ai-boshla').disabled = true;
   const x = new XMLHttpRequest(); x.open('POST', '/api/ai_montaj');
@@ -2596,7 +2629,7 @@ $('#ai-boshla').onclick = () => {
     if (x.status === 200 && d.ok) {
       tarix.unshift({ a: 'aiMontaj', t: 'audio', n: nom.slice(0, 28), v: Date.now() }); saqla();
       tyQosh({ i: d.ish, a: 'aiMontaj', n: nom.slice(0, 40), v: Date.now(), h: 'kut', sk });
-      stSher = null; stTanChiz();
+      boshlangan = kalit;
       joriyIsh = d.ish; jrKorsat(8, d.navbat > 0 ? `Navbatda ${d.navbat} ta ish bor…` : 'Montaj boshlandi'); jarayonKuzat();
       tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
     } else { $('#jarayon').style.display = 'none'; ogoh('aiMontaj', '❌ ' + (d.xato || "Server javob bermadi. Qayta urinib ko'ring.")); }
@@ -2618,7 +2651,7 @@ function jarayonKuzat() {
     .then(r => r.json()).then(d => {
       const r = d.ok && d.ishlar[joriyIsh]; if (!r) return;
       if (r.holat === 'tayyor') { jrKorsat(100, "✅ Tabrik tayyor! U chatga ham yuborildi.", true); tekshir(); joriyIsh = null; tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); return; }
-      if (r.holat === 'xato') { $('#jarayon').style.display = 'none'; ogoh('aiMontaj', '❌ ' + (r.xato || 'Xato')); tekshir(); joriyIsh = null; return; }
+      if (r.holat === 'xato') { $('#jarayon').style.display = 'none'; ogoh('aiMontaj', '❌ ' + (r.xato || 'Xato')); tekshir(); joriyIsh = null; boshlangan = ''; return; }
       if (r.holat === 'nomalum') { jrKorsat(100, '📩 Tayyor montaj chatga yuborildi', true); joriyIsh = null; return; }
       jrKorsat(Math.max(8, r.foiz || 8), r.bosqich || (r.holat === 'navbat' ? 'Navbatda…' : 'Ishlanmoqda…'));
     }).catch(() => {}).finally(() => { if (joriyIsh) jrTimer = setTimeout(jarayonKuzat, 2000); });
@@ -2792,17 +2825,12 @@ function yuborish(amal, fl, params, manzil = '/api/montaj', nom = '') {
   x.send(fd);
 }
 
-// Chatdagi «Montaj qilish» tugmasi orqali ochilganda — darhol montajni boshlaymiz
+// Chatdagi «Montaj qilish» tugmasi orqali ochilganda: ovoz tayyor turadi, lekin montaj avtomatik BOSHLANMAYDI —
+// foydalanuvchi nom, qo'shiq va she'rni tanlab, o'zi boshlaydi (she'rsiz birinchi nusxa yuborilib ketmasin)
 if (ovozTg) {
   ota.aiMontaj = 'bosh';
   ochish('aiMontaj');
-  const boshla = () => {
-    aiChiz();
-    if (!umumiy.fonlar.length && !kutubxona.some(x => x.t === 'fon')) return ogoh('aiMontaj', "Montaj uchun avval «Fon musiqalar» bo'limiga fon musiqa yuklang, keyin «Montajni boshlash»ni bosing.");
-    $('#ai-boshla').click();
-  };
-  const kut = () => umumiyP.then(boshla);
-  kutubxonaTayyor ? kut() : kutubxonaKut.push(kut);
+  $('#ovoz-izoh').textContent = "Audio chatdan olindi ✔ Nomini va she'rini tanlab, pastdagi «Montajni boshlash»ni bosing";
 }
 </script>
 </body>

@@ -219,8 +219,19 @@ def izoh_bol(matn, chek=1024):
 
 
 async def qoldiq_yubor(s, uid, qoldiq):
-    if qoldiq:
-        await tg(s, "sendMessage", chat_id=uid, text=qoldiq[:4096])
+    """-> yuborilgan xabar raqami ro'yxati (bo'sh bo'lishi mumkin)"""
+    if not qoldiq:
+        return []
+    r = await tg(s, "sendMessage", chat_id=uid, text=qoldiq[:4096])
+    m = (r.get("result") or {}).get("message_id") if r.get("ok") else None
+    return [m] if m else []
+
+
+async def eski_ochir(s, uid, eski):
+    """She'r qo'yilganda chatdagi eski (she'rsiz) nusxani o'chiradi — bitta tayyor audio qoladi."""
+    for m in (eski if isinstance(eski, list) else [])[:8]:
+        if isinstance(m, int):
+            await tg(s, "deleteMessage", chat_id=uid, message_id=m)
 
 
 def bezak_sozlama(soz):
@@ -277,7 +288,7 @@ def nomli_nusxa(path, nom):
     return yangi
 
 
-async def tg_fayl(session, chat_id, path, turi, caption, bezak=None):
+async def tg_fayl(session, chat_id, path, turi, caption, bezak=None, mid=None):
     """bezak — {"ijrochi": str, "thumb": jpeg yo'li} (audio uchun: nom ostidagi yozuv va dumaloq rasm)."""
     bezak = bezak or {}
     method, field = ("sendVideo", "video") if turi == "video" else ("sendAudio", "audio")
@@ -314,6 +325,8 @@ async def tg_fayl(session, chat_id, path, turi, caption, bezak=None):
     if not d.get("ok"):
         return None
     m = d["result"]
+    if mid is not None and m.get("message_id"):
+        mid.append(m["message_id"])
     obj = m.get("audio") or m.get("video") or m.get("document") or {}
     return obj.get("file_id") or "ok"
 
@@ -636,10 +649,11 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
                     await qoldiq_yubor(s, user_id, qoldiq)
                     rec.update(holat="tayyor", f="", turi=turi, izoh=toliq, foiz=100)
                     return
-            fid = await tg_fayl(s, user_id, out, turi, caption, bz)
+            mid = []
+            fid = await tg_fayl(s, user_id, out, turi, caption, bz, mid)
             if not fid:
                 raise M.MontajXato("Faylni yuborib bo'lmadi.")
-            await qoldiq_yubor(s, user_id, qoldiq)
+            rec["mid"] = mid + await qoldiq_yubor(s, user_id, qoldiq)
             rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=toliq, foiz=100)
     except M.MontajXato as e:
         rec.update(holat="xato", xato=str(e))
@@ -1668,7 +1682,7 @@ async def api_holat(request):
         x = {"holat": r["holat"], "foiz": r.get("foiz", 0), "bosqich": r.get("bosqich", "")}
         if r["holat"] == "tayyor":
             x.update(f=r.get("f", ""), turi=r.get("turi"), izoh=r.get("izoh", ""),
-                     s=imzo(r["f"]) if r.get("f") else "", manba=r.get("manba"), mb=r.get("mb"), dur=r.get("dur", ""))
+                     s=imzo(r["f"]) if r.get("f") else "", manba=r.get("manba"), mb=r.get("mb"), dur=r.get("dur", ""), mid=r.get("mid", []))
             if r.get("katta"):
                 x.update(katta=f"/yukla/{r['katta']}", katta_mb=r.get("katta_mb"))
         if r["holat"] == "xato":
@@ -2100,9 +2114,11 @@ async def api_qayta(request):
             bz_tg = None
             if d.get("turi") != "video":
                 yol, bz_tg = await bezak_qoll(s, yol, papka, nom, bezak_sozlama(d.get("bezak")))
-            if await tg_fayl(s, user["id"], yol, d.get("turi") or "audio", izoh, bz_tg):
-                await qoldiq_yubor(s, user["id"], qoldiq)
-                return web.json_response({"ok": True})
+            mid = []
+            if await tg_fayl(s, user["id"], yol, d.get("turi") or "audio", izoh, bz_tg, mid):
+                mid += await qoldiq_yubor(s, user["id"], qoldiq)
+                await eski_ochir(s, user["id"], d.get("eski"))
+                return web.json_response({"ok": True, "mid": mid})
             log.warning("Nom bilan yuborilmadi: %s", nom)
         except Exception:
             log.exception("Nom bilan qayta yuborib bo'lmadi, file_id bilan yuboramiz")
@@ -2111,9 +2127,11 @@ async def api_qayta(request):
     r = await tg(s, method, chat_id=user["id"], **{field: f}, caption=izoh)
     if not r.get("ok"):
         r = await tg(s, "sendDocument", chat_id=user["id"], document=f, caption=izoh)
+    mid = []
     if r.get("ok"):
-        await qoldiq_yubor(s, user["id"], qoldiq)
-    return web.json_response({"ok": bool(r.get("ok"))})
+        mid = [x for x in [(r.get("result") or {}).get("message_id")] if x] + await qoldiq_yubor(s, user["id"], qoldiq)
+        await eski_ochir(s, user["id"], d.get("eski"))
+    return web.json_response({"ok": bool(r.get("ok")), "mid": mid})
 
 
 async def yukla_katta(request):
