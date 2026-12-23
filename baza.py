@@ -40,6 +40,8 @@ async def boshlash():
                     davom INT NOT NULL DEFAULT 0, yuklagan BIGINT, vaqt TIMESTAMPTZ DEFAULT now());
                 CREATE INDEX IF NOT EXISTS mj_qoshiqlar_toifa ON mj_qoshiqlar(toifa);
                 CREATE TABLE IF NOT EXISTS mj_olmos(uid BIGINT PRIMARY KEY, balans INT NOT NULL DEFAULT 0);
+                ALTER TABLE mj_olmos ADD COLUMN IF NOT EXISTS bepul_a INT NOT NULL DEFAULT 2;
+                ALTER TABLE mj_olmos ADD COLUMN IF NOT EXISTS bepul_v INT NOT NULL DEFAULT 1;
                 CREATE TABLE IF NOT EXISTS mj_tolovlar(
                     id SERIAL PRIMARY KEY, uid BIGINT NOT NULL, paket INT, olmos INT NOT NULL, narx INT,
                     holat TEXT NOT NULL DEFAULT 'kutilmoqda', chek TEXT, xabarlar JSONB DEFAULT '{}'::jsonb,
@@ -314,6 +316,37 @@ async def balans_qosh(uid, n):
     d[str(uid)] = max(0, int(d.get(str(uid), 0)) + int(n))
     _ol_yoz()
     return d[str(uid)]
+
+
+BEPUL = {"audio": 2, "video": 1}      # har bir profilga bepul montajlar
+
+
+async def bepul(uid):
+    """Qolgan bepul montajlar -> {"audio": n, "video": m}."""
+    if _pool:
+        async with _pool.acquire() as c:
+            r = await c.fetchrow("SELECT bepul_a, bepul_v FROM mj_olmos WHERE uid=$1", int(uid))
+        return {"audio": r["bepul_a"], "video": r["bepul_v"]} if r else dict(BEPUL)
+    b = _ol_yukla().setdefault("bepul", {}).get(str(uid))
+    return dict(b) if b else dict(BEPUL)
+
+
+async def bepul_ishlat(uid, tur, n=1):
+    """Bepul montajdan foydalanadi (n=-1 — qaytaradi). Muvaffaqiyatli bo'lsa True."""
+    ust = "bepul_a" if tur == "audio" else "bepul_v"
+    if _pool:
+        async with _pool.acquire() as c:
+            await c.execute("INSERT INTO mj_olmos(uid) VALUES($1) ON CONFLICT(uid) DO NOTHING", int(uid))
+            v = await c.fetchval(f"UPDATE mj_olmos SET {ust}={ust}-$2 WHERE uid=$1 AND {ust}-$2 >= 0 "
+                                 f"AND {ust}-$2 <= $3 RETURNING {ust}", int(uid), n, BEPUL[tur])
+            return v is not None
+    d = _ol_yukla().setdefault("bepul", {})
+    b = d.setdefault(str(uid), dict(BEPUL))
+    if not (0 <= b[tur] - n <= BEPUL[tur]):
+        return False
+    b[tur] -= n
+    _ol_yoz()
+    return True
 
 
 async def balans_yech(uid, n):

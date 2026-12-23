@@ -104,9 +104,12 @@ RAD_MATN = ("❌ To'lovingiz tasdiqlanmadi.\n\nChek noto'g'ri yoki to'lov topilm
 
 
 async def olmos_yech(uid, tur):
-    """Montaj uchun olmos yechadi. -> (yechildi, qoldi) yoki (None, balans) — yetmasa. Bot egasi uchun bepul."""
+    """Montaj uchun to'lov: avval bepul bonus (2 audio, 1 video), keyin olmos.
+    -> (yechildi, qoldi): yechildi = olmos soni yoki "bepul"; yetmasa (None, balans). Bot egasi uchun bepul."""
     if admin(uid):
         return 0, await B.balans(uid)
+    if await B.bepul_ishlat(uid, tur, 1):
+        return "bepul", await B.balans(uid)
     narx = NARX[tur]
     qoldi = await B.balans_yech(uid, narx)
     if qoldi is None:
@@ -549,6 +552,10 @@ def imzo(file_id):
 async def olmos_qaytar(s, user_id, rec):
     """Montaj bajarilmasa — yechilgan olmoslar qaytariladi."""
     n = rec.pop("olmos", 0) or 0
+    if n == "bepul":
+        await B.bepul_ishlat(user_id, rec.get("tur_ol", "audio"), -1)
+        await tg(s, "sendMessage", chat_id=user_id, text="🎁 Bepul montajingiz qaytarildi — yana foydalanishingiz mumkin.")
+        return
     if n:
         try:
             b = await B.balans_qosh(user_id, n)
@@ -618,7 +625,12 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
         await olmos_qaytar(s, user_id, rec)
     finally:
         shutil.rmtree(papka, ignore_errors=True)
-        if rec.get("holat") == "tayyor" and rec.get("olmos"):
+        if rec.get("holat") == "tayyor" and rec.get("olmos") == "bepul":
+            q = await B.bepul(user_id)
+            await tg(s, "sendMessage", chat_id=user_id,
+                     text=f"🎁 Bepul montajdan foydalanildi. Qolgan bepul: {q['audio']} ta audio · {q['video']} ta video\n"
+                          f"💎 Hisobingizda: {rec.get('qoldi', 0)} olmos")
+        elif rec.get("holat") == "tayyor" and rec.get("olmos"):
             await tg(s, "sendMessage", chat_id=user_id,
                      text=f"💎 Montaj uchun {rec['olmos']} ta olmos yechildi. Hisobingizda: {rec.get('qoldi', 0)} olmos")
 
@@ -1409,7 +1421,7 @@ async def api_ai_montaj(request):
     navbat = kutayotganlar
     kutayotganlar += 1
     ish = yangi_ish(user["id"])
-    ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi)
+    ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="audio")
     TAKROR[kalit] = (ish, time.time())
     asyncio.get_running_loop().create_task(navbatda(request.app, user["id"], ish_fn, papka, ish))
     return web.json_response({"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi})
@@ -1545,7 +1557,7 @@ async def api_slaydshou(request):
     navbat = kutayotganlar
     kutayotganlar += 1
     ish = yangi_ish(user["id"])
-    ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi)
+    ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="video")
     TAKROR[kalit] = (ish, time.time())
     asyncio.get_running_loop().create_task(navbatda(request.app, user["id"], ish_fn, papka, ish))
     return web.json_response({"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi})
@@ -1658,7 +1670,7 @@ def paketlar_json():
     return [{"olmos": o, "narx": n, "bonus": b, "jami": o + b, "som": som(n)} for o, n, b in PAKETLAR]
 
 
-async def tolov_adminga(s, tid, user, i, rasm_yol=None, rasm_fid=None):
+async def tolov_adminga(s, tid, user, i, rasm_yol=None, rasm_fid=None, uzat=None):
     """Chekni bot egasi(lar)iga yuboradi: «Qabul qilish» / «Qabul qilmaslik» tugmalari bilan."""
     o, n, b = PAKETLAR[i]
     ism = " ".join(x for x in (user.get("first_name"), user.get("last_name")) if x) or "Foydalanuvchi"
@@ -1670,6 +1682,16 @@ async def tolov_adminga(s, tid, user, i, rasm_yol=None, rasm_fid=None):
     xabarlar, fid = {}, rasm_fid
     for a in sorted(ADMIN_IDS):
         try:
+            if uzat:       # botga yuborilgan chek — «Quyidagidan uzatilgan» bo'lib boradi, ostida tugmalar
+                fm = await tg(s, "forwardMessage", chat_id=a, from_chat_id=uzat[0], message_id=uzat[1])
+                if fm.get("ok"):
+                    r = await tg(s, "sendMessage", chat_id=a, text=caption, reply_markup=tugmalar,
+                                 reply_to_message_id=fm["result"]["message_id"])
+                    if r.get("ok"):
+                        xabarlar[str(a)] = [r["result"]["message_id"], "t"]
+                    continue
+            if not fid and not rasm_yol:
+                continue
             if fid:
                 r = await tg(s, "sendPhoto", chat_id=a, photo=fid, caption=caption, reply_markup=tugmalar)
             else:
@@ -1682,17 +1704,17 @@ async def tolov_adminga(s, tid, user, i, rasm_yol=None, rasm_fid=None):
                     async with s.post(f"{API}/sendPhoto", data=form, timeout=ClientTimeout(total=120)) as rr:
                         r = await rr.json()
             if r.get("ok"):
-                xabarlar[str(a)] = r["result"]["message_id"]
+                xabarlar[str(a)] = [r["result"]["message_id"], "p"]
                 fid = fid or max(r["result"]["photo"], key=lambda p: p.get("file_size", 0))["file_id"]
         except Exception:
             log.exception("Chek adminga yuborilmadi")
     return xabarlar, fid
 
 
-async def tolov_yarat(s, user, i, rasm_yol=None, rasm_fid=None):
+async def tolov_yarat(s, user, i, rasm_yol=None, rasm_fid=None, uzat=None):
     o, n, b = PAKETLAR[i]
     tid = await B.tolov_qosh(user["id"], i, o + b, n, rasm_fid or "")
-    xabarlar, fid = await tolov_adminga(s, tid, user, i, rasm_yol, rasm_fid)
+    xabarlar, fid = await tolov_adminga(s, tid, user, i, rasm_yol, rasm_fid, uzat)
     if not xabarlar:
         await B.tolov_hal(tid, "rad")
         return None
@@ -1711,6 +1733,7 @@ async def api_olmos(request):
         return web.json_response({"ok": False})
     tl = await B.tolovlar(user["id"], 5)
     return web.json_response({"ok": True, "balans": await B.balans(user["id"]), "admin": admin(user["id"]),
+                              "bepul": await B.bepul(user["id"]),
                               "narx": NARX, "paketlar": paketlar_json(), "karta": karta_chiroyli(), "egasi": KARTA_EGASI,
                               "tolovlar": [{"id": t["id"], "olmos": t["olmos"], "narx": t.get("narx"), "holat": t["holat"]} for t in tl]})
 
@@ -1774,9 +1797,13 @@ async def tolov_tugma(s, cq):
                         text=f"Bu to'lov allaqachon hal qilingan: {(t or {}).get('holat', '?')}")
     await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="✅ Qabul qilindi" if holat == "qabul" else "❌ Rad etildi")
     belgi = (f"\n\n✅ QABUL QILINDI — {t['olmos']} olmos berildi" if holat == "qabul" else "\n\n❌ QABUL QILINMADI")
-    for a, mid in ((t.get("xabarlar") or {}).get("admin") or {}).items():
-        await tg(s, "editMessageCaption", chat_id=int(a), message_id=int(mid),
-                 caption=((msg.get("caption") or f"💎 To'lov #{tid}").split("\n\nChekni")[0] + belgi)[:1024])
+    asl = (msg.get("caption") or msg.get("text") or f"💎 To'lov #{tid}").split("\n\nChekni")[0] + belgi
+    for a, x in ((t.get("xabarlar") or {}).get("admin") or {}).items():
+        mid, tur = (x if isinstance(x, list) else [x, "p"])
+        if tur == "t":
+            await tg(s, "editMessageText", chat_id=int(a), message_id=int(mid), text=asl[:4096])
+        else:
+            await tg(s, "editMessageCaption", chat_id=int(a), message_id=int(mid), caption=asl[:1024])
     matn = qabul_matn(t["olmos"], b) if holat == "qabul" else RAD_MATN
     u = (t.get("xabarlar") or {}).get("user")
     tugma = {"inline_keyboard": [[{"text": "🎬 Montajchini ochish", "web_app": {"url": URL + "/"}}]]} if holat == "qabul" else \
@@ -1799,7 +1826,8 @@ async def olmos_menyu(s, chat, uid):
 async def hisob_xabar(s, chat, uid):
     b = await B.balans(uid)
     await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
-             text=f"💎 Hisobingizda: <b>{b} olmos</b>\n\n🎙 Audio montaj — {NARX['audio']} olmos\n🎬 Video montaj — {NARX['video']} olmos"
+             text=f"💎 Hisobingizda: <b>{b} olmos</b>\n🎁 Bepul: {(q := await B.bepul(uid))['audio']} ta audio · {q['video']} ta video montaj\n\n"
+                  f"🎙 Audio montaj — {NARX['audio']} olmos\n🎬 Video montaj — {NARX['video']} olmos"
                   + ("\n👑 Bot egasi uchun montaj bepul." if admin(uid) else ""),
              reply_markup={"inline_keyboard": [[{"text": "💎 Olmos sotib olish", "callback_data": "ol"}]]})
 
@@ -1825,14 +1853,8 @@ async def chek_keldi(s, chat, msg):
     fid = (max(msg["photo"], key=lambda p: p.get("file_size", 0))["file_id"] if msg.get("photo")
            else msg["document"]["file_id"])
     kut = await tg(s, "sendMessage", chat_id=chat, text=KUTISH_MATN, reply_to_message_id=msg["message_id"])
-    if msg.get("photo"):
-        tid = await tolov_yarat(s, msg["from"], i, rasm_fid=fid)
-    else:       # rasm hujjat bo'lib kelsa — yuklab olib, rasm qilib yuboramiz
-        papka = tempfile.mkdtemp(prefix="tl_")
-        try:
-            tid = await tolov_yarat(s, msg["from"], i, rasm_yol=await tg_yukla(s, fid, papka, "chek"))
-        finally:
-            shutil.rmtree(papka, ignore_errors=True)
+    tid = await tolov_yarat(s, msg["from"], i, rasm_fid=fid if msg.get("photo") else None,
+                            uzat=(chat, msg["message_id"]))
     if not tid:
         await tg(s, "editMessageText", chat_id=chat, message_id=kut["result"]["message_id"],
                  text="❌ Chekni yuborib bo'lmadi. Qaytadan urinib ko'ring.")
