@@ -1065,7 +1065,9 @@ function musOchir(k) {
   musChiz(); musSon();
 }
 function musSon() {
-  const nf = umumiy.fonlar.length, nq = umumiy.qoshiqlar.length;   // musiqalarni faqat bot egasi qo'shadi
+  // botning umumiy musiqalari (bot egasi qo'shgan) + foydalanuvchining o'z profilidagilari
+  const nf = umumiy.fonlar.length + kutubxona.filter(x => x.t === 'fon').length,
+        nq = umumiy.qoshiqlar.length + kutubxona.filter(x => x.t === 'qoshiq').length;
   $('#n-fon').textContent = nf; $('#n-qoshiq').textContent = nq;
   $('#p-mus').textContent = `${nf} ta fon musiqa · ${nq} ta qo'shiq`;
   return [nf, nq];
@@ -1108,17 +1110,19 @@ function musQator(x, bot) {
   return d;
 }
 function musChiz() {
-  musSon();
+  musSon(); kayfiyatAniqla();
   const fon = musTab === 'fon', ad = umumiy.admin;
-  $('#mus-input').closest('label').style.display = ad ? '' : 'none';      // musiqani faqat bot egasi qo'sha oladi
-  if (ad && !$('#mus-qosh-matn').textContent.startsWith('⏳')) $('#mus-qosh-matn').textContent = fon ? "➕ Fon musiqa qo'shish" : "➕ Qo'shiq qo'shish";
+  $('#mus-input').closest('label').style.display = '';
+  if (!$('#mus-qosh-matn').textContent.startsWith('⏳')) $('#mus-qosh-matn').textContent = fon ? "➕ Fon musiqa qo'shish" : "➕ Qo'shiq qo'shish";
   $('#mus-izoh').innerHTML = ad
-    ? "👑 Bu yerdan yuklang yoki musiqani <b>botga yuboring</b>. Qo'shganingiz hamma foydalanuvchilar uchun bo'ladi."
-    : (fon ? "Montajda shu fon musiqalar ishlatiladi." : "Tabrik oxiriga shu qo'shiqlardan mosi qo'yiladi.");
+    ? "👑 Siz qo'shgan musiqalar hamma foydalanuvchilar uchun bo'ladi (botga yuborib ham qo'shsa bo'ladi)."
+    : (fon ? "Yuklagan fon musiqalaringiz profilingizda saqlanadi va montajda ishlatiladi." : "Yuklagan qo'shiqlaringiz profilingizda saqlanadi — montajda avval o'shalar qo'yiladi.");
   const r = $('#mus-royxat'); r.innerHTML = '';
-  const list = fon ? umumiy.fonlar : umumiy.qoshiqlar;
-  if (!list.length) { r.innerHTML = `<p class="izoh">${umumiyTayyor ? "Hali " + (fon ? 'fon musiqa' : "qo'shiq") + " yo'q" : 'Yuklanmoqda…'}</p>`; return; }
-  list.forEach(x => r.appendChild(musQator(x, true)));
+  const oz = kutubxona.filter(x => x.t === musTab), bot = fon ? umumiy.fonlar : umumiy.qoshiqlar;
+  if (!fon) oz.sort((a, b) => TOIFALAR.findIndex(t => t[0] === a.c) - TOIFALAR.findIndex(t => t[0] === b.c));
+  if (!oz.length && !bot.length) { r.innerHTML = `<p class="izoh">${umumiyTayyor ? "Hali " + (fon ? 'fon musiqa' : "qo'shiq") + " yo'q" : 'Yuklanmoqda…'}</p>`; return; }
+  oz.forEach(x => r.appendChild(musQator(x, false)));
+  bot.forEach(x => r.appendChild(musQator(x, true)));
 }
 $('#mus-input').onchange = () => {
   const inp = $('#mus-input'), fl = [...inp.files]; inp.value = '';
@@ -1862,9 +1866,9 @@ function aiChiz() {
   ovozKorsat();
   if (!joriyIsh) $('#jarayon').style.display = 'none';
   const [nf] = musSon();
-  const kk = umumiy.fonlar.filter(x => x.k === 'kayfiyatli').length;
-  $('#ai-mus').innerHTML = nf === 0 ? (umumiy.admin ? "⚠️ Fon musiqa yo'q — musiqani botga yuborib «🎼 Fon musiqa»ni bosing" : (umumiyTayyor ? "⚠️ Botda hali fon musiqa yo'q" : ''))
-    : `🎼 ${nf} ta fon musiqa ✔` + (umumiy.admin && nf < 3 ? ` · yana ${3 - nf} ta qo'shsangiz har qismga boshqa musiqa qo'yiladi` : umumiy.admin && !kk ? " · tanishuv uchun kayfiyatli musiqa qo'shing" : '');
+  const kk = umumiy.fonlar.filter(x => x.k === 'kayfiyatli').length + kutubxona.filter(x => x.t === 'fon' && x.m === 'kayfiyatli').length;
+  $('#ai-mus').innerHTML = nf === 0 ? "⚠️ Fon musiqa yo'q — <u>Sozlamalar → Fon musiqalar</u> bo'limiga yuklang"
+    : `🎼 ${nf} ta fon musiqa ✔` + (nf < 3 ? ` · yana ${3 - nf} ta qo'shsangiz har qismga boshqa musiqa qo'yiladi` : !kk ? " · tanishuv uchun kayfiyatli musiqa qo'shing" : '');
 }
 $('#ai-mus').onclick = () => { ota.sozlamalar = 'aiMontaj'; ochish('sozlamalar'); };
 
@@ -1999,12 +2003,12 @@ sozChiz();
 $('#ai-boshla').onclick = () => {
   ogoh('aiMontaj', '');
   if (!ovoz && !ovozTg) return ogoh('aiMontaj', "Avval «Audio yuklash» orqali tabrik ovozini yuklang.");
-  const fonlar = [];      // fon musiqalarni server botning bazasidan oladi
-  if (!umumiy.fonlar.length) return ogoh('aiMontaj', (umumiy.admin ? "Hali fon musiqa yo'q. Musiqani botga yuborib «🎼 Fon musiqa sifatida saqlash»ni bosing." : "Botda hali fon musiqa yo'q — bot egasi qo'shgach montaj qilish mumkin bo'ladi."));
+  const fonlar = kutubxona.filter(x => x.t === 'fon').map(x => ({ f: x.f, n: x.n, k: x.m || '' }));   // + server botnikini qo'shadi
+  if (!fonlar.length && !umumiy.fonlar.length) return ogoh('aiMontaj', "Hali fon musiqa yo'q. Sozlamalar → Fon musiqalar bo'limiga kamida 1 ta fon musiqa yuklang.");
   if ((qoshiqRejim === 'tanlash' || qoshiqRejim === 'yuklash') && !tanlanganQoshiq)
     return ogoh('aiMontaj', qoshiqRejim === 'tanlash' ? "Qo'shiqni izlab, ro'yxatdan birini tanlang." : "Qo'shiq havolasini yuklang yoki fayldan tanlang.");
   if (!tg || !tg.initData) return ogoh('aiMontaj', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
-  const qoshiqlar = [];
+  const qoshiqlar = kutubxona.filter(x => x.t === 'qoshiq').map(x => ({ f: x.f, n: x.n, c: x.c || '' }));
   const params = { nom: (ovoz ? ovoz.name : ovozTg.name) || '', fonlar, qoshiqlar, qoshiq_rejim: qoshiqRejim, tanlangan: tanlanganQoshiq,
                    sozlama: { fon: soz.fon, qoshiq_max: +soz.qoshiq_max, tozala: soz.tozala === '1', matn: soz.matn || '', ijrochi: soz.ijrochi || '', muqova: soz.muqova || null } };
   const fd = new FormData();
@@ -2221,7 +2225,7 @@ if (ovozTg) {
   ochish('aiMontaj');
   const boshla = () => {
     aiChiz();
-    if (!umumiy.fonlar.length) return ogoh('aiMontaj', "Botda hali fon musiqa yo'q — bot egasi qo'shgach montaj qilish mumkin bo'ladi.");
+    if (!umumiy.fonlar.length && !kutubxona.some(x => x.t === 'fon')) return ogoh('aiMontaj', "Montaj uchun avval «Fon musiqalar» bo'limiga fon musiqa yuklang, keyin «Montajni boshlash»ni bosing.");
     $('#ai-boshla').click();
   };
   const kut = () => umumiyP.then(boshla);

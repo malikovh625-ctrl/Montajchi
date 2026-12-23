@@ -632,8 +632,6 @@ async def api_musiqa(request):
         fayllar, maydon, user = await formani_oqi(request, papka, max_fayl=20, max_mb=20)
         if not fayllar:
             raise web.HTTPBadRequest(text="Musiqa tanlanmadi.")
-        if not admin(user["id"]):
-            raise web.HTTPForbidden(text="Musiqani faqat bot egasi qo'sha oladi.")
         s, natija = request.app["s"], []
         for path, nom in fayllar:
             m = await M.malumot(path)
@@ -1212,7 +1210,7 @@ async def api_ai_montaj(request):
         except Exception:
             log.exception("Umumiy fonlar")
         if not fonlar:
-            raise web.HTTPBadRequest(text="Botda hali fon musiqa yo'q — bot egasi qo'shgach montaj qilish mumkin bo'ladi.")
+            raise web.HTTPBadRequest(text="Hali fon musiqa yo'q. «Sozlamalar → Fon musiqalar» bo'limiga kamida 1 ta fon musiqa yuklang.")
     except Exception as e:
         shutil.rmtree(papka, ignore_errors=True)
         return xato_javob(e)
