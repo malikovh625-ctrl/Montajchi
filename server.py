@@ -66,8 +66,8 @@ VIDEO_MAX_MB = 512          # tayyor video shundan katta bo'lsa yuborilmaydi
 
 # 💎 Olmoslar: montaj narxi va sotib olish paketlari (olmos, narx so'mda, bonus)
 NARX = {"audio": 2, "video": 3}
-PAKETLAR = [(25, 20000, 0), (50, 40000, 2), (100, 80000, 5), (200, 160000, 12),
-            (500, 400000, 30), (1000, 800000, 65), (2000, 1600000, 150)]
+PAKETLAR = [(20, 25000, 0), (40, 50000, 3), (80, 100000, 10), (160, 200000, 20),
+            (320, 400000, 50), (640, 800000, 100), (1300, 1600000, 250)]
 KARTA_RAQAM = re.sub(r"\D", "", os.environ.get("KARTA_RAQAM", "6262910042299313"))
 KARTA_EGASI = os.environ.get("KARTA_EGASI", "Malikov Husan").strip()
 BOT_TOLOV = {}              # uid -> {"paket": i, "vaqt": t} — botda chek kutilmoqda
@@ -1759,6 +1759,8 @@ async def api_tolov(request):
             assert 0 <= i < len(PAKETLAR)
         except Exception:
             return web.json_response({"ok": False, "xato": "Paketni tanlang."})
+        if maydon.get("narx") and maydon["narx"] != str(PAKETLAR[i][1]):     # ilova eski narx bilan ochiq qolgan
+            return web.json_response({"ok": False, "xato": "Narxlar yangilangan. Ilovani yopib qayta oching va paketni qaytadan tanlang."})
         if not ADMIN_IDS:
             return web.json_response({"ok": False, "xato": "To'lov qabul qilish hali sozlanmagan. Keyinroq urinib ko'ring."})
         import cv2

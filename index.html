@@ -318,7 +318,16 @@
     box-shadow:0 0 16px rgba(90,200,255,.45),inset 0 0 18px rgba(120,200,255,.12),inset 0 1px 0 rgba(255,255,255,.18);
     backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2)}
   body.ichki .tepa h2{text-shadow:0 2px 10px rgba(0,0,0,.45)}
-  body.ichki .orqa{background:rgba(30,40,70,.45);border-color:rgba(255,255,255,.35);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+  /* ← orqaga: shisha doira, kumushrang halqa, qalin oq strelka */
+  .orqa,body.ichki .orqa{position:relative;width:50px;height:50px;flex:none;padding:0;border:none;border-radius:50%;font-size:0;color:transparent;
+    background:linear-gradient(145deg,#dfe8fb 0%,#8ea3d3 26%,#5a72b4 52%,#6f86c2 74%,#e3ebfc 100%);
+    box-shadow:0 5px 12px rgba(5,14,50,.5),0 0 8px rgba(170,195,255,.3);backdrop-filter:none;-webkit-backdrop-filter:none;transition:transform .12s}
+  .orqa::before{content:"";position:absolute;inset:2.5px;border-radius:50%;border:1px solid #2a3c78;
+    background:radial-gradient(circle at 16% 8%,rgba(190,208,245,.5) 0,rgba(150,172,220,.28) 58%,transparent 59%),linear-gradient(160deg,#42548a,#22346f 60%,#1d2f6b);
+    box-shadow:inset 0 0 5px rgba(190,208,250,.55)}
+  .orqa::after{content:"";position:absolute;inset:0;filter:drop-shadow(0 1.5px 1.5px rgba(5,12,45,.6));
+    background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2.9' stroke-linejoin='miter'%3E%3Cpath d='M12.2 2.6 2.8 12l9.4 9.4M3.4 12H22'/%3E%3C/svg%3E") center/25px 25px no-repeat}
+  .orqa:active{transform:scale(.92)}
   body.ichki .izoh,body.ichki .yorliq,body.ichki .ss-lab{color:#d6def5}
   body.ichki .ak-tug button,body.ichki .vk-tug button,body.ichki .ty-tug button,body.ichki .ak-tug .ak-video{
     background:linear-gradient(110deg,#5a5cf0,#a448f2);border:1.5px solid rgba(215,180,255,.75);color:#fff;
@@ -1796,7 +1805,7 @@ $('#t-yubor').onclick = async () => {
   if (!tlFayl || tlPaket == null) return ogoh('tolov', 'Avval chek rasmini yuklang.');
   if (!tg || !tg.initData) return ogoh('tolov', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
   const b = $('#t-yubor'); b.disabled = true; b.textContent = '📤 Yuborilmoqda…';
-  const fd = new FormData(); fd.append('initData', tg.initData); fd.append('paket', tlPaket);
+  const fd = new FormData(); fd.append('initData', tg.initData); fd.append('paket', tlPaket); fd.append('narx', OLM.paketlar[tlPaket].narx);
   fd.append('chek', await rasmKichrayt(tlFayl), 'chek.jpg');
   fetch('/api/tolov', { method: 'POST', body: fd }).then(r => r.json()).then(d => {
     if (!d.ok) { b.disabled = false; b.textContent = '📤 Yuborish'; return ogoh('tolov', '❌ ' + (d.xato || 'Yuborilmadi')); }
