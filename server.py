@@ -51,6 +51,7 @@ SALOM = ("🎬 <b>Montajchi</b> — audio va videolarni tez montaj qiluvchi bot!
          "Boshlash uchun pastdagi <b>Montajchi</b> tugmasini bosing 👇")
 
 VIDEO_MAX_MB = 512          # tayyor video shundan katta bo'lsa yuborilmaydi
+VIDEO_MAX_DAQ = 40          # video uchun audio uzunligi chegarasi (daqiqa) — undan uzunini server ulgurmaydi
 
 # 🎞 Bot orqali video montaj uchun rasm yig'ish: uid -> {"faol": bool, "rasmlar": [file_id], "vaqt": t}
 BOT_RASM = {}
@@ -1234,6 +1235,38 @@ async def api_slaydshou(request):
         return xato_javob(e)
 
     s, nisbat = request.app["s"], p.get("nisbat", "9:16")
+    # ✅ Tayyorlashdan OLDIN tekshiruv: audio, uzunlik, video hajmi (512 MB). Muammo bo'lsa — ish ochilmaydi.
+    siqish = bool(p.get("siqish"))
+    v_kbps = None
+    try:
+        a0 = audio or await tg_yukla(s, audio_tg, papka, "audio_tg")
+        ma = await M.malumot(a0)
+    except Exception:
+        shutil.rmtree(papka, ignore_errors=True)
+        return web.json_response({"ok": False, "xato": "Audioni ochib bo'lmadi. Boshqa audio tanlang."})
+    A = ma.get("dur") or 0
+    rad = None
+    if not ma.get("audio"):
+        rad = "Tanlangan faylda ovoz yo'q. Boshqa audio tanlang."
+    elif A < 3:
+        rad = "Audio juda qisqa (kamida 3 soniya bo'lsin)."
+    elif A > VIDEO_MAX_DAQ * 60:
+        rad = f"Audio {M.vaqt_yoz(A)} — juda uzun. Video uchun audio {VIDEO_MAX_DAQ} daqiqadan oshmasligi kerak."
+    if rad:
+        shutil.rmtree(papka, ignore_errors=True)
+        return web.json_response({"ok": False, "xato": rad})
+    tx = M.video_taxmin(len(tartib), A)
+    if siqish:
+        v_kbps = M.siqish_bitreyt(A, VIDEO_MAX_MB - 12)
+        if not v_kbps:
+            shutil.rmtree(papka, ignore_errors=True)
+            return web.json_response({"ok": False, "xato": "Audio juda uzun — siqilgan holatda ham video 512 MB ga sig'maydi."})
+    elif tx["yuqori"] > VIDEO_MAX_MB:
+        shutil.rmtree(papka, ignore_errors=True)
+        return web.json_response({"ok": False, "kod": "katta", "taxmin": round(tx["yuqori"]),
+                                  "xato": f"Video ~{round(tx['yuqori'])} MB bo'ladi — {VIDEO_MAX_MB} MB dan katta bo'lmasligi kerak."})
+    elif tx["eng_katta"] > VIDEO_MAX_MB:
+        v_kbps = M.siqish_bitreyt(A, VIDEO_MAX_MB - 12)   # kafolat: hech qachon 512 MB dan oshmaydi
     uslub, mavzu = p.get("uslub", "kartochka"), p.get("mavzu", "tasodifiy")
 
     def jarayon(foiz, matn=""):
@@ -1242,7 +1275,7 @@ async def api_slaydshou(request):
 
     async def ish_fn():
         jarayon(3)
-        a = audio or await tg_yukla(s, audio_tg, papka, "audio_tg")
+        a = a0
         yollar, mb_rasm = [], []
         for i, x in enumerate(tartib):
             if "y" in x:
@@ -1267,11 +1300,11 @@ async def api_slaydshou(request):
             else:
                 mavzu_ = mavzu
             out, info = await M.kartochkali_slaydshou(rasmlar_, a, papka, nisbat, mavzu_,
-                                                      jarayon=lambda p: jarayon(12 + p * 86))
+                                                      jarayon=lambda p: jarayon(12 + p * 86), v_kbps=v_kbps)
             qosh = info.get("mavzu", "")
         out = nomli_nusxa(out, p.get("nom") or "Tabrik video")
         return out, "video", (f"🎬 Slaydshou video tayyor!\n🖼 {len(rasmlar_)} ta rasm · {info['slayd']} ta slayd · "
-                              f"⏱ {M.vaqt_yoz(info['dur'])} · {nisbat} · {qosh}")
+                              f"⏱ {M.vaqt_yoz(info['dur'])} · {nisbat} · {qosh}" + ("\n🗜 Siqilgan holatda (512 MB gacha)" if siqish else ""))
 
     kalit = takror_kalit(user["id"], "ss" + (maydon.get("params") or ""), ([audio] if audio else []) + rasmlar)
     eski_ish = takror_bormi(kalit)

@@ -544,7 +544,25 @@ async def hajmga_moslash(kirish, papka, A, max_mb=46):
     return out
 
 
-async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="oltin", max_mb=46, fps=24, jarayon=None):
+def video_taxmin(n_rasm, A):
+    """Video hajmini oldindan hisoblash (MB): taxminiy oraliq va eng yomon holat (bitreyt chegarasida)."""
+    tartib, D = slayd_jadval(n_rasm, A, 0.45, d_min=2.6, d_max=7.5, max_slot=150)
+    n = len(tartib)
+    aud = 160 if A <= 240 else (128 if A <= 480 else 96)
+    kbps = min(2800, 160 + 53 * n / (A / 60)) + aud
+    mb = A * kbps / 8 / 1024
+    return {"slayd": n, "D": D, "past": mb * 0.75, "yuqori": mb * 1.3,
+            "eng_katta": A * (2800 + aud) / 8 / 1024 * 1.03, "aud": aud}
+
+
+def siqish_bitreyt(A, max_mb=500):
+    """Video max_mb dan oshmasligi uchun video bitreyti (kbps); juda uzun audioda None."""
+    aud = 160 if A <= 240 else (128 if A <= 480 else 96)
+    v = int(max_mb * 8 * 1024 / max(A, 1) * 0.96 - aud)
+    return min(2800, v) if v >= 250 else None
+
+
+async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="oltin", max_mb=46, fps=24, jarayon=None, v_kbps=None):
     """Namunadagidek: animatsion fon + uchib kiruvchi ramkali rasmlar + yaltiroq zarralar."""
     import animatsiya as AN
     if not rasmlar:
@@ -560,7 +578,7 @@ async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="olt
     tartib, D = slayd_jadval(len(rasmlar), A, O, d_min=2.6, d_max=7.5, max_slot=150)
     if len(tartib) == 1:
         D = A
-    v_kbps = 2800                      # to'liq sifat; Telegram uchun kichik nusxani server alohida tayyorlaydi
+    v_kbps = v_kbps or 2800            # to'liq sifat (siqilgan holatda — 512 MB ga sig'adigan bitreyt)
     out = os.path.join(papka, "slaydshou.mp4")
     try:
         await asyncio.to_thread(AN.render, rasmlar, audio, out, A, W, H, mavzu, fps, v_kbps, FFMPEG, tartib, D, O, jarayon)
