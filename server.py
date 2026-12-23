@@ -57,10 +57,10 @@ log = logging.getLogger("montajchi")
 NAVBAT = asyncio.Semaphore(1)    # bepul serverda bir vaqtda bitta ish
 kutayotganlar = 0
 
-SALOM = ("🎬 <b>Montajchi</b> — audio va videolarni tez montaj qiluvchi bot!\n\n"
-         "✂️ Videoni qirqish\n🎵 Videodan MP3 ajratish\n🎶 Videoga musiqa qo'shish\n"
-         "📐 Siqish va format (9:16, 1:1, 16:9)\n🎧 Audio montaj\n🎞 Rasmlardan video montaj\n\n"
-         "Boshlash uchun pastdagi <b>Montajchi</b> tugmasini bosing 👇")
+SALOM = ("🎬 <b>Montajchi botga xush kelibsiz!</b>\n\n"
+         "Audio va videolaringizni tez, oson va sifatli montaj qiling! 🚀 Sizga qulay xizmat va ajoyib natijalar tilaymiz. "
+         "Botimizdan mamnuniyat bilan foydalaning! 🎧✨\n\n"
+         "Boshlash uchun pastdagi tugmalardan foydalaning 👇")
 
 VIDEO_MAX_MB = 512          # tayyor video shundan katta bo'lsa yuborilmaydi
 
@@ -1827,8 +1827,7 @@ async def hisob_xabar(s, chat, uid):
     b = await B.balans(uid)
     await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
              text=f"💎 Hisobingizda: <b>{b} olmos</b>\n🎁 Bepul: {(q := await B.bepul(uid))['audio']} ta audio · {q['video']} ta video montaj\n\n"
-                  f"🎙 Audio montaj — {NARX['audio']} olmos\n🎬 Video montaj — {NARX['video']} olmos"
-                  + ("\n👑 Bot egasi uchun montaj bepul." if admin(uid) else ""),
+                  f"🎙 Audio montaj — {NARX['audio']} olmos\n🎬 Video montaj — {NARX['video']} olmos",
              reply_markup={"inline_keyboard": [[{"text": "💎 Olmos sotib olish", "callback_data": "ol"}]]})
 
 
