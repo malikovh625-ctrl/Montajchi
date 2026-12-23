@@ -401,6 +401,10 @@
   .sh-tug .sh-matnga{grid-column:1/-1;background:linear-gradient(110deg,rgba(255,120,180,.55),rgba(180,90,255,.55))}
   .sh-tug .sh-och{background:rgba(255,80,110,.2);border-color:rgba(255,120,140,.55)}
   .sh-f-tug{display:grid;grid-template-columns:1fr 2fr;gap:10px;margin-top:12px}.sh-f-tug button{margin:0}
+  .ss-taxmin{margin-top:12px;padding:10px 12px;border-radius:14px;font-size:14px;line-height:1.45;color:#dff3ff;
+    background:rgba(79,200,255,.12);border:1.3px solid rgba(120,210,255,.55)}
+  .ss-taxmin small{color:#bcd6ea;font-size:12.5px}
+  .ss-taxmin.kop{color:#ffd6d6;background:rgba(255,80,100,.16);border-color:rgba(255,120,140,.7)}
   .ss-chegara{margin-top:12px;padding:10px 12px;border-radius:14px;font-size:13.5px;line-height:1.4;color:#ffe9c2;
     background:rgba(255,170,60,.14);border:1.3px solid rgba(255,190,110,.6)}
 </style>
@@ -739,6 +743,7 @@
     <label class="ss-qosh"><input type="file" accept="image/*" multiple id="ss-rasm-input"><span class="ss-qosh-i">＋</span><span>Galereyadan rasm qo'shish<small>Bir nechtasini birdan tanlash mumkin</small></span></label>
     <div class="ss-botdan">🤖<span>Rasmlarni botga ham yuborishingiz mumkin: <b>🎞 Video montaj</b> tugmasi → rasmlar → <b>/yuborildi</b></span></div>
     <div class="rasmlar" id="ss-rasmlar"></div>
+    <div class="ss-taxmin" id="ss-taxmin" style="display:none"></div>
   </div>
   <div class="yashirin" style="display:none">
     <div class="chips" data-nom="uslub"><button data-v="kartochka" class="tan">k</button></div>
@@ -1530,6 +1535,54 @@ $('#sh-f-saqla').onclick = () => {
 };
 shToifaChiz();
 
+
+// 📏 Video hajmini oldindan taxmin qilish: audio uzunligi + rasmlar soni (server bilan bir xil hisob)
+let ssDurKesh = {};
+function ssSlaydlar(nr, A) {
+  const O = 0.45, dmin = 2.6, dmax = 7.5, mx = 150;
+  let n = nr, D = (A + (n - 1) * O) / n;
+  if (D > dmax) n = Math.min(mx, Math.max(n, Math.floor((A - O) / (dmax - O)) + 1));
+  else if (D < dmin) n = Math.max(1, Math.min(mx, Math.floor((A - O) / (dmin - O)) + 1));
+  n = Math.min(n, mx); return { n, D: (A + (n - 1) * O) / n };
+}
+function ssAudioSek() {
+  if (ssAudio) {
+    const m = String(ssAudio.dur || '').match(/^(\d+):(\d{2})$/); if (m) return +m[1] * 60 + +m[2];
+    return ssDurKesh['t' + ssAudio.f];
+  }
+  if (ssAudioFayl) return ssDurKesh['l' + ssAudioFayl.name + ssAudioFayl.size];
+  return null;
+}
+function ssDurOl() {      // uzunlik ma'lum bo'lmasa — audio faylning faqat sarlavhasini o'qiymiz
+  let kalit, url;
+  if (ssAudio && !/^\d+:\d{2}$/.test(String(ssAudio.dur || ''))) { kalit = 't' + ssAudio.f; url = eshitUrl(ssAudio.f, ssAudio.s); }
+  else if (ssAudioFayl) { kalit = 'l' + ssAudioFayl.name + ssAudioFayl.size; url = URL.createObjectURL(ssAudioFayl); }
+  if (!kalit || kalit in ssDurKesh) return;
+  ssDurKesh[kalit] = null;
+  const a = new Audio(); a.preload = 'metadata';
+  a.onloadedmetadata = () => { if (isFinite(a.duration)) { ssDurKesh[kalit] = a.duration; ssTaxminChiz(); } };
+  a.src = url;
+}
+function ssTaxminHisob() {
+  const A = ssAudioSek(); if (!A || !ssRasmlar.length) return null;
+  const { n, D } = ssSlaydlar(ssRasmlar.length, A);
+  const kbps = Math.min(2800, 160 + 53 * (n / (A / 60))) + (A <= 240 ? 160 : A <= 480 ? 128 : 96);
+  const mb = A * kbps / 8 / 1024;
+  return { A, n, D, past: mb * 0.75, yuqori: mb * 1.3 };
+}
+function ssTaxminChiz() {
+  const el = $('#ss-taxmin'); if (!el) return;
+  if (!ssRasmlar.length || !(ssAudio || ssAudioFayl)) { el.style.display = 'none'; return; }
+  ssDurOl();
+  const t = ssTaxminHisob(); el.style.display = 'block';
+  if (!t) { el.className = 'ss-taxmin'; el.innerHTML = '📏 Video hajmi hisoblanmoqda…'; return; }
+  const v = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
+  const kop = t.yuqori > 512;
+  el.className = 'ss-taxmin' + (kop ? ' kop' : '');
+  el.innerHTML = `📏 Taxminiy video hajmi: <b>~${Math.max(1, Math.round(t.past))}–${Math.round(t.yuqori)} MB</b><br>` +
+    `<small>⏱ ${v(t.A)} · 🖼 ${t.n} ta slayd${t.n < ssRasmlar.length ? ` (${ssRasmlar.length} ta rasmdan)` : t.n > ssRasmlar.length ? ' (rasmlar takrorlanadi)' : ''} · har biri ~${t.D.toFixed(1)} s</small>` +
+    (kop ? '<br>⚠️ 512 MB dan oshadi — qisqaroq audio tanlang' : '');
+}
 ssRasmTikla();
 if (qpBosh.get('ekran') === 'slaydshou') setTimeout(() => { ota.slaydshou = 'videoMenyu'; ochish('slaydshou'); ssChiz(); }, 50);
 function ssChiz() {
@@ -1564,6 +1617,7 @@ function ssChiz() {
   // rasmlar
   $('#ss-son').textContent = ssRasmlar.length ? ssRasmlar.length + ' ta rasm' : "Hali rasm yo'q";
   $('#ss-rasm-tozala').style.display = ssRasmlar.length ? 'flex' : 'none';
+  if (typeof ssTaxminChiz === 'function') ssTaxminChiz();
   const r = $('#ss-rasmlar'); r.innerHTML = '';
   ssRasmlar.forEach((x, i) => {
     const d = document.createElement('div');
@@ -1649,9 +1703,8 @@ $('#ss-boshla').onclick = async () => {
   // ⚠️ 512 MB chegara: yuklanadigan fayllar va videoning taxminiy hajmi
   const MB = 1048576, yuk = (ssAudioFayl ? ssAudioFayl.size : 0) + ssRasmlar.reduce((a, x) => a + (x.f ? x.f.size : 0), 0);
   if (yuk > 512 * MB) return ogoh('slaydshou', `⚠️ Yuklanadigan fayllar ${Math.round(yuk / MB)} MB — 512 MB dan oshmasligi kerak. Rasm yoki audioni kamaytiring.`);
-  const dm = String((ssAudio && ssAudio.dur) || '').match(/^(\d+):(\d{2})$/);
-  const sek = dm ? +dm[1] * 60 + +dm[2] : 0, taxmin = sek * (2800 + 160) / 8 / 1024;
-  if (taxmin > 512) return ogoh('slaydshou', `⚠️ Bu audio bilan video ~${Math.round(taxmin)} MB bo'ladi — 512 MB dan oshgani uchun yuborilmaydi. Qisqaroq audio tanlang.`);
+  const tx = ssTaxminHisob();
+  if (tx && tx.yuqori > 512) return ogoh('slaydshou', `⚠️ Video ~${Math.round(tx.yuqori)} MB bo'ladi — 512 MB dan oshgani uchun yuborilmaydi. Qisqaroq audio tanlang.`);
   ssIsh = 'yuklanmoqda'; ssJr(0, false); $('#ss-jarayon').scrollIntoView({ behavior: 'smooth', block: 'center' });
   const fd = new FormData();
   fd.append('initData', tg.initData);
