@@ -913,12 +913,44 @@ Answer JSON only:
   "tabrik": {{"satr": <line number where part 2 starts>, "boshi": "<first 3-5 words of part 2, copied from the transcript>"}} or null,
   "sherlar": [{{"satr": <line number where the poem starts>, "boshi": "<first 3-5 words, copied from the transcript>",
               "oxirgi_satr": <last line number>, "qofiya": ["<rhyming words>"]}}],
-  "kimga": "<id>", "izoh": "<very short Uzbek description of the whole greeting>"}}
+  "kimdan": "<id>", "kimga": "<id>", "ishonch": "yuqori" | "past", "dalil": "<short: the words that prove it>",
+  "izoh": "<very short Uzbek description of the whole greeting>"}}
 "sherlar" lists every poem in order, or [] if there is none.
-"kimga" is the person being congratulated (not the presenter and not the sender). Pick exactly one id:
- tugilgan (general birthday), ona (mother), dada (father), dost (friend), amma (aunt), amaki (uncle),
- ayol (wife, said by husband), erkak (husband, said by wife), ogil (son), qiz (daughter), farzand (child, only if son/daughter is unclear),
- aka (elder brother), uka (younger brother), opa (elder sister), singil (younger sister)."""
+""" + "@KIM@"
+
+KIM_QOIDA = """"kimdan" = who SENDS the greeting, "kimga" = who IS CONGRATULATED (never the presenter). "ishonch" is "past" if you had to guess.
+How to decide:
+ - A sender named with -si/-i is the relative OF THE CONGRATULATED PERSON: "onasi tomonidan", "oyisi nomidan", "dadasidan",
+   "ota-onasi nomidan" -> the parent congratulates their CHILD: kimga is ogil or qiz, NOT ona or dada.
+   "o'g'li / qizi / farzandlari nomidan" -> a parent is congratulated: ona or dada. "rafiqasi / ayoli nomidan" -> erkak.
+   "eri / turmush o'rtog'i nomidan" to a woman -> ayol. "singlisi / ukasi nomidan" -> opa or aka. "opasi / akasi nomidan" -> singil or uka.
+   "jiyani nomidan" -> amma or amaki.
+ - Direct address in the greeting and in the poem is the strongest evidence: "onajonim" -> ona, "o'g'lim" -> ogil, "qizim" -> qiz,
+   "opajon" -> opa. But "onang", "otang", "dadang" in the text are the SENDERS speaking about themselves to their child.
+ - Child but the words "o'g'lim" / "qizim" are absent: decide son or daughter from the name (Dilshod, Jasur, Husan are male; Dildora,
+   Madina, Yulduz are female; endings -bek, -jon + male name / -xon, -oy, -gul, -niso, -a), from "yigit", "kuyov", "mard", "botir", "polvon"
+   (male) or "kelin", "malika", "oppoq qiz", "gulim", "go'zal" (female), and from the poem.
+Ids for "kimga": ona (mother), dada (father), ogil (son), qiz (daughter), farzand (child, only when son/daughter truly cannot be determined),
+ aka (elder brother), uka (younger brother), opa (elder sister), singil (younger sister), ayol (wife, said by husband), erkak (husband, said by wife),
+ amma (paternal or maternal aunt), amaki (paternal or maternal uncle), dost (friend),
+ tugilgan (anyone else: grandparent, colleague, teacher, in-law, niece, several different people, or unknown).
+Ids for "kimdan": ona, dada, ota_ona, farzand, er, xotin, aka, opa, uka, singil, jiyan, dost, boshqa."""
+PROMPT = PROMPT.replace("@KIM@", KIM_QOIDA)
+
+KIM_PROMPT = """Listen to this Uzbek greeting and read its transcript (automatic, may contain mistakes; trust what you hear).
+Your only task: determine precisely WHO congratulates WHOM. A song for the right person will be chosen from your answer.
+Think step by step: (1) what the presenter says in the introduction about sender and receiver; (2) names and their gender;
+(3) every form of address in the greeting; (4) the poem, line by line: whose voice it is and to whom it speaks.
+Then combine all four; if they disagree, prefer the direct forms of address and the poem over a single unclear word.
+
+Transcript:
+{matn}
+
+""" + KIM_QOIDA + """
+{oldingi}
+Answer JSON only:
+{{"boshlovchi": "<what the introduction shows>", "murojaat": ["<forms of address found>"], "sher": "<what the poem shows>",
+  "kimdan": "<id>", "kimga": "<id>", "ishonch": "yuqori" | "past", "dalil": "<short: the decisive words>"}}"""
 
 BOLAK_PROMPT = """These are {n} consecutive fragments of ONE recorded Uzbek greeting, each preceded by its number.
 Write down exactly what is said in each fragment in Uzbek Latin script. Do not translate, summarise or move words between fragments.
@@ -946,15 +978,48 @@ KIMGA_SOZLAR = {   # (lotin/kirill, normallashtirilgan) murojaat so'zlari -> toi
 }
 
 
+# kim tabriklayotgani -> kim tabriklanayotgani bo'lishi mumkin
+KIMDAN_KIMGA = {"ona": ("ogil", "qiz", "farzand"), "dada": ("ogil", "qiz", "farzand"), "ota_ona": ("ogil", "qiz", "farzand"),
+                "farzand": ("ona", "dada"), "er": ("ayol",), "xotin": ("erkak",), "aka": ("uka", "singil"), "opa": ("uka", "singil"),
+                "uka": ("aka", "opa"), "singil": ("aka", "opa"), "jiyan": ("amma", "amaki"), "dost": ("dost",)}
+KIMDAN_NOMI = {"ona": "onasi", "dada": "dadasi", "ota_ona": "ota-onasi", "farzand": "farzandi", "er": "eri", "xotin": "rafiqasi", "aka": "akasi",
+               "opa": "opasi", "uka": "ukasi", "singil": "singlisi", "jiyan": "jiyani", "dost": "do'sti"}
+KIMDAN_SOZ = {"ota_ona": "ota onasi|onasi va (da|o)|otasi va on|dadasi va on", "ona": "onasi|onajonisi|oyisi|ayasi|mamasi|volidasi",
+              "dada": "dadasi|otasi|adasi|padari|papasi", "farzand": "farzandlari|farzandi|bolalari|ogli|ogillari|qizi|qizlari",
+              "xotin": "rafiqasi|ayoli|xotini", "er": "eri|turmush ortogi", "aka": "akasi|akalari", "opa": "opasi|opalari",
+              "uka": "ukasi|ukalari", "singil": "singlisi|singillari", "jiyan": "jiyani|jiyanlari", "dost": "dosti|dostlari|dugonasi|dugonalari"}
+
+
+def kimdan_sozdan(matn):
+    """«onasi tomonidan», «farzandlari nomidan» kabi gaplardan tabriklovchini topadi."""
+    m = " " + B.normal(matn) + " "
+    for kim, q in KIMDAN_SOZ.items():
+        if re.search(rf" ({q})[a-z]*( [a-z]+){{0,3}} (nomidan|tomonidan)", m):
+            return kim
+    return ""
+
+
+def kim_ziddiyat(j):
+    """AI javobi shubhalimi: noaniq, ishonchi past yoki «onasidan -> onaga» kabi mantiqsiz."""
+    kimga, kimdan = (str(j.get(x, "")).strip().lower() for x in ("kimga", "kimdan"))
+    return (kimga not in B.TOIFALAR or kimga in ("farzand", "boshqa") or str(j.get("ishonch", "")).lower() != "yuqori"
+            or (kimdan in KIMDAN_KIMGA and kimga not in KIMDAN_KIMGA[kimdan] and kimga != "tugilgan"))
+
+
 def kimga_sozdan(matn):
-    """Matndagi murojaat so'zlarini sanab, eng ko'p uchragan toifani qaytaradi (bo'lmasa '')."""
+    """AI bo'lmaganda: murojaat so'zlari va tabriklovchiga qarab toifa (bo'lmasa '')."""
+    mumkin = KIMDAN_KIMGA.get(kimdan_sozdan(matn))
     m = " " + B.normal(matn) + " "
     hisob = {}
     for toifa, sozlar in KIMGA_SOZLAR.items():
+        if mumkin and toifa not in mumkin:
+            continue
         for sz in sozlar:
             n = m.count(" " + B.normal(sz) + " ")
             if n:
                 hisob[toifa] = hisob.get(toifa, 0) + n * (1 if toifa == "tugilgan" else 2)
+    if mumkin and not hisob:
+        return "farzand" if "farzand" in mumkin else mumkin[0] if len(mumkin) == 1 else ""
     return max(hisob, key=hisob.get) if hisob else ""
 
 
@@ -1218,10 +1283,26 @@ def gemini_chegara_fn(s):
             qismlar.append({"tur": "sher", "bosh": M.almashish(pcm, sozlar[sher - 1][2], sozlar[sher][1])})
         log.info("AI (%s) qismlar=%s topshirish=%r sherlar=%s", model or "qoida", [(q["tur"], round(q["bosh"], 2)) for q in qismlar],
                  (j or {}).get("topshirish"), (j or {}).get("sherlar"))
-        kimga = str((j or {}).get("kimga", "")).strip().lower()
-        if kimga not in B.TOIFALAR or kimga in ("tugilgan", "boshqa"):
-            kimga = kimga_sozdan(" ".join(x[0] for x in sozlar)) or (kimga if kimga in B.TOIFALAR else "")
-        return {"qismlar": qismlar, "izoh": str((j or {}).get("izoh", ""))[:300], "toifa": kimga}
+        # --- kimdan va kimga: qo'shiq toifasi shunga qarab tanlanadi ---
+        jk = j or {}
+        if kim_ziddiyat(jk):
+            holat(33, "Tabrik kimga atalgani aniqlanmoqda")
+            oldingi = f"A first quick look gave kimdan={jk.get('kimdan')}, kimga={jk.get('kimga')}; it is doubtful, verify it." if j else ""
+            j2, _ = await gemini_json(s, TAHLIL_MODELLAR, [{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+                                                           {"text": KIM_PROMPT.format(matn=matn, oldingi=oldingi)}])
+            if j2 and str(j2.get("kimga", "")).strip().lower() in B.TOIFALAR:
+                jk = j2
+            elif jk.get("kimdan") in KIMDAN_KIMGA and jk.get("kimga") not in KIMDAN_KIMGA[jk["kimdan"]]:
+                jk = {}                            # ikkinchi tahlil bo'lmadi, birinchisi esa mantiqsiz — so'zlarga qaraymiz
+        kimga, kimdan = (str(jk.get(x, "")).strip().lower() for x in ("kimga", "kimdan"))
+        if kimga not in B.TOIFALAR or kimga == "boshqa":
+            toliq = " ".join(x[0] for x in sozlar)
+            kimga, kimdan = kimga_sozdan(toliq), kimdan_sozdan(toliq)
+        log.info("Kimdan=%s kimga=%s ishonch=%s dalil=%s", kimdan or "-", kimga or "-", jk.get("ishonch"), str(jk.get("dalil", ""))[:200])
+        izoh = str((j or {}).get("izoh", ""))[:300]
+        if kimdan in KIMDAN_NOMI:
+            izoh = (izoh + "\n" if izoh else "") + "Tabriklovchi: " + KIMDAN_NOMI[kimdan]
+        return {"qismlar": qismlar, "izoh": izoh, "toifa": kimga}
     return fn
 
 
@@ -1551,7 +1632,7 @@ async def api_ai_montaj(request):
         return web.json_response({"ok": True, "navbat": 0, "ish": eski_ish})
 
     async def qoshiq_fn(toifa):
-        """AI aniqlagan toifaga mos qo'shiq: umumiy baza -> «Tug'ilgan kun» -> foydalanuvchi qo'shiqlari -> Jamendo."""
+        """AI aniqlagan toifadagi qo'shiq; u yerda bo'lmasa — «Tug'ilgan kun»; u ham bo'sh bo'lsa — toifasiz qo'shiq yoki Jamendo."""
         if rejim == "yoq":
             return None, ""
         if rejim in ("tanlash", "yuklash"):
@@ -1559,28 +1640,30 @@ async def api_ai_montaj(request):
                 return await jamendo_yukla(s, jamendo_ochir(tanlangan["j"]), papka)
             return await tg_yukla(s, tanlangan["f"], papka, "qoshiq"), tanlangan.get("nom") or "Tanlangan qo'shiq"
         # Tartib: har bir toifa uchun avval foydalanuvchining o'z qo'shiqlari, keyin umumiy baza.
-        # Toifa: AI aniqlagani -> topilmasa «Tug'ilgan kun» -> oxirida istalgan qo'shiq.
-        royxat = []
-        for t in ([toifa] if toifa else []) + (["farzand"] if toifa in ("ogil", "qiz") else []) + ([] if toifa == "tugilgan" else ["tugilgan"]):
+        # Boshqa odamga atalgan qo'shiq (masalan, o'g'ilga «Ona uchun») hech qachon qo'yilmaydi.
+        royxat, bolim = [], ""
+        for t in ([toifa] if toifa else []) + ([] if toifa == "tugilgan" else ["tugilgan"]):
             ozim = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar if x.get("c") == t]
             if ozim:
                 random.shuffle(ozim)
-                royxat = ozim
+                royxat, bolim = ozim, t
                 break
             try:
                 royxat = await B.toifadan(t, 1)
             except Exception:
                 log.exception("Baza")
             if royxat:
+                bolim = t
                 break
-        if not royxat and qoshiqlar:
-            royxat = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar]
+        if not royxat:
+            royxat = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar if x.get("c") in (None, "", "boshqa")]
             random.shuffle(royxat)
-        log.info("Avto qo'shiq: toifa=%s, tanlandi=%s", toifa or "-", (royxat[0].get("nom") if royxat else "yo'q"))
+        log.info("Avto qo'shiq: toifa=%s, bo'lim=%s, tanlandi=%s", toifa or "-", bolim or "-", (royxat[0].get("nom") if royxat else "yo'q"))
         if royxat:
             x = royxat[0]
             nom = " — ".join(y for y in (x.get("ijrochi"), x.get("nom")) if y) or "Qo'shiq"
-            return await tg_yukla(s, x["f"], papka, "qoshiq"), nom
+            bn = dict((k, t) for t, k in TOIFA_TUGMALAR).get(bolim)
+            return await tg_yukla(s, x["f"], papka, "qoshiq"), nom + (f" («{bn}» bo'limidan)" if bn else "")
         return await jamendo_qoshiq(s, papka)
 
     def jarayon(foiz, matn):
