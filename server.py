@@ -472,9 +472,9 @@ async def api_bot_rasmlar(request):
     return web.json_response({"ok": True, "rasmlar": [{"f": f, "s": imzo(f)} for f in rasmlar]})
 
 
-TOIFA_TUGMALAR = [("🎂 Tug'ilgan kun", "tugilgan"), ("🌷 Ona", "ona"), ("👨 Dada", "dada"), ("🤝 Do'st", "dost"),
-                  ("👩 Amma, xola", "amma"), ("🧔 Amaki, tog'a", "amaki"), ("💐 Turmush o'rtoq (ayol)", "ayol"),
-                  ("🤵 Turmush o'rtoq (erkak)", "erkak"), ("👶 Farzand", "farzand"), ("🧑 Aka", "aka"), ("👦 Uka", "uka")]
+TOIFA_TUGMALAR = [("Tug'ilgan kun", "tugilgan"), ("Ona", "ona"), ("Dada", "dada"), ("Do'st", "dost"),
+                  ("Amma, xola", "amma"), ("Amaki, tog'a", "amaki"), ("Turmush o'rtoq (ayol)", "ayol"),
+                  ("Turmush o'rtoq (erkak)", "erkak"), ("Farzand", "farzand"), ("Aka", "aka"), ("Uka", "uka")]
 
 
 async def tugma_bosildi(s, cq):
