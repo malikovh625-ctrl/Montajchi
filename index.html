@@ -933,7 +933,7 @@
 
   <p class="izoh" id="ai-mus" style="margin:-4px 0 12px"></p>
   <div class="ogoh"></div>
-  <button class="asosiy pulsar" id="ai-boshla">🤖 Montajni boshlash · 💎 2</button>
+  <button class="asosiy pulsar" id="ai-boshla">🤖 Montajni boshlash</button>
 
   <div class="karta jr" id="jarayon" style="display:none">
     <div class="ekv"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
@@ -1097,7 +1097,7 @@ function ochish(id) {
   document.body.classList.toggle('ichki', id !== 'bosh');
   if (id === 'slaydshou' && typeof botRasmlariniOl === 'function') botRasmlariniOl();
   if (id === 'sherlar' && typeof shToifaChiz === 'function') shToifaChiz();
-  if ((id === 'profil' || id === 'olmos') && typeof olmosYukla === 'function') olmosYukla();
+  if (['profil', 'olmos', 'aiMontaj', 'slaydshou'].includes(id) && typeof olmosYukla === 'function') olmosYukla();
   if (id === 'olmos') { const kut = (OLM.tolovlar || []).find(t => t.holat === 'kutilmoqda'); $('#o-kut').onclick = kut ? () => { ochish('tolov'); tolovKutish(kut.id); $('#t-paket').innerHTML = `<span class="olm-p-i">💎</span><div><b>${kut.olmos} olmos</b><small>To'lov #${kut.id}</small></div>`; } : null; }
   joriy = id; window.scrollTo(0, 0);
   if (id === 'profil') profilChiz();
@@ -2112,7 +2112,7 @@ function olmosChiz() {
   const bp = OLM.bepul || { audio: 0, video: 0 };
   $('#p-bepul').style.display = OLM.bepul && (bp.audio || bp.video) ? 'block' : 'none';
   $('#p-bepul').innerHTML = `🎁 Bepul bonus: <b>${bp.audio}</b> ta audio · <b>${bp.video}</b> ta video montaj`;
-  $('#ai-boshla').textContent = '🤖 Montajni boshlash · ' + (bp.audio ? '🎁 Bepul' : '💎 ' + OLM.narx.audio);
+  $('#ai-boshla').textContent = '🤖 Montajni boshlash' + (bp.audio ? '' : ' · 💎 ' + OLM.narx.audio);
   if (!$('#ss-boshla').disabled) $('#ss-boshla').textContent = ssTugmaStd();
   const j = $('#o-paketlar'); if (!j) return; j.innerHTML = '';
   (OLM.paketlar.length ? OLM.paketlar : []).forEach((p, i) => {
@@ -2639,9 +2639,12 @@ $('#ai-boshla').onclick = () => {
       tarix.unshift({ a: 'aiMontaj', t: 'audio', n: nom.slice(0, 28), v: Date.now() }); saqla();
       tyQosh({ i: d.ish, a: 'aiMontaj', n: nom.slice(0, 40), v: Date.now(), h: 'kut', sk });
       boshlangan = kalit;
+      if (d.balans != null) OLM.balans = d.balans;
+      olmosYukla();                                     // bepul montajlar soni ham yangilansin
       joriyIsh = d.ish; jrKorsat(8, d.navbat > 0 ? `Navbatda ${d.navbat} ta ish bor…` : 'Montaj boshlandi'); jarayonKuzat();
       tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
-    } else { $('#jarayon').style.display = 'none'; ogoh('aiMontaj', '❌ ' + (d.xato || "Server javob bermadi. Qayta urinib ko'ring.")); }
+    } else if (d.kod === 'olmos') { $('#jarayon').style.display = 'none'; OLM.balans = d.balans; olmosYukla(); olmosYetmadi('audio'); }
+    else { $('#jarayon').style.display = 'none'; ogoh('aiMontaj', '❌ ' + (d.xato || "Server javob bermadi. Qayta urinib ko'ring.")); }
   };
   x.onerror = () => { $('#ai-boshla').disabled = false; $('#jarayon').style.display = 'none'; ogoh('aiMontaj', "❌ Internet aloqasi uzildi. Qayta urinib ko'ring."); };
   x.send(fd);
