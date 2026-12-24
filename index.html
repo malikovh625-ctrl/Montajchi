@@ -1738,11 +1738,27 @@ tyYukla();
 
 // ---------- Qo'shiq toifalari ----------
 const TOIFALAR = [
-  ['tugilgan', '🎂', "Tug'ilgan kun"], ['ona', '🌷', 'Ona uchun'], ['dada', '👨', 'Dada uchun'],
-  ['dost', '🤝', "Do'stlar uchun"], ['amma', '👩', 'Amma, xola uchun'], ['amaki', '🧔', "Amaki, tog'a uchun"],
-  ['ayol', '💐', "Turmush o'rtog'im (ayol)"], ['erkak', '🤵', "Turmush o'rtog'im (erkak)"],
-  ['ogil', '👦', "O'g'lim uchun"], ['qiz', '👧', 'Qizim uchun'], ['aka', '🧑', 'Akam uchun'], ['uka', '👦', 'Ukam uchun'],
-  ['opa', '👩', 'Opam uchun'], ['singil', '🌸', 'Singlim uchun']];
+  ['tugilgan', '🎂', "Tug'ilgan kun"],
+  ['ona_ogil', '🌷', "Ona uchun (o'g'li tomonidan)"],
+  ['ona_qiz', '🌷', "Ona uchun (qizi tomonidan)"],
+  ['dada_ogil', '👨', "Dada uchun (o'g'li tomonidan)"],
+  ['dada_qiz', '👨', "Dada uchun (qizi tomonidan)"],
+  ['ogil', '👦', "O'g'lim uchun"],
+  ['qiz', '👧', "Qizim uchun"],
+  ['aka_singil', '🧑', "Aka uchun (singlisi tomonidan)"],
+  ['aka_uka', '🧑', "Aka uchun (ukasi tomonidan)"],
+  ['opa_uka', '👩', "Opa uchun (ukasi tomonidan)"],
+  ['opa_singil', '👩', "Opa uchun (singlisi tomonidan)"],
+  ['uka_aka', '👦', "Uka uchun (akasi tomonidan)"],
+  ['uka_opa', '👦', "Uka uchun (opasi tomonidan)"],
+  ['singil_aka', '🌸', "Singil uchun (akasi tomonidan)"],
+  ['singil_opa', '🌸', "Singil uchun (opasi tomonidan)"],
+  ['amma', '👩', "Amma uchun"],
+  ['xola', '👩', "Xola uchun"],
+  ['amaki', '🧔', "Amaki, tog'a uchun"],
+  ['ayol', '💐', "Turmush o'rtog'im (ayol)"],
+  ['erkak', '🤵', "Turmush o'rtog'im (erkak)"],
+  ['dost', '🤝', "Do'stlar uchun"]];
 const toifaOl = id => TOIFALAR.find(t => t[0] === id);
 let tanlanganToifa = '';
 try { tanlanganToifa = localStorage.getItem('mj_toifa') || ''; } catch (e) {}

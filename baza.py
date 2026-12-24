@@ -13,8 +13,11 @@ import time
 log = logging.getLogger("montajchi.baza")
 DB_URL = os.environ.get("DATABASE_URL", "").strip()
 JSON_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qoshiqlar.json")
-TOIFALAR = ["tugilgan", "ona", "dada", "dost", "amma", "amaki", "ayol", "erkak", "ogil", "qiz", "aka", "uka", "opa", "singil",
-            "farzand", "boshqa"]   # farzand — eski toifa (o'g'il/qizga ajratilmagan qo'shiqlar)
+# «ona_ogil» — onaga, o'g'li tomonidan (kimga_kimdan)
+TOIFALAR = ["tugilgan", "ona_ogil", "ona_qiz", "dada_ogil", "dada_qiz", "ogil", "qiz", "aka_singil", "aka_uka", "opa_uka", "opa_singil",
+            "uka_aka", "uka_opa", "singil_aka", "singil_opa", "amma", "xola", "amaki", "ayol", "erkak", "dost",
+            "ona", "dada", "aka", "opa", "uka", "singil", "farzand",      # eski toifalar: kim tomonidan ekani ajratilmagan qo'shiqlar
+            "boshqa"]
 
 _pool = None
 _json = None

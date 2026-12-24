@@ -366,14 +366,26 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         j(12, "Ovozdagi pauzalar aniqlanmoqda")
         chegaralar, turlar = list(oddiy_chegaralar(dur, await pauzalar(ovoz))), ["tanishuv", "tabrik", "tilak"]
 
+    # nutq haqiqatda tugaydigan lahza (yozuv oxiridagi jimlik hisobga olinmaydi)
+    tugash = dur
+    try:
+        tugash = min(dur, bolaklar(await pcm_oqi(ovoz))[-1][1])
+        soz_oxiri = float((t or {}).get("nutq_oxiri") or 0)
+        if soz_oxiri and tugash - soz_oxiri > 1.5:      # so'zdan ancha keyingi tovush — shovqin yoki tugma ovozi
+            tugash = min(dur, soz_oxiri + 0.2)
+    except Exception:
+        log.exception("Nutq oxiri")
+
     q_nom = ""
     if callable(qoshiq):
         j(38, "Mos qo'shiq tanlanmoqda")
         qoshiq, q_nom = await qoshiq(toifa)
 
-    # Namuna: ovozdan oldin ~5 s faqat musiqa, oxirgi so'zdan so'ng qo'shiq darhol boshlanadi
+    # Ovozdan oldin ~5 s faqat musiqa; qo'shiq esa tabrik tugashidan 1.5 s oldin ovoz ustiga kiradi
     L, TAIL, X = 5.0, 1.2, 1.4            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)
-    oxir = dur + L + TAIL
+    USTIDAN = 1.5                          # qo'shiq oxirgi so'zlardan shuncha soniya oldin, ovoz ustiga kiradi
+    q_bosh = L + max(1.0, tugash - USTIDAN)
+    oxir = (L + tugash + 0.4) if qoshiq else dur + L + TAIL
     nuqtalar = [0.0] + [c + L for c in chegaralar] + [oxir]
     qismlar = [(nuqtalar[i], nuqtalar[i + 1]) for i in range(len(nuqtalar) - 1)]
     N = len(qismlar)
@@ -416,11 +428,11 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         oxirgi = i == N - 1
         bosh = a
         uzun = (b + (0 if oxirgi else X)) - bosh
-        fo = 2.5 if oxirgi else X
+        fo = (min(uzun, oxir - q_bosh) if qoshiq else 2.5) if oxirgi else X     # qo'shiq kirganda fon so'nadi
         fg.append(f"[{i + 1}:a]{fmt},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,"
                   f"atrim=0:{uzun:.3f},asetpts=PTS-STARTPTS,"
                   f"afade=t=in:st=0:d={0.8 if i else 1.5}:curve=qsin,"
-                  f"afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo}:curve=qsin,"
+                  f"afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo:.3f}:curve=qsin,"
                   f"adelay={int(bosh * 1000)}:all=1,asetpts=N/SR/TB[m{i}]")
     # Musiqa balandligi: namunadagidek butun davomida bir tekis (ovozdan ~15 dB past)
     G = SOZ_FON.get(soz.get("fon"), SOZ_FON["orta"])
@@ -428,13 +440,16 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     fg.append(f"[ov1][fond]amix=inputs=2:duration=longest:normalize=0,atrim=0:{oxir:.3f}[nutq]")
     if qoshiq:
         fg.append(f"[{N + 1}:a]{fmt},loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100,atrim=0:{q_dur:.3f},"
-                  f"asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, q_dur - 3):.3f}:d=3[qo]")
-        fg.append("[nutq][qo]acrossfade=d=1.2:c1=qsin:c2=qsin,alimiter=limit=0.95[out]")
+                  f"asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, q_dur - 3):.3f}:d=3,"
+                  # oxirgi so'zlar eshitilib turishi uchun qo'shiq pastroq kirib, ovoz tugagach to'liq kuchiga chiqadi
+                  f"volume='if(lt(t,{USTIDAN}),0.4,min(1,0.4+(t-{USTIDAN})*0.75))':eval=frame,"
+                  f"adelay={int(q_bosh * 1000)}:all=1,asetpts=N/SR/TB[qo]")
+        fg.append("[nutq][qo]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[out]")
     else:
         fg.append("[nutq]alimiter=limit=0.95[out]")
     out = os.path.join(papka, "tabrik_montaj.mp3")
     args += ["-filter_complex", ";".join(fg), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "192k", out]
-    jami = oxir + (q_dur - 1.2 if qoshiq else 0)
+    jami = q_bosh + q_dur if qoshiq else oxir
     j(50, "Musiqalar ovozga qo'shilmoqda")
     kod, err = await ishga_jarayon(args, jami, lambda p: j(50 + int(p * 45), "Musiqalar ovozga qo'shilmoqda"))
     if kod != 0 or not os.path.exists(out):
