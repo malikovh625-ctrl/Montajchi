@@ -476,6 +476,7 @@ async def api_bot_rasmlar(request):
     return web.json_response({"ok": True, "rasmlar": [{"f": f, "s": imzo(f)} for f in rasmlar]})
 
 
+TAYYOR_MATN = "🎵 Tabrik montaji tayyor!\n\nTayyorladi:\n@Montaj_qiluvchi_bot"       # tayyor audio montaj ostidagi yozuv
 TOIFA_TUGMALAR = [("Tug'ilgan kun", "tugilgan"),
                   ("Onaga — o'g'lidan", "ona_ogil"),
                   ("Onaga — qizidan", "ona_qiz"),
@@ -1779,16 +1780,18 @@ async def api_ai_montaj(request):
         q_path, q_nom = info["qoshiq"], info.get("q_nom")
         v = M.vaqt_yoz
         kim = KIMGA_NOMI.get((info.get("toifa") or "").split("_")[0], "")
-        caption = "🤖 Tabrik montaji tayyor!" + (f" · {kim}" if kim else "") + "\n\n"
+        hisobot = "Montaj tafsiloti" + (f" · {kim}" if kim else "") + "\n\n"
         if bosh_yol:
-            caption += f"🎬 Boshida: {str(bosh_m.get('n') or 'musiqa')[:60]}\n"
+            hisobot += f"🎬 Boshida: {str(bosh_m.get('n') or 'musiqa')[:60]}\n"
         for k, q in enumerate(info["qismlar"]):
             mus = tanlov[q["mus"]].get("n", "Musiqa") if q["mus"] < len(tanlov) else "Musiqa"
-            caption += f"{k + 1}. {QISM_NOMI.get(q['tur'], q['tur'])}  {v(q['bosh'])}–{v(q['oxir'])} · 🎵 {mus}\n"
-        caption += f"🎤 Oxirida qo'shiq: {q_nom}\n" if q_path else ""
-        caption += ("\n🧠 " + info["izoh"]) if info["usul"] == "ai" and info["izoh"] else \
+            hisobot += f"{k + 1}. {QISM_NOMI.get(q['tur'], q['tur'])}  {v(q['bosh'])}–{v(q['oxir'])} · 🎵 {mus}\n"
+        hisobot += f"🎤 Oxirida qo'shiq: {q_nom}\n" if q_path else ""
+        hisobot += ("\n🧠 " + info["izoh"]) if info["usul"] == "ai" and info["izoh"] else \
                    {"ai": "", "xato": "\n⚠️ Sun'iy intellekt hozir javob bermadi, shuning uchun butun tabrikka bitta musiqa qo'yildi"}.get(
                        info["usul"], "\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi")
+        log.info("%s", hisobot)                # qismlar va qo'shiq tafsiloti faqat Render logida
+        caption = TAYYOR_MATN
         nom = p.get("nom") or (fayllar[0][1] if fayllar else "") or "Tabrik montaj"
         bz = bezak_sozlama(sozlama)
         out, bz_tg = await bezak_qoll(s, out, papka, nom, bz)
