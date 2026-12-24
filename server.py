@@ -474,7 +474,8 @@ async def api_bot_rasmlar(request):
 
 TOIFA_TUGMALAR = [("Tug'ilgan kun", "tugilgan"), ("Ona", "ona"), ("Dada", "dada"), ("Do'st", "dost"),
                   ("Amma, xola", "amma"), ("Amaki, tog'a", "amaki"), ("Turmush o'rtoq (ayol)", "ayol"),
-                  ("Turmush o'rtoq (erkak)", "erkak"), ("Farzand", "farzand"), ("Aka", "aka"), ("Uka", "uka")]
+                  ("Turmush o'rtoq (erkak)", "erkak"), ("O'g'il", "ogil"), ("Qiz", "qiz"),
+                  ("Aka", "aka"), ("Uka", "uka"), ("Opa", "opa"), ("Singil", "singil")]
 
 
 async def tugma_bosildi(s, cq):
@@ -897,7 +898,8 @@ Rules:
 Also list EVERY moment where "Assalomu alaykum" ("Assalomu aleykum", "Ассалому алайкум", "Assalom") is spoken (start second).
 Also decide WHOM the greeting is addressed to. Pick exactly one id:
  tugilgan (general birthday), ona (mother), dada (father), dost (friend), amma (aunt), amaki (uncle),
- ayol (wife, said by husband), erkak (husband, said by wife), farzand (child), aka (elder brother), uka (younger brother).
+ ayol (wife, said by husband), erkak (husband, said by wife), ogil (son), qiz (daughter), farzand (child, only if son/daughter is unclear),
+ aka (elder brother), uka (younger brother), opa (elder sister), singil (younger sister).
 Answer with JSON only:
 {{"qismlar": [{{"tur": "<id>", "bosh": "<start time MM:SS>", "boshi": "<the first 4-6 words of this part, exactly as spoken>",
                 "izoh": "<2-5 Uzbek words about this part>"}}, ...],
@@ -910,9 +912,13 @@ KIMGA_SOZLAR = {   # (lotin/kirill, normallashtirilgan) murojaat so'zlari -> toi
     "ona": ["onajon", "onaxon", "onamga", "onam", "onaginam", "oyijon", "oyi", "ayajon", "aya", "mamajon", "mama",
             "volidam", "volida", "onajonim", "onagina"],
     "dada": ["dadajon", "dadam", "dadamga", "otajon", "otam", "otamga", "padarim", "papajon", "papa", "dadagina"],
-    "farzand": ["qizim", "qizimga", "o g lim", "oglim", "o'g'lim", "bolam", "bolajonim", "farzandim", "jigarim"],
+    "ogil": ["o g lim", "o'g'lim", "o'g'limga", "o'g'limni", "o'g'limning", "o'g'iljon", "o'g'lonim"],
+    "qiz": ["qizim", "qizimga", "qizimni", "qizimning", "qizalog'im", "qizginam"],
+    "farzand": ["bolam", "bolajonim", "farzandim", "jigarim"],
     "aka": ["akajon", "akam", "akamga", "akaxon", "akajonim"],
-    "uka": ["ukajon", "ukam", "ukamga", "ukaxon", "ukajonim", "singlim", "singiljon"],
+    "uka": ["ukajon", "ukam", "ukamga", "ukaxon", "ukajonim"],
+    "opa": ["opajon", "opam", "opamga", "opaxon", "opajonim", "opaginam"],
+    "singil": ["singlim", "singlimga", "singiljon", "singiljonim", "singlijonim"],
     "dost": ["do stim", "dostim", "do'stim", "jo ram", "joram", "dugonam", "dugonajon", "o rtog im", "ortogim"],
     "amma": ["ammajon", "ammam", "xolajon", "xolam", "xolaginam"],
     "amaki": ["amakijon", "amakim", "tog ajon", "togajon", "tog am", "togam"],
@@ -1403,7 +1409,7 @@ async def api_ai_montaj(request):
         # Tartib: har bir toifa uchun avval foydalanuvchining o'z qo'shiqlari, keyin umumiy baza.
         # Toifa: AI aniqlagani -> topilmasa «Tug'ilgan kun» -> oxirida istalgan qo'shiq.
         royxat = []
-        for t in ([toifa] if toifa else []) + ([] if toifa == "tugilgan" else ["tugilgan"]):
+        for t in ([toifa] if toifa else []) + (["farzand"] if toifa in ("ogil", "qiz") else []) + ([] if toifa == "tugilgan" else ["tugilgan"]):
             ozim = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar if x.get("c") == t]
             if ozim:
                 random.shuffle(ozim)
@@ -1453,6 +1459,7 @@ async def api_ai_montaj(request):
         v = M.vaqt_yoz
         kim = {"tugilgan": "🎂 Tug'ilgan kun", "ona": "🌷 Onaga", "dada": "👨 Dadaga", "dost": "🤝 Do'stga", "amma": "👩 Amma/xolaga",
                "amaki": "🧔 Amaki/tog'aga", "ayol": "💐 Turmush o'rtog'iga", "erkak": "🤵 Turmush o'rtog'iga", "farzand": "👶 Farzandga",
+               "ogil": "O'g'ilga", "qiz": "Qizga", "opa": "Opaga", "singil": "Singilga",
                "aka": "🧑 Akaga", "uka": "👦 Ukaga"}.get(info.get("toifa"), "")
         caption = "🤖 Tabrik montaji tayyor!" + (f" · {kim}" if kim else "") + "\n\n"
         if bosh_yol:
