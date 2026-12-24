@@ -43,7 +43,11 @@ API = f"https://api.telegram.org/bot{TOKEN}"
 MAX_MB = 50                      # bitta faylning eng katta hajmi
 TG_MAX = 49 * 1024 * 1024        # Telegram bot 50 MB gacha yubora oladi
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
+# Tabrikni tahlil qiladigan modellar: eng kuchlisidan boshlab, javob bermasa — keyingisi
+TAHLIL_MODELLAR = list(dict.fromkeys(x.strip() for x in (os.environ.get("GEMINI_TAHLIL", "gemini-4-argon") + ",gemini-3.8-flash,gemini-3.6-flash,"
+                                                        + GEMINI_MODEL).split(",") if x.strip()))
+NUTQ_MODEL = os.environ.get("GEMINI_NUTQ", "gemini-3.5-transcribe").strip()     # ovoz -> matn (har bir so'z vaqti bilan)
 JAMENDO_ID = os.environ.get("JAMENDO_CLIENT_ID", "").strip()
 TG_YUKLASH_MAX = 20 * 1024 * 1024
 # 50 MB dan katta tayyor fayllar shu yerda saqlanadi (Render Disk ulansa — SAQLASH_PAPKA=/var/data)
@@ -878,34 +882,48 @@ async def tg_yukla(s, file_id, papka, nom):
 
 
 # ---------------- AI: nutqni tushunib 3 qismga ajratish ----------------
-PROMPT = """You are a professional audio editor for spoken greetings (usually in Uzbek).
-Listen carefully to the WORDS and the INTONATION of the whole recording and split it into its real parts,
-so that a different background music can start at the beginning of each part.
-Part types (use these ids):
- - tanishuv : salom-alik and introduction (who is speaking, the occasion). Usually at the very beginning.
- - tabrik   : the congratulation words themselves. Very often it STARTS with "Assalomu alaykum" (again) after the
-              introduction, e.g. "Assalomu alaykum, aziz onajonim...".
- - sher     : a POEM (she'r) — rhymed lines, rhythmic recitation, often a different tone. EVERY separate poem is its own part.
- - tilak    : wishes / prayers ("tilayman", "Alloh...", "omin") that are not a poem.
- - xulosa   : closing words at the very end ("yana bir bor tabriklayman...").
-Rules:
- - Give the time (MM:SS) where the FIRST WORD of each part starts. The first part starts at 00:00.
- - The "tabrik" part that comes after the introduction MUST start exactly at its "Assalomu alaykum".
- - A part must be at least 12 seconds long; do not split in the middle of a sentence.
- - Prefer starting a part right after one of the detected pauses:
-{pauzalar}
- - Total duration: {dur:.1f} s.
-Also list EVERY moment where "Assalomu alaykum" ("Assalomu aleykum", "Ассалому алайкум", "Assalom") is spoken (start second).
-Also decide WHOM the greeting is addressed to. Pick exactly one id:
+# 1) ovoz -> matn: har bir so'z o'z vaqti bilan;  2) eng kuchli model matnni o'qib, ovozni tinglab qismlarni topadi;
+# 3) vaqt AI'ning taxminidan emas, topilgan SO'Zning o'zidan olinadi — musiqa gap o'rtasida almashmaydi.
+PROMPT = """You are an expert editor of recorded Uzbek greetings (tabriknoma). You get the recording and its transcript.
+Transcript lines are numbered: [line number] (start time) text. A new line usually means a pause in speech.
+The transcript is automatic and may contain mistakes: listen to the audio and trust what you HEAR (words, intonation, rhythm).
+
+The recording has up to three parts, always in this order:
+1) TANISHUV (introduction): the presenter greets, says who he is, for whom / from whom / on what occasion the greeting is.
+   It may itself contain "Assalomu alaykum" and may be long. It lasts until the presenter has completely finished it, including
+   the handover sentence, for example: "boshladik", "tabrikni o'qib eshittiraman", "tabrikni o'qib beraman",
+   "tabrikni eshitamiz", "marhamat, tinglang", "tabrik sizga".
+2) TABRIK (the greeting itself): starts right AFTER the handover sentence, normally with a new "Assalomu alaykum ..." spoken
+   to the person being congratulated. The handover sentence still belongs to part 1.
+   Do not mistake the presenter's own first "Assalomu alaykum" for the beginning of part 2.
+   If the recording has no introduction at all (it begins directly with the greeting to the person), part 2 starts at line 1.
+3) SHER (poem): where the speaker starts RECITING VERSE. How to recognise it:
+   - short lines of similar length (usually 7-11 syllables) in quatrains, spoken with a steady rhythm;
+   - line endings rhyme: 2-4, or 1-2-4, or 1-4, or 1-2 and 3-4, or 1-3 and 2-4 (sounds before a repeated word count too);
+   - at least 4 such lines in a row.
+   Ordinary prose wishes ("sog'-salomat bo'ling, baxtli bo'ling, omon bo'ling") share endings but are NOT a poem.
+   Check the endings of the lines one by one before deciding. The start is the FIRST line of the first quatrain, not a later one.
+   One transcript line may hold two verse lines, or one verse line may be split in two.
+
+Transcript (recording length {dur:.0f} s):
+{matn}
+
+Answer JSON only:
+{{"topshirish": "<the handover sentence as spoken, or empty>",
+  "tabrik": {{"satr": <line number where part 2 starts>, "boshi": "<first 3-5 words of part 2, copied from the transcript>"}} or null,
+  "sherlar": [{{"satr": <line number where the poem starts>, "boshi": "<first 3-5 words, copied from the transcript>",
+              "oxirgi_satr": <last line number>, "qofiya": ["<rhyming words>"]}}],
+  "kimga": "<id>", "izoh": "<very short Uzbek description of the whole greeting>"}}
+"sherlar" lists every poem in order, or [] if there is none.
+"kimga" is the person being congratulated (not the presenter and not the sender). Pick exactly one id:
  tugilgan (general birthday), ona (mother), dada (father), dost (friend), amma (aunt), amaki (uncle),
  ayol (wife, said by husband), erkak (husband, said by wife), ogil (son), qiz (daughter), farzand (child, only if son/daughter is unclear),
- aka (elder brother), uka (younger brother), opa (elder sister), singil (younger sister).
-Answer with JSON only:
-{{"qismlar": [{{"tur": "<id>", "bosh": "<start time MM:SS>", "boshi": "<the first 4-6 words of this part, exactly as spoken>",
-                "izoh": "<2-5 Uzbek words about this part>"}}, ...],
-  "salomlar": ["<MM:SS of each "Assalomu alaykum">", ...],
-  "kimga": "<id>", "matn": "<what the speaker says, transcribed, max 500 characters>",
-  "izoh": "<very short Uzbek description of the whole greeting>"}}"""
+ aka (elder brother), uka (younger brother), opa (elder sister), singil (younger sister)."""
+
+BOLAK_PROMPT = """These are {n} consecutive fragments of ONE recorded Uzbek greeting, each preceded by its number.
+Write down exactly what is said in each fragment in Uzbek Latin script. Do not translate, summarise or move words between fragments.
+If a fragment has no speech, give an empty string.
+Answer JSON only: {{"bolaklar": [{{"n": <number>, "matn": "<text>"}}, ...]}}"""
 
 
 KIMGA_SOZLAR = {   # (lotin/kirill, normallashtirilgan) murojaat so'zlari -> toifa
@@ -943,127 +961,267 @@ def kimga_sozdan(matn):
 QISM_NOMI = {"tanishuv": "👋 Tanishuv", "tabrik": "💐 Tabrik", "sher": "📜 She'r", "tilak": "🤲 Tilaklar", "xulosa": "🎀 Yakun"}
 
 
-def vaqt_oqi(x):
-    """Gemini vaqti: 75.3 | "1:15" | "01:15.5" | "0:01:15" -> soniya (yoki None)."""
-    if x is None:
-        return None
-    if isinstance(x, (int, float)):
-        return float(x)
-    t = str(x).strip().replace(",", ".")
+def gemini_matn(d):
+    """Javobdagi matn (modelning ichki mulohazalarisiz)."""
+    c = (d.get("candidates") or [{}])[0]
+    return "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts") or [] if not p.get("thought"))
+
+
+async def gemini_post(s, model, body, timeout):
+    """Bitta so'rov. Band/limit bo'lsa (429, 5xx) bir marta kutib qayta uriniladi. Xato bo'lsa — None."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    for urinish in range(2):
+        try:
+            async with s.post(url, json=body, headers={"x-goog-api-key": GEMINI_KEY}, timeout=ClientTimeout(total=timeout)) as r:
+                d = await r.json(content_type=None)
+            if isinstance(d, dict) and d.get("candidates"):
+                return d
+            kod = ((d or {}).get("error") or {}).get("code") if isinstance(d, dict) else None
+            log.warning("Gemini %s javob bermadi: %s", model, str(d)[:300])
+            if kod not in (429, 500, 502, 503) or urinish:
+                return None
+            await asyncio.sleep(6)
+        except Exception as e:
+            log.warning("Gemini %s: %s %s", model, type(e).__name__, e)
+            return None
+    return None
+
+
+async def gemini_json(s, modellar, parts, timeout=240, chuqur="high"):
+    """Modellarni kuchlisidan boshlab sinaydi -> (json, model) yoki (None, "")."""
+    for model in modellar:
+        gc = {"responseMimeType": "application/json"}
+        if "2.5" not in model:
+            gc["thinkingConfig"] = {"thinkingLevel": chuqur}
+        d = await gemini_post(s, model, {"contents": [{"parts": parts}], "generationConfig": gc}, timeout)
+        if not d:
+            continue
+        m = gemini_matn(d)
+        try:
+            j = json.loads(m[m.find("{"):m.rfind("}") + 1])
+            if isinstance(j, dict):
+                return j, model
+        except ValueError:
+            log.warning("Gemini %s: JSON emas: %s", model, m[:200])
+    return None, ""
+
+
+def soniya(x, yoq=None):
     try:
-        if ":" in t:
-            q = [float(p) for p in t.split(":")]
-            return q[-1] + q[-2] * 60 + (q[-3] * 3600 if len(q) > 2 else 0)
-        return float(t)
+        return float(str(x).strip().rstrip("s"))
     except ValueError:
+        return yoq
+
+
+async def nutq_sozlar(s, b64, dur):
+    """Ovoz -> [(so'z, boshi, oxiri)] — maxsus nutq modeli har bir so'zning vaqtini beradi."""
+    for tillar in (["uz-UZ"], []):
+        att = {"wordTimestamp": True}
+        if tillar:
+            att["languageCodes"] = tillar
+        d = await gemini_post(s, NUTQ_MODEL, {"contents": [{"parts": [{"inline_data": {"mime_type": "audio/mp3", "data": b64}}]}],
+                                              "generationConfig": {"audioTranscriptionConfig": att}}, max(120, dur))
+        if not d:
+            continue
+        sozlar, oldingi = [], 0.0
+        for c in d["candidates"][:1]:
+            for p in (c.get("content") or {}).get("parts") or []:
+                for w in (p.get("audioTranscription") or {}).get("words") or []:
+                    soz = str(w.get("word", "")).strip()
+                    a = soniya(w.get("startOffset"), oldingi)
+                    o = max(a, soniya(w.get("endOffset"), a))
+                    if not soz or a < oldingi - 1.0 or a > dur + 1:
+                        continue
+                    a = max(a, oldingi); o = max(a, o)
+                    sozlar.append((soz, a, o)); oldingi = o
+        if len(sozlar) >= 4 and sozlar[-1][2] > dur * 0.5:
+            return sozlar
+        log.warning("Nutq modeli: %d ta so'z — yetarli emas", len(sozlar))
+    return []
+
+
+async def bolak_sozlar(s, pcm, dur):
+    """Zaxira: ovoz pauzalardan bo'laklanadi, har bo'lak raqami bilan yuboriladi — vaqt bo'lakning o'zidan ma'lum."""
+    bl = M.bolaklar(pcm)
+    guruhlar, g, uz = [], [], 0.0
+    for i, (a, o) in enumerate(bl):
+        if g and uz + o - a > 80:
+            guruhlar.append(g); g, uz = [], 0.0
+        g.append(i); uz += o - a
+    if g:
+        guruhlar.append(g)
+    modellar = [m for m in TAHLIL_MODELLAR if "flash" in m] or TAHLIL_MODELLAR
+    qulf = asyncio.Semaphore(3)
+
+    async def bir(g):
+        parts = []
+        for i in g:
+            parts += [{"text": f"Fragment {i + 1}:"},
+                      {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, *bl[i])).decode()}}]
+        parts.append({"text": BOLAK_PROMPT.format(n=len(g))})
+        async with qulf:
+            return (await gemini_json(s, modellar, parts, 180, "low"))[0]
+    matnlar = {}
+    for g, j in zip(guruhlar, await asyncio.gather(*(bir(g) for g in guruhlar))):
+        for x in (j or {}).get("bolaklar") or []:
+            if isinstance(x, dict) and isinstance(x.get("n"), int) and x["n"] - 1 in g:
+                matnlar[x["n"] - 1] = str(x.get("matn") or "")
+    if len(matnlar) < len(bl) * 0.6:
+        return []
+    sozlar = []
+    for i, (a, o) in enumerate(bl):
+        w = matnlar.get(i, "").split()
+        jami, yurgan = sum(len(x) + 1 for x in w), 0
+        for x in w:
+            b0 = a + (o - a) * yurgan / jami
+            yurgan += len(x) + 1
+            sozlar.append((x, b0, a + (o - a) * yurgan / jami))
+    return sozlar
+
+
+def satrlarga(sozlar):
+    """So'zlarni pauza va gap tugashi bo'yicha satrlarga ajratadi -> [[so'z raqamlari], ...]"""
+    satr, r = [], []
+    for i, (w, a, o) in enumerate(sozlar):
+        if r:
+            oraliq = a - sozlar[i - 1][2]
+            if oraliq >= 0.3 or len(r) >= 12 or (len(r) >= 3 and sozlar[i - 1][0][-1:] in ".!?;"):
+                satr.append(r); r = []
+        r.append(i)
+    if r:
+        satr.append(r)
+    return satr
+
+
+def soz_top(sozlar, satr, n, boshi):
+    """AI aytgan satr va birinchi so'zlardan aniq so'z raqamini topadi (AI bir-ikki satr adashsa ham)."""
+    import difflib
+    try:
+        n = int(n) - 1
+    except (TypeError, ValueError):
         return None
-
-
-ANIQ_PROMPT = """This is a {uz:.0f}-second fragment of a spoken greeting (usually Uzbek).
-Find the exact moment where the speaker STARTS saying: "{ibora}"
-(it may sound slightly different, e.g. "Assalomu aleykum", "Ассалому алайкум").
-Answer JSON only: {{"topildi": true|false, "t": <seconds from the START OF THIS FRAGMENT, with decimals>}}"""
-
-
-async def gemini_sor(s, b64, matn, timeout=180):
-    body = {"contents": [{"parts": [{"inline_data": {"mime_type": "audio/mp3", "data": b64}}, {"text": matn}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}"
-    async with s.post(url, json=body, timeout=ClientTimeout(total=timeout)) as r:
-        d = await r.json()
-    if "candidates" not in d:
-        log.warning("Gemini javobi: %s", str(d)[:300])
+    if not 0 <= n < len(satr):
         return None
-    m = d["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(m[m.find("{"):m.rfind("}") + 1])
+    kerak = B.normal(boshi).split()[:5]
+    if not kerak:
+        return satr[n][0]
+    eng, ball = satr[n][0], 0.0
+    for k in range(max(0, n - 2), min(len(satr), n + 3)):
+        for i in satr[k]:
+            bor = B.normal(" ".join(x[0] for x in sozlar[i:i + len(kerak)]))
+            q = difflib.SequenceMatcher(None, " ".join(kerak), bor).ratio() - abs(k - n) * 0.04 - (0 if i == satr[k][0] else 0.03)
+            if q > ball:
+                eng, ball = i, q
+    return eng if ball >= 0.6 else satr[n][0]
+
+
+def salommi(sozlar, i):
+    w = B.normal(sozlar[i][0])
+    return w.startswith(("assalom", "asalom", "assalam", "asalam")) or \
+        (w == "salom" and i + 1 < len(sozlar) and B.normal(sozlar[i + 1][0]).startswith(("alayk", "aleyk")))
+
+
+TOPSHIRISH = re.compile(r"boshladi[km]|boshlaymi[zn]|eshit(ami[zn]|ing|tiraman|tiramiz|asiz)|tinglang|tinglaymiz|marhamat|"
+                        r"o ?q(ib|iyman|iymiz)( |$)|uqib")
+
+
+def qoida_tabrik(sozlar):
+    """AI tahlil qila olmasa: «...tabrikni o'qib eshittiraman»dan keyingi yoki ikkinchi «Assalomu alaykum»."""
+    salom = [i for i in range(len(sozlar)) if salommi(sozlar, i)]
+    for i in salom:
+        if i >= 4 and TOPSHIRISH.search(B.normal(" ".join(x[0] for x in sozlar[max(0, i - 12):i]))):
+            return i
+    keyin = [i for i in salom if i >= 8 and sozlar[i][1] - sozlar[0][1] >= 6]
+    return keyin[0] if keyin else None
+
+
+def bogin(t):
+    return sum(ch in "aeiou" for ch in t)
+
+
+def qofiyadosh(a, b):
+    """Ikki satr oxiri ohangdoshmi (kamida 3 harf yoki takror so'zdan oldingi so'zlar)."""
+    a, b = a.split(), b.split()
+    if not a or not b:
+        return False
+    if a[-1] == b[-1]:
+        a, b = a[:-1], b[:-1]
+        if not a or not b:
+            return False
+        return a[-1] != b[-1] and a[-1][-2:] == b[-1][-2:]
+    return len(a[-1]) >= 3 and a[-1][-3:] == b[-1][-3:]
+
+
+def qoida_sher(sozlar, satr, boshidan):
+    """AI tahlil qila olmasa: bo'g'ini teng, 2-4 (yoki 1-2-4, 1-4, 1-2/3-4) satri qofiyadosh ikki to'rtlikni izlaydi."""
+    m = [B.normal(" ".join(sozlar[i][0] for i in r)) for r in satr]
+
+    def tortlik(k):
+        q = m[k:k + 4]
+        if len(q) < 4:
+            return 0
+        bg = [bogin(x) for x in q]
+        if min(bg) < 5 or max(bg) > 17 or max(bg) - min(bg) > 4:
+            return 0
+        return 2 * qofiyadosh(q[1], q[3]) + qofiyadosh(q[0], q[2]) + qofiyadosh(q[0], q[3]) + 2 * (qofiyadosh(q[0], q[1]) and qofiyadosh(q[2], q[3]))
+    for k in range(len(satr)):
+        if satr[k][0] >= boshidan and tortlik(k) and tortlik(k + 4):
+            # to'rtlik chegarasi: yaqin 4 satrdan qofiyasi eng to'liq joylashgani
+            nomzod = [x for x in range(k, min(k + 4, len(satr))) if tortlik(x) and tortlik(x + 4)]
+            return satr[max(nomzod, key=lambda x: (tortlik(x) + tortlik(x + 4), -x))][0]
+    return None
 
 
 def gemini_chegara_fn(s):
     if not GEMINI_KEY:
         return None
 
-    async def aniqla(path, t, ibora, dur, oyna=30.0):
-        """Uzun yozuvda Gemini vaqti 10-20 s adashadi. Shuning uchun t atrofidagi 60 s bo'lakni qayta
-        tinglatib, iboraning aniq boshlanishini topamiz."""
-        bosh = max(0.0, t - oyna)
-        uz = min(dur - bosh, oyna * 2)
-        if uz < 4:
-            return None
-        bolak = f"{path}.{int(t * 10)}.aniq.mp3"
-        await M.ishga(["-ss", f"{bosh:.2f}", "-t", f"{uz:.2f}", "-i", path, "-vn", "-ac", "1", "-ar", "16000",
-                       "-b:a", "48k", bolak], timeout=120)
-        with open(bolak, "rb") as f:
-            b64 = base64.b64encode(f.read()).decode()
-        try:
-            j = await gemini_sor(s, b64, ANIQ_PROMPT.format(uz=uz, ibora=ibora.replace('"', "'")[:120]), timeout=90)
-        except Exception:
-            log.exception("Aniqlash")
-            return None
-        if not j or not j.get("topildi"):
-            return None
-        x = vaqt_oqi(j.get("t"))
-        if x is None or not (0 <= x <= uz):
-            return None
-        return bosh + x
-
-    async def fn(path, dur, pz):
+    async def fn(path, dur, holat=lambda f, m: None):
         kichik = path + ".ai.mp3"
-        await M.ishga(["-i", path, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", kichik], timeout=300)
+        tezlik = 64 if dur < 1200 else 32
+        await M.ishga(["-i", path, "-vn", "-ac", "1", "-ar", "16000", "-b:a", f"{tezlik}k", kichik], timeout=300)
         with open(kichik, "rb") as f:
             b64 = base64.b64encode(f.read()).decode()
-        royxat = "\n".join(f" - {a:.2f}-{b:.2f}" for a, b in pz[:150]) or " (no clear pauses)"
-        j = await gemini_sor(s, b64, PROMPT.format(pauzalar=royxat, dur=dur))
-        if not j:
+        pcm = await M.pcm_oqi(path)
+        holat(16, "Sun'iy intellekt tinglab, so'zga aylantirmoqda")
+        sozlar, usul = await nutq_sozlar(s, b64, dur), NUTQ_MODEL
+        if not sozlar:
+            sozlar, usul = await bolak_sozlar(s, pcm, dur), "bo'laklar"
+        if not sozlar:
+            log.warning("AI ovozni so'zga aylantira olmadi")
             return None
-        kimga = str(j.get("kimga", "")).strip().lower()
-        kimga = kimga if kimga in B.TOIFALAR else ""
-        salomlar = sorted(x for x in (vaqt_oqi(y) for y in (j.get("salomlar") or [])) if x is not None)
-        qismlar = []
-        for q in (j.get("qismlar") or [])[:12]:
-            if not isinstance(q, dict):
-                continue
-            t = vaqt_oqi(q.get("bosh"))
-            if t is None:
-                continue
-            tur = str(q.get("tur", "")).strip().lower()
-            qismlar.append({"tur": tur if tur in QISM_NOMI else "tabrik", "bosh": max(0.0, min(t, dur)),
-                            "boshi": str(q.get("boshi", ""))[:120], "izoh": str(q.get("izoh", ""))[:60]})
-        qismlar.sort(key=lambda q: q["bosh"])
-        # nutq boshlanishi (yozuv boshidagi jimlikdan keyin): undan 6 s keyingi birinchi salom — tabrikning boshi
-        nutq = pz[0][1] if pz and pz[0][0] < 0.3 else 0.0
-        chegara = max(4.0, nutq + 6.0)
-        tabrik_q = next((q for q in qismlar if q["tur"] == "tabrik" and q["bosh"] >= chegara), None)
-        salom = next((x for x in salomlar if x >= chegara), None)
-        if salom is None and tabrik_q and "assalom" in tabrik_q["boshi"].lower().replace("ʻ", "").replace("'", ""):
-            salom = tabrik_q["bosh"]
-        # aniqlashtirish: salom va boshqa chegaralar — har biri o'z 60 s bo'lagida, parallel
-        vazifa = []
-        if salom is not None:
-            vazifa.append(("salom", salom, "Assalomu alaykum"))
-        for k, q in enumerate(qismlar):
-            if q["bosh"] >= chegara and q is not tabrik_q and q["boshi"]:
-                vazifa.append((k, q["bosh"], q["boshi"]))
-        vazifa = vazifa[:7]
-        natija = await asyncio.gather(*(aniqla(kichik, t, ib, dur) for _, t, ib in vazifa), return_exceptions=True)
-        for (kim, t0, _), t1 in zip(vazifa, natija):
-            if isinstance(t1, float) and abs(t1 - t0) <= 35:
-                if kim == "salom":
-                    salom = t1
-                else:
-                    qismlar[kim]["bosh"] = t1
-        if salom is not None:
-            # salomgacha bo'lgan hamma narsa — tanishuv (1-musiqa); salomdan — tabrik (2-musiqa)
-            qolgan = [q for q in qismlar if q["bosh"] >= salom + 12 and q is not tabrik_q]
-            qismlar = [{"tur": "tanishuv", "bosh": 0.0}, {"tur": "tabrik", "bosh": salom}] + qolgan
-        qismlar.sort(key=lambda q: q["bosh"])
-        log.info("AI qismlar=%s salom=%s (birinchi javob: %s)", [(q["tur"], round(q["bosh"], 1)) for q in qismlar],
-                 salom, j.get("salomlar"))
-        soz = kimga_sozdan(str(j.get("matn", "")) + " " + str(j.get("izoh", "")))
-        if soz and soz != kimga:
-            log.info("Kimga: AI=%s, so'zlar=%s -> %s", kimga, soz, soz)
-            kimga = soz
-        return {"qismlar": [{"tur": q["tur"], "bosh": q["bosh"]} for q in qismlar],
-                "izoh": str(j.get("izoh", ""))[:300], "toifa": kimga, "salom": salom}
+        satr = satrlarga(sozlar)
+        matn = "\n".join(f"[{k + 1}] ({sozlar[r[0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in r) for k, r in enumerate(satr))
+        log.info("Matn (%s, %d so'z):\n%s", usul, len(sozlar), matn[:6000])
+        holat(26, "Sun'iy intellekt so'zlarni tahlil qilmoqda")
+        j, model = await gemini_json(s, TAHLIL_MODELLAR, [{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+                                                          {"text": PROMPT.format(matn=matn, dur=dur)}])
+        # --- 2-qism: tabrik ---
+        if j:
+            t = j.get("tabrik") if isinstance(j.get("tabrik"), dict) else None
+            tab = soz_top(sozlar, satr, t.get("satr"), str(t.get("boshi", ""))) if t else None
+            if tab is not None and not salommi(sozlar, tab):
+                # AI topshirish gapini ham tabrikka qo'shib yuborgan bo'lsa — undan keyingi salomga suramiz
+                tab = next((i for i in range(tab + 1, len(sozlar)) if sozlar[i][1] <= sozlar[tab][1] + 15 and salommi(sozlar, i)), tab)
+            sherlar = [soz_top(sozlar, satr, x.get("satr"), str(x.get("boshi", ""))) for x in j.get("sherlar") or [] if isinstance(x, dict)]
+        else:
+            tab = qoida_tabrik(sozlar)
+            sherlar = [qoida_sher(sozlar, satr, tab or 0)]
+        kirish = tab is not None and sozlar[tab][1] - sozlar[0][1] >= 2.5       # tabrikdan oldin tanishuv bormi
+        qismlar = [{"tur": "tanishuv" if kirish or (tab is None and j is None) else "tabrik", "bosh": 0.0}]
+        if kirish:
+            qismlar.append({"tur": "tabrik", "bosh": M.almashish(pcm, sozlar[tab - 1][2], sozlar[tab][1])})
+        # --- 3-qism: birinchi she'rdan oxirigacha ---
+        quyi = sozlar[tab][1] if tab is not None else sozlar[0][1]
+        sher = next((i for i in sorted(x for x in sherlar if x) if sozlar[i][1] >= quyi + 4 and sozlar[i][1] < dur - 5), None)
+        if sher is not None:
+            qismlar.append({"tur": "sher", "bosh": M.almashish(pcm, sozlar[sher - 1][2], sozlar[sher][1])})
+        log.info("AI (%s) qismlar=%s topshirish=%r sherlar=%s", model or "qoida", [(q["tur"], round(q["bosh"], 2)) for q in qismlar],
+                 (j or {}).get("topshirish"), (j or {}).get("sherlar"))
+        kimga = str((j or {}).get("kimga", "")).strip().lower()
+        if kimga not in B.TOIFALAR or kimga in ("tugilgan", "boshqa"):
+            kimga = kimga_sozdan(" ".join(x[0] for x in sozlar)) or (kimga if kimga in B.TOIFALAR else "")
+        return {"qismlar": qismlar, "izoh": str((j or {}).get("izoh", ""))[:300], "toifa": kimga}
     return fn
 
 
@@ -1084,15 +1242,9 @@ async def kayfiyat_aniqla(s, path):
                            "-ar", "16000", "-b:a", "48k", kichik], timeout=120)
             with open(kichik, "rb") as f:
                 b64 = base64.b64encode(f.read()).decode()
-            body = {"contents": [{"parts": [{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
-                                            {"text": KAYFIYAT_PROMPT}]}],
-                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0}}
-            url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-                   f"{GEMINI_MODEL}:generateContent?key={GEMINI_KEY}")
-            async with s.post(url, json=body, timeout=ClientTimeout(total=90)) as r:
-                d = await r.json()
-            matn = d["candidates"][0]["content"]["parts"][0]["text"]
-            k = json.loads(matn[matn.find("{"):matn.rfind("}") + 1]).get("kayfiyat", "")
+            j, _ = await gemini_json(s, list(dict.fromkeys([GEMINI_MODEL, "gemini-3.8-flash", "gemini-3.6-flash"])),
+                                     [{"inline_data": {"mime_type": "audio/mp3", "data": b64}}, {"text": KAYFIYAT_PROMPT}], 90, "low")
+            k = (j or {}).get("kayfiyat", "")
             if k in ("kayfiyatli", "tasirli"):
                 return k
         except Exception:
@@ -1379,7 +1531,7 @@ async def api_ai_montaj(request):
     birinchi = random.choice(kayf or fonlar)
     qolgan = [x for x in tasir if x is not birinchi] or [x for x in fonlar if x is not birinchi] or [birinchi]
     random.shuffle(qolgan)
-    tanlov = [birinchi] + qolgan[:6]          # 1-qism + har bir keyingi qism uchun alohida musiqa (6 tagacha)
+    tanlov = [birinchi] + qolgan[:2]          # tanishuv + tabrik + she'r uchun alohida musiqa
     rejim = p.get("qoshiq_rejim") or ("avto" if p.get("qoshiq", True) else "yoq")
     tanlangan = p.get("tanlangan") if isinstance(p.get("tanlangan"), dict) else None
     # o'z kutubxonasidagi qo'shiq imzosiz keladi — file_id faqat shu botniki bo'lishi mumkin, xavfsiz
@@ -1469,7 +1621,8 @@ async def api_ai_montaj(request):
             caption += f"{k + 1}. {QISM_NOMI.get(q['tur'], q['tur'])}  {v(q['bosh'])}–{v(q['oxir'])} · 🎵 {mus}\n"
         caption += f"🎤 Oxirida qo'shiq: {q_nom}\n" if q_path else ""
         caption += ("\n🧠 " + info["izoh"]) if info["usul"] == "ai" and info["izoh"] else \
-                   ("\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi" if info["usul"] != "ai" else "")
+                   {"ai": "", "xato": "\n⚠️ Sun'iy intellekt hozir javob bermadi, shuning uchun butun tabrikka bitta musiqa qo'yildi"}.get(
+                       info["usul"], "\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi")
         nom = p.get("nom") or (fayllar[0][1] if fayllar else "") or "Tabrik montaj"
         bz = bezak_sozlama(sozlama)
         out, bz_tg = await bezak_qoll(s, out, papka, nom, bz)
@@ -2219,7 +2372,7 @@ def main():
     if not TOKEN:
         raise SystemExit("❗ BOT_TOKEN qo'yilmagan (Render → Environment).")
     log.info("ffmpeg: %s | AI: %s | Jamendo: %s", M.FFMPEG,
-             GEMINI_MODEL if GEMINI_KEY else "yo'q (pauza usuli)", "bor" if JAMENDO_ID else "yo'q")
+             " -> ".join([NUTQ_MODEL] + TAHLIL_MODELLAR) if GEMINI_KEY else "yo'q (pauza usuli)", "bor" if JAMENDO_ID else "yo'q")
     app = web.Application(client_max_size=400 * 1048576)
     app.router.add_get("/", index)
     app.router.add_post("/tg", webhook)

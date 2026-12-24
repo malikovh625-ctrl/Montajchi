@@ -1,5 +1,6 @@
 """ffmpeg bilan montaj amallari (faqat standart kutubxona)."""
 import asyncio
+import logging
 import os
 import re
 import shutil
@@ -13,6 +14,7 @@ def ffmpeg_yoli():
         return shutil.which("ffmpeg") or "ffmpeg"
 
 
+log = logging.getLogger("montajchi")
 FFMPEG = ffmpeg_yoli()
 X264 = ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
 
@@ -243,23 +245,81 @@ def oddiy_chegaralar(dur, pz):
     return t1, t2
 
 
-def pauzaga_yopishtir(t, pz, dur, oldin=False):
-    """AI bergan vaqtni eng yaqin pauzaga suradi (gap o'rtasidan kesilmasin).
-    oldin=True — "Assalomu alaykum" chegarasi: musiqa so'z boshlanishidan biroz OLDIN almashsin."""
-    if not pz:
-        return t
-    if oldin:
-        # "Assalomu alaykum" boshlanishi: so'z boshlanadigan joy — pauzaning OXIRI. AI vaqti ±1-2 s xato bo'lishi mumkin,
-        # shuning uchun t atrofidagi (−3.5…+1.5 s) pauzalardan uzunroq va yaqinrog'ini tanlaymiz.
-        nomzod = [p for p in pz if t - 3.5 <= p[1] <= t + 1.5]
-        if nomzod:
-            eng = max(nomzod, key=lambda p: min(p[1] - p[0], 1.5) - abs(p[1] - t) * 0.45)
-            return max(eng[0], eng[1] - 0.35)  # yangi musiqa so'zdan ~0.35 s oldin kiradi
-        return max(0.0, t - 0.35)
-    eng = min(pz, key=lambda p: abs((p[0] + p[1]) / 2 - t))
-    if abs((eng[0] + eng[1]) / 2 - t) > max(3.0, dur * 0.08):
-        return t
-    return (eng[0] + eng[1]) / 2
+async def pcm_oqi(path):
+    """Ovozni 16 kHz mono raqamlarga aylantiradi (numpy int16)."""
+    import numpy as np
+    xom = path + ".pcm"
+    kod, _ = await ishga(["-i", path, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", xom], timeout=300)
+    if kod != 0:
+        raise MontajXato("Ovozni o'qib bo'lmadi.")
+    x = np.fromfile(xom, dtype=np.int16)
+    os.remove(xom)
+    return x
+
+
+def _kuch(pcm, qadam=320):
+    """Har 20 ms uchun ovoz balandligi (dB)."""
+    import numpy as np
+    n = len(pcm) // qadam
+    return np.array([20 * np.log10(np.sqrt(np.mean(pcm[i * qadam:(i + 1) * qadam].astype(np.float32) ** 2)) + 1) for i in range(n)])
+
+
+def bolaklar(pcm):
+    """Nutqni pauzalardan 1.2-9 soniyalik bo'laklarga ajratadi: [(boshi, oxiri), ...]. Shovqinga o'zi moslashadi."""
+    import numpy as np
+    e = _kuch(pcm)
+    if len(e) < 60:
+        return [(0.0, len(pcm) / 16000)]
+    e = np.convolve(e, np.ones(5) / 5, "same")
+    past, baland = np.percentile(e, 8), np.percentile(e, 90)
+    jim = e < past + (baland - past) * 0.3
+    bl, i, n = [], 0, len(e)
+    while i < n:                                   # nutqli bo'laklar (0.24 s dan qisqa jimlik — bo'lak ichida)
+        if jim[i]:
+            i += 1
+            continue
+        k = o = i
+        while k < n and k - o < 12:
+            if not jim[k]:
+                o = k
+            k += 1
+        bl.append([i, o + 1]); i = k
+    natija = []
+    for a, o in bl:                                # uzun bo'lak — eng sokin joyidan bo'linadi
+        while o - a > 450:
+            c = a + 150 + int(np.argmin(e[a + 150:a + 450]))
+            natija.append([a, c]); a = c
+        natija.append([a, o])
+    birga = []
+    for x in natija:                               # juda qisqasi — oldingisiga
+        if birga and (x[1] - x[0] < 60 or birga[-1][1] - birga[-1][0] < 60) and x[1] - birga[-1][0] <= 450 and x[0] - birga[-1][1] < 40:
+            birga[-1][1] = x[1]
+        else:
+            birga.append(x)
+    return [(max(0, a - 4) * 0.02, min(n, o + 4) * 0.02) for a, o in birga] or [(0.0, n * 0.02)]
+
+
+def wav_bolak(pcm, a, o):
+    import io
+    import wave
+    f = io.BytesIO()
+    with wave.open(f, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(pcm[int(a * 16000):int(o * 16000)].tobytes())
+    return f.getvalue()
+
+
+def almashish(pcm, oldingi_oxiri, soz_boshi):
+    """Musiqa almashadigan aniq lahza: oldingi so'z tugagan, yangi qismning birinchi so'zi hali boshlanmagan joy."""
+    import numpy as np
+    quyi, yuqori = max(oldingi_oxiri - 0.1, soz_boshi - 0.9, 0.0), soz_boshi + 0.1
+    i, k = int(quyi * 50), int(yuqori * 50) + 1
+    e = _kuch(pcm[i * 320:k * 320])
+    if len(e) < 3:
+        return soz_boshi
+    e = np.convolve(np.pad(e, 1, "edge"), np.ones(3) / 3, "valid")
+    jim = np.where(e <= e.min() + 4)[0]            # sokin joylarning so'zga eng yaqini
+    return max(0.0, min(soz_boshi, (i + int(jim[-1])) * 0.02 - 0.15) if len(jim) > 8 else (i + int(np.argmin(e))) * 0.02)
 
 
 # Namuna (tayyor tabriknoma) bo'yicha: fon musiqa butun tabrik davomida bir tekis, ovozdan ~15 dB past,
@@ -273,7 +333,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     ovoz       — yozilgan tabrik (audio yoki video)
     musiqalar  — fon musiqalar: [0] — tanishuv uchun (kayfiyatli), qolganlari keyingi qismlarga navbat bilan
     qoshiq     — qo'shiq fayli, None, yoki async fn(toifa) -> (fayl, nom) — AI aniqlagan toifa bo'yicha tanlash
-    chegara_fn — async (ovoz_path, dur, pauzalar) -> {"qismlar": [{tur, bosh}], izoh, toifa} | (t1, t2, izoh[, toifa]) | None
+    chegara_fn — async (ovoz_path, dur, jarayon) -> {"qismlar": [{tur, bosh}], izoh, toifa} | None (vaqtlar aniq, so'z chegarasida)
     jarayon    — fn(foiz, matn) — bajarilish foizi
     sozlama    — {"fon": past|orta|baland, "qoshiq_max": soniya, "tozala": bool}
     """
@@ -288,44 +348,23 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         raise MontajXato("Ovoz juda qisqa. Kamida 6 soniyalik tabrik yuklang.")
     if not musiqalar:
         raise MontajXato("Avval «Mening profilim → Fon musiqalarim» bo'limiga fon musiqa yuklang.")
-    j(12, "Ovozdagi pauzalar aniqlanmoqda")
-    pz = await pauzalar(ovoz)
-    izoh, usul, toifa = "", "pauza", ""
-    t = None
+    izoh, usul, toifa, t = "", "pauza", "", None
+    chegaralar, turlar = [], ["tabrik"]
     if chegara_fn:
-        j(20, "Sun'iy intellekt ovozni tinglamoqda")
+        j(12, "Sun'iy intellekt ovozni tinglamoqda")
         try:
-            t = await chegara_fn(ovoz, dur, pz)
+            t = await chegara_fn(ovoz, dur, j)
         except Exception:
-            t = None
-    chegaralar, turlar = [], ["tanishuv"]
-    if isinstance(t, dict) and t.get("qismlar"):
-        izoh, toifa = t.get("izoh", ""), t.get("toifa", "")
-        qs = sorted(t["qismlar"], key=lambda q: q["bosh"])
-        turlar = [qs[0]["tur"] if qs[0]["bosh"] < 3 else "tanishuv"]
-        for q in qs:
-            if q["bosh"] < 3:
-                continue
-            b = pauzaga_yopishtir(q["bosh"], pz, dur, oldin=True)
-            oldingi = chegaralar[-1] if chegaralar else 0.0
-            salommi = t.get("salom") is not None and abs(q["bosh"] - t["salom"]) < 0.01
-            if b - oldingi < (4 if salommi else 10) or b > dur - 8:      # juda qisqa qism — oldingisiga qo'shiladi
-                continue
-            if q["tur"] == turlar[-1] and q["tur"] != "sher":   # bir xil turdagi ketma-ket qismlar birlashadi
-                continue
-            chegaralar.append(b); turlar.append(q["tur"])
-        chegaralar, turlar = chegaralar[:6], turlar[:7]
-        if chegaralar:
-            usul = "ai"
-    elif isinstance(t, (tuple, list)) and t:
-        t1, t2, izoh = t[:3]
-        toifa = t[3] if len(t) > 3 else ""
-        t1, t2 = pauzaga_yopishtir(t1, pz, dur, oldin=True), pauzaga_yopishtir(t2, pz, dur)
-        if 2.0 <= t1 < t2 - 2.5 and t2 <= dur - 2:
-            chegaralar, turlar, usul = [t1, t2], ["tanishuv", "tabrik", "tilak"], "ai"
-    if not chegaralar:
-        t1, t2 = oddiy_chegaralar(dur, pz)
-        chegaralar, turlar, usul = [t1, t2], ["tanishuv", "tabrik", "tilak"], "pauza"
+            log.exception("AI tahlil")
+        usul = "ai" if t else "xato"               # xato bo'lsa taxminan bo'lmaymiz: butun tabrikka bitta musiqa
+        if t:
+            izoh, toifa = t.get("izoh", ""), t.get("toifa", "")
+            turlar = [t["qismlar"][0]["tur"]]
+            for q in t["qismlar"][1:]:
+                chegaralar.append(q["bosh"]); turlar.append(q["tur"])
+    else:
+        j(12, "Ovozdagi pauzalar aniqlanmoqda")
+        chegaralar, turlar = list(oddiy_chegaralar(dur, await pauzalar(ovoz))), ["tanishuv", "tabrik", "tilak"]
 
     q_nom = ""
     if callable(qoshiq):
@@ -333,7 +372,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         qoshiq, q_nom = await qoshiq(toifa)
 
     # Namuna: ovozdan oldin ~5 s faqat musiqa, oxirgi so'zdan so'ng qo'shiq darhol boshlanadi
-    L, TAIL, X = 5.0, 1.2, 2.0            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)
+    L, TAIL, X = 5.0, 1.2, 1.4            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)
     oxir = dur + L + TAIL
     nuqtalar = [0.0] + [c + L for c in chegaralar] + [oxir]
     qismlar = [(nuqtalar[i], nuqtalar[i + 1]) for i in range(len(nuqtalar) - 1)]
@@ -373,14 +412,14 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
           f"adelay={int(L * 1000)}:all=1,apad=pad_dur={TAIL},asetpts=N/SR/TB[ov]",
           "[ov]anull[ov1]"]
     for i, (a, b) in enumerate(qismlar):
-        # keyingi musiqa chegaradan 1.2 s oldin kiradi va 2 s davomida oldingisi ustiga qo'yiladi
+        # keyingi musiqa aynan chegarada (oldingi qismning oxirgi so'zidan keyin) kiradi, oldingisi shu payt so'nadi
         oxirgi = i == N - 1
-        bosh = max(0.0, a - 1.2) if i else 0.0
-        uzun = (b + (0 if oxirgi else X - 1.2)) - bosh
+        bosh = a
+        uzun = (b + (0 if oxirgi else X)) - bosh
         fo = 2.5 if oxirgi else X
         fg.append(f"[{i + 1}:a]{fmt},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,"
                   f"atrim=0:{uzun:.3f},asetpts=PTS-STARTPTS,"
-                  f"afade=t=in:st=0:d={X if i else 1.5}:curve=qsin,"
+                  f"afade=t=in:st=0:d={0.8 if i else 1.5}:curve=qsin,"
                   f"afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo}:curve=qsin,"
                   f"adelay={int(bosh * 1000)}:all=1,asetpts=N/SR/TB[m{i}]")
     # Musiqa balandligi: namunadagidek butun davomida bir tekis (ovozdan ~15 dB past)
@@ -419,7 +458,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     j(96, "Tayyor fayl yuborilmoqda")
     info_q = [{"tur": turlar[i] if i < len(turlar) else "tabrik", "bosh": B + a, "oxir": B + min(b, dur + L), "mus": tanlov[i]}
               for i, (a, b) in enumerate(qismlar)]
-    return out, {"L": L, "qismlar": info_q, "t1": chegaralar[0], "t2": chegaralar[-1], "dur": dur, "usul": usul, "izoh": izoh, "qoshiq": bool(qoshiq),
+    return out, {"L": L, "qismlar": info_q, "dur": dur, "usul": usul, "izoh": izoh, "qoshiq": bool(qoshiq),
                  "toifa": toifa, "q_nom": q_nom}
 
 
