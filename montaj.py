@@ -1,9 +1,11 @@
 """ffmpeg bilan montaj amallari (faqat standart kutubxona)."""
 import asyncio
+import json
 import logging
 import os
 import re
 import shutil
+import sys
 
 
 def ffmpeg_yoli():
@@ -23,6 +25,19 @@ class MontajXato(Exception):
     pass
 
 
+OGIR = asyncio.Semaphore(1)      # audio montajning og'ir (aralashtirish) qismi bittadan — xotira va protsessor yetishi uchun
+
+
+def past(n):
+    """Jarayon ustuvorligi: bot javoblari > audio (5) > video (15). Shunda uzoq ish boshqalarni sekinlatmaydi."""
+    def f():
+        try:
+            os.nice(n)
+        except OSError:
+            pass
+    return f
+
+
 def vaqt(s):
     """'1:05', '01:02:03', '75', '12.5' -> soniya (float). Bo'sh -> None."""
     s = (s or "").strip().replace(",", ".")
@@ -39,7 +54,7 @@ def vaqt(s):
 async def ishga(args, timeout=900):
     p = await asyncio.create_subprocess_exec(
         FFMPEG, "-hide_banner", "-y", *args,
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, preexec_fn=past(5))
     try:
         _, err = await asyncio.wait_for(p.communicate(), timeout)
     except asyncio.TimeoutError:
@@ -51,7 +66,7 @@ async def ishga(args, timeout=900):
 async def ishga_jarayon(args, jami_sek, cb, timeout=3600):
     """ffmpeg'ni ishga tushiradi va 'time=' bo'yicha bajarilish ulushini (0..1) cb ga beradi."""
     p = await asyncio.create_subprocess_exec(
-        FFMPEG, "-hide_banner", "-y", *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        FFMPEG, "-hide_banner", "-y", *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, preexec_fn=past(5))
     oxirgi, bufer = b"", []
 
     async def oqi():
@@ -261,7 +276,11 @@ def _kuch(pcm, qadam=320):
     """Har 20 ms uchun ovoz balandligi (dB)."""
     import numpy as np
     n = len(pcm) // qadam
-    return np.array([20 * np.log10(np.sqrt(np.mean(pcm[i * qadam:(i + 1) * qadam].astype(np.float32) ** 2)) + 1) for i in range(n)])
+    e = np.empty(n)
+    for i in range(0, n, 3000):                    # 1 daqiqadan: tez va xotirani kam oladi
+        x = pcm[i * qadam:min(n, i + 3000) * qadam].astype(np.float32).reshape(-1, qadam)
+        e[i:i + 3000] = 20 * np.log10(np.sqrt((x * x).mean(axis=1)) + 1)
+    return e
 
 
 def bolaklar(pcm):
@@ -377,7 +396,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     # nutq haqiqatda tugaydigan lahza (yozuv oxiridagi jimlik hisobga olinmaydi)
     tugash = dur
     try:
-        tugash = min(dur, bolaklar(await pcm_oqi(ovoz))[-1][1])
+        tugash = min(dur, (await asyncio.to_thread(bolaklar, await pcm_oqi(ovoz)))[-1][1])
         soz_oxiri = float((t or {}).get("nutq_oxiri") or 0)
         if soz_oxiri and 1.5 < tugash - soz_oxiri < 5:  # so'zdan sal keyingi tovush — shovqin yoki tugma ovozi (ko'p bo'lsa — nutq, kesmaymiz)
             tugash = min(dur, soz_oxiri + 0.2)
@@ -466,7 +485,10 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     sifat = "256k" if jami + b_dur < 590 else "192k"      # fayl 20 MB dan oshmasin — kattasini bot keyin o'qiy olmaydi
     args += ["-filter_complex", ";".join(fg), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", sifat, out]
     j(50, "Musiqalar ovozga qo'shilmoqda")
-    kod, err = await ishga_jarayon(args, jami, lambda p: j(50 + int(p * 45), "Musiqalar ovozga qo'shilmoqda"))
+    if OGIR.locked():
+        j(49, "Boshqa montaj tugashi kutilmoqda")
+    async with OGIR:
+        kod, err = await ishga_jarayon(args, jami, lambda p: j(50 + int(p * 45), "Musiqalar ovozga qo'shilmoqda"))
     if kod != 0 or not os.path.exists(out):
         raise MontajXato("Montaj bajarilmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
     B = 0.0                                # tabrik montaji boshlanadigan vaqt
@@ -519,7 +541,7 @@ async def kayfiyat_tahlil(path):
     bosh = max(0.0, (m["dur"] or 0) * 0.25 - 5)
     p = await asyncio.create_subprocess_exec(
         FFMPEG, "-hide_banner", "-ss", f"{bosh:.1f}", "-t", "45", "-i", path, "-vn", "-ac", "1",
-        "-ar", "11025", "-f", "s16le", "-", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        "-ar", "11025", "-f", "s16le", "-", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, preexec_fn=past(5))
     raw, _ = await asyncio.wait_for(p.communicate(), 120)
     x = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768
     if len(x) < 11025 * 8:
@@ -656,9 +678,13 @@ def siqish_bitreyt(A, max_mb=500):
     return min(2800, v) if v >= 250 else None
 
 
+AN_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "animatsiya.py")
+MAVZU_NOMI = {"oltin": "✨ Oltin kecha", "pushti": "🌸 Pushti bayram", "tun": "🌙 Tungi osmon", "moviy": "💎 Moviy orzu",
+              "qizil": "🌹 Qizil gul", "yashil": "🌿 Yashil bahor"}
+
+
 async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="oltin", max_mb=46, fps=24, jarayon=None, v_kbps=None):
     """Namunadagidek: animatsion fon + uchib kiruvchi ramkali rasmlar + yaltiroq zarralar."""
-    import animatsiya as AN
     if not rasmlar:
         raise MontajXato("Kamida 1 ta rasm yuklang.")
     ma = await malumot(audio)
@@ -675,11 +701,35 @@ async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="olt
     v_kbps = v_kbps or 2800            # to'liq sifat (siqilgan holatda — 512 MB ga sig'adigan bitreyt)
     out = os.path.join(papka, "slaydshou.mp4")
     try:
-        await asyncio.to_thread(AN.render, rasmlar, audio, out, A, W, H, mavzu, fps, v_kbps, FFMPEG, tartib, D, O, jarayon)
+        # alohida jarayon, eng past ustuvorlik: video qancha uzun bo'lmasin, bot va audio montajlar undan oldin xizmat oladi
+        ish = os.path.join(papka, "ish.json")
+        with open(ish, "w") as f:
+            json.dump({"rasm_yollari": [os.path.abspath(x) for x in rasmlar], "audio": os.path.abspath(audio), "chiqish": os.path.abspath(out),
+                       "A": A, "W": W, "H": H, "mavzu": mavzu, "fps": fps, "v_kbps": v_kbps, "ffmpeg": FFMPEG,
+                       "tartib": tartib, "D": D, "OVERLAP": O}, f)
+        p = await asyncio.create_subprocess_exec(sys.executable, os.path.abspath(AN_FAYL), ish, stdout=asyncio.subprocess.PIPE,
+                                                 stderr=asyncio.subprocess.PIPE, preexec_fn=past(15))
+
+        async def foiz():
+            async for q in p.stdout:
+                try:
+                    jarayon and jarayon(float(q))
+                except ValueError:
+                    pass
+        try:
+            _, err, _ = await asyncio.wait_for(asyncio.gather(foiz(), p.stderr.read(), p.wait()), 3 * 3600)
+        except asyncio.TimeoutError:
+            p.kill()
+            raise MontajXato("Video juda uzoq tayyorlandi. Qisqaroq audio tanlang.")
+        if p.returncode != 0 or not os.path.exists(out):
+            log.error("Video jarayoni (%s): %s", p.returncode, err.decode("utf-8", "ignore")[-800:])
+            raise RuntimeError("Server xotirasi yetmadi, qayta urinib ko'ring." if p.returncode in (-9, 137) else err.decode("utf-8", "ignore")[-200:])
+    except MontajXato:
+        raise
     except Exception as e:
         raise MontajXato("Video tayyorlanmadi. " + str(e)[-200:])
     return out, {"slayd": len(tartib), "har_biri": round(D, 1), "dur": A, "W": W, "H": H,
-                 "mavzu": AN.MAVZULAR.get(mavzu, {}).get("nom", "🎲 Aralash")}
+                 "mavzu": MAVZU_NOMI.get(mavzu, "🎲 Aralash")}
 
 
 async def slaydshou(rasmlar, audio, papka, nisbat="9:16", max_mb=46, fps=24):

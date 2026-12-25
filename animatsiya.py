@@ -3,11 +3,15 @@ Kartochkali slaydshou (namunadagidek): chiroyli animatsion fon ustida rasm "kart
 (ramka + soya) bo'lib uchib kiradi, sekin kattalashib turadi, keyin aylanib uchib chiqadi.
 Fon: gradient + bokeh nurlar + yaltiroq zarralar (har xil mavzular).
 Kadrlar Python'da (numpy + OpenCV) chiziladi va to'g'ridan-to'g'ri ffmpeg'ga uzatiladi.
+Tezlik: animatsiya davriy — rasmlar takrorlansa, bir aylana faqat bir marta chiziladi va qayta kodlamasdan takrorlanadi.
+Alohida, past ustuvorlikdagi jarayonda ishlaydi (python animatsiya.py ish.json) — bot boshqalarga javob berishda davom etadi.
 """
+import json
 import math
 import os
 import random
 import subprocess
+import sys
 
 import cv2
 import numpy as np
@@ -72,45 +76,53 @@ def _sprite(o, rang, yulduz):
 
 
 class Zarralar:
-    def __init__(self, mavzu, W, H, son, oldi, seed):
+    DARAJA = 24                                 # yorqinlik darajalari oldindan tayyorlanadi
+
+    def __init__(self, mavzu, W, H, son, oldi, seed, davr=None):
+        """davr (soniya) — shuncha vaqtdan keyin manzara aynan takrorlanadi (choksiz aylana)."""
         rnd = random.Random(seed)
         m = MAVZULAR[mavzu]
         self.W, self.H, self.p = W, H, []
         olcham = [1, 2, 2, 3, 4] if oldi else [3, 5, 7]
         self.spr = {}
+
+        def davriy(f):                          # chastotani davrga butun marta sig'adigan qilib yaxlitlaymiz
+            return max(1, round(f * davr / math.tau)) * math.tau / davr if davr else f
         for _ in range(son):
             o = rnd.choice(olcham)
             rang = rnd.choice(m["zarra"])
             yulduz = oldi and o >= 2 and rnd.random() < 0.5
             key = (o, rang, yulduz)
             if key not in self.spr:
-                self.spr[key] = _sprite(o, rang, yulduz)
-            self.p.append(dict(x=rnd.uniform(0, W), y=rnd.uniform(0, H), v=rnd.uniform(18, 70) * (1 if oldi else 0.4),
-                               sw=rnd.uniform(6, 26), sf=rnd.uniform(0.2, 0.7), tf=rnd.uniform(0.6, 2.2),
-                               ph=rnd.uniform(0, 6.28), k=key, kuch=rnd.uniform(0.65, 1.0) * (1 if oldi else 0.5)))
+                asos = _sprite(o, rang, yulduz)
+                self.spr[key] = [np.clip(asos * (i / (self.DARAJA - 1)), 0, 255).astype(np.uint8) for i in range(self.DARAJA)]
+            q = dict(x=rnd.uniform(0, W), y=rnd.uniform(0, H), v=rnd.uniform(18, 70) * (1 if oldi else 0.4),
+                     sw=rnd.uniform(6, 26), sf=davriy(rnd.uniform(0.2, 0.7)), tf=davriy(rnd.uniform(0.6, 2.2) * 6.28),
+                     ph=rnd.uniform(0, 6.28), k=key, kuch=rnd.uniform(0.65, 1.0) * (1 if oldi else 0.5))
+            if davr:
+                yol = H + 2 * (o * 6 + 1)
+                q["v"] = max(1 if oldi else 0, round(q["v"] * davr / yol)) * yol / davr
+            self.p.append(q)
 
     def chiz(self, img, t):
         W, H = self.W, self.H
         for p in self.p:
-            spr = self.spr[p["k"]]
+            yorq = p["kuch"] * (0.35 + 0.65 * (0.5 + 0.5 * math.sin(p["tf"] * t + p["ph"])))
+            spr = self.spr[p["k"]][int(yorq * (self.DARAJA - 1) + 0.5)]
             s = spr.shape[0]
-            y = (p["y"] + p["v"] * t) % (H + 2 * s) - s
-            x = (p["x"] + p["sw"] * math.sin(p["sf"] * t + p["ph"])) % (W + 2 * s) - s
-            yorq = p["kuch"] * (0.35 + 0.65 * (0.5 + 0.5 * math.sin(p["tf"] * t * 6.28 + p["ph"])))
-            x0, y0 = int(x), int(y)
+            y0 = int((p["y"] + p["v"] * t) % (H + 2 * s) - s)
+            x0 = int((p["x"] + p["sw"] * math.sin(p["sf"] * t + p["ph"])) % (W + 2 * s) - s)
             x1, y1 = max(0, x0), max(0, y0)
             x2, y2 = min(W, x0 + s), min(H, y0 + s)
             if x2 <= x1 or y2 <= y1:
                 continue
             roi = img[y1:y2, x1:x2]
-            add = spr[y1 - y0:y2 - y0, x1 - x0:x2 - x0] * yorq
-            np.minimum(roi.astype(np.float32) + add, 255, out=add)
-            img[y1:y2, x1:x2] = add.astype(np.uint8)
+            img[y1:y2, x1:x2] = cv2.add(roi, spr[y1 - y0:y2 - y0, x1 - x0:x2 - x0])
 
 
 # ---------------------------------------------------------------- kartochka
 def kartochka(rasm_bgr, box_w, box_h, ramka_rang, ramka=None):
-    """Rasm + ramka + soya -> BGRA (premultiplied emas), markazi (cx, cy)."""
+    """Rasm + ramka + soya -> (B*a, G*a, R*a, 255*(1-a)) uint8."""
     h, w = rasm_bgr.shape[:2]
     ramka = ramka or max(8, int(min(box_w, box_h) * 0.022))
     k = min((box_w - 2 * ramka) / w, (box_h - 2 * ramka) / h)
@@ -130,8 +142,9 @@ def kartochka(rasm_bgr, box_w, box_h, ramka_rang, ramka=None):
     out[pad:pad + ch, pad:pad + cw, :3] = ramka_rang
     out[pad:pad + ch, pad:pad + cw, 3] = 1
     out[pad + ramka:pad + ramka + rh, pad + ramka:pad + ramka + rw, :3] = r
-    out[..., 3] *= 255
-    return np.clip(out, 0, 255).astype(np.uint8)
+    out[..., :3] *= out[..., 3:]                 # rang shaffoflikka ko'paytirilgan, 4-kanal — fonning qoladigan ulushi
+    out[..., 3] = 255 * (1 - out[..., 3])
+    return np.clip(out + 0.5, 0, 255).astype(np.uint8)
 
 
 def _back(t, s=1.45):
@@ -205,97 +218,150 @@ class Slot:
             return
         M[0, 2] -= x1
         M[1, 2] -= y1
-        w = cv2.warpAffine(self.k, M, (x2 - x1, y2 - y1), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-        a2 = w[..., 3].astype(np.float32) * (op / 255.0)
+        w = cv2.warpAffine(self.k, M, (x2 - x1, y2 - y1), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                           borderValue=(0, 0, 0, 255))
         roi = img[y1:y2, x1:x2]
-        img[y1:y2, x1:x2] = cv2.blendLinear(np.ascontiguousarray(w[..., :3]), roi, a2, 1.0 - a2)
+        rang, qoldiq = cv2.cvtColor(w, cv2.COLOR_BGRA2BGR), cv2.extractChannel(w, 3)
+        natija = cv2.add(rang, cv2.multiply(roi, cv2.merge((qoldiq, qoldiq, qoldiq)), scale=1 / 255))
+        img[y1:y2, x1:x2] = natija if op >= 0.995 else cv2.addWeighted(natija, op, roi, 1 - op, 0)
 
 
 # ---------------------------------------------------------------- asosiy
+def _kodlovchi(ffmpeg, W, H, fps, v_kbps, chiqish, kesim):
+    """kesim — bo'laklar boshlanadigan kadrlar: har bir slayd alohida fayl bo'lib chiqadi (bitta kodlashda)."""
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p",
+           "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset", PRESET, "-crf", "22",
+           "-maxrate", f"{v_kbps}k", "-bufsize", f"{v_kbps * 2}k", "-pix_fmt", "yuv420p", "-g", str(fps * 4),
+           "-flags", "+cgop", "-threads", "1", "-x264-params", "rc-lookahead=10:mbtree=1:weightp=1"]
+    if kesim:
+        cmd += ["-force_key_frames", ",".join(f"{(k - 0.25) / fps:.4f}" for k in kesim), "-f", "segment", "-segment_frames",
+                ",".join(map(str, kesim)), "-segment_format", "mp4", "-reset_timestamps", "1"]
+    else:
+        cmd += ["-f", "segment", "-segment_time", "999999", "-segment_format", "mp4", "-reset_timestamps", "1"]
+    cmd.append(chiqish)
+    return subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+PRESET = "superfast"
+
+
 def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=2500, ffmpeg="ffmpeg",
            tartib=None, D=None, OVERLAP=0.45, jarayon=None):
-    """Kadrlarni chizib ffmpeg'ga uzatadi. Bloklovchi funksiya — alohida oqimda chaqiring."""
+    """Slaydlar bo'yicha bo'laklar chiziladi, bir xil bo'laklar qayta ishlatiladi, oxirida qayta kodlamasdan ulanadi.
+    Bloklovchi funksiya — alohida jarayonda chaqiring."""
+    cv2.setNumThreads(1)
     mavzular = MAVZU_TARTIB if mavzu == "aralash" else [mavzu if mavzu in MAVZULAR else "oltin"]
-    n = len(tartib)
+    n, nm = len(tartib), len(mavzular)
     portret = H >= W
     box_w, box_h = (W * 0.84, H * 0.70) if portret else (W * 0.56, H * 0.80)
-    # Xotira tejash: rasmlar oldindan yuklanmaydi. Har bir kartochka faqat ekranga chiqishidan oldin
-    # yasaladi va ekrandan ketgach o'chiriladi — 150 ta rasm bo'lsa ham xotirada 2-3 tasi turadi.
     for p in rasm_yollari:
         if not os.path.exists(p):
             raise ValueError(f"Rasm topilmadi: {p}")
+    jami = int(round(A * fps))
+    Sf = max(1, round((D - OVERLAP) * fps)) if n > 1 else jami       # bitta slayd qadami (kadr) — butun son
+    if n > 1:
+        Sf = min(Sf, (jami - 1) // (n - 1))
+    O = OVERLAP
+    D0 = Sf / fps + O
+    # rasmlar aylanib takrorlansa: necha slayddan keyin hammasi (rasm, uslub, fon, zarralar) aynan qaytadi
+    nr = len(rasm_yollari)
+    takror = n > nr and all(x == i % nr for i, x in enumerate(tartib))
+    davr_sl = None
+    if takror and n > 1:
+        c = nr * nm // math.gcd(nr, nm)
+        c *= max(1, math.ceil(30 * fps / (c * Sf)))                 # juda qisqa aylana zarralarni tezlatib yubormasin
+        if c + 2 < n:
+            davr_sl = c
+    davr = davr_sl * Sf / fps if davr_sl else None
     fonlar = {mv: fon_yasash(mv, W, H, seed=i + 3) for i, mv in enumerate(mavzular)}
-    orqa = {mv: Zarralar(mv, W, H, int(W * H / 26000), False, 11 + i) for i, mv in enumerate(mavzular)}
-    oldi = {mv: Zarralar(mv, W, H, int(W * H / 14000), True, 29 + i) for i, mv in enumerate(mavzular)}
-    rejalar = []
-    for k, idx in enumerate(tartib):
-        mv = mavzular[k % len(mavzular)]
-        rang = MAVZULAR[mv]["ramka"][k % len(MAVZULAR[mv]["ramka"])]
-        rejalar.append({"k": k, "idx": idx, "rang": rang, "mv": mv, "bosh": k * (D - OVERLAP), "sl": None, "tugadi": False})
+    orqa = {mv: Zarralar(mv, W, H, int(W * H / 26000), False, 11 + i, davr) for i, mv in enumerate(mavzular)}
+    oldi = {mv: Zarralar(mv, W, H, int(W * H / 14000), True, 29 + i, davr) for i, mv in enumerate(mavzular)}
+    kesh = {}                                                        # xotirada bir vaqtda 2 ta kartochka turadi
 
-    def slot_ol(r):
-        if r["sl"] is None:
-            im = cv2.imread(rasm_yollari[r["idx"]], cv2.IMREAD_COLOR)
+    def slot_ol(k):
+        if k not in kesh:
+            for eski in [x for x in kesh if x < k - 1 or x > k]:
+                del kesh[eski]
+            q = k % davr_sl if davr_sl else k
+            mv = mavzular[q % nm]
+            im = cv2.imread(rasm_yollari[tartib[k]], cv2.IMREAD_COLOR)
             if im is None:
-                raise ValueError(f"Rasm o'qilmadi: {rasm_yollari[r['idx']]}")
+                raise ValueError(f"Rasm o'qilmadi: {rasm_yollari[tartib[k]]}")
             h0, w0 = im.shape[:2]
             kk = min(1.0, 1600 / max(h0, w0))
             if kk < 1:
                 im = cv2.resize(im, (int(w0 * kk), int(h0 * kk)), interpolation=cv2.INTER_AREA)
-            r["sl"] = Slot(kartochka(im, box_w, box_h, r["rang"]), r["bosh"], D, r["k"], W, H)
-            del im
-        return r["sl"]
+            ramka = MAVZULAR[mv]["ramka"][q % len(MAVZULAR[mv]["ramka"])]
+            uzun = D0 if k < n - 1 else A - k * Sf / fps            # oxirgi slayd audio tugaguncha turadi
+            kesh[k] = Slot(kartochka(im, box_w, box_h, ramka), k * Sf / fps, uzun, q, W, H), mv
+        return kesh[k]
 
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
-           "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-i", audio, "-map", "0:v", "-map", "1:a",
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", f"{v_kbps}k", "-bufsize", f"{v_kbps * 2}k",
-           "-pix_fmt", "yuv420p", "-g", str(fps * 4), "-threads", "2",
-           "-af", f"afade=t=out:st={max(0, A - 1.8):.3f}:d=1.8", "-c:a", "aac", "-b:a", f"{160 if A <= 240 else (128 if A <= 480 else 96)}k",
-           "-t", f"{A:.3f}", "-movflags", "+faststart", chiqish]
-    pr = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    jami = int(round(A * fps))
+    def kadr(f):
+        t = f / fps
+        k = min(n - 1, f // Sf)
+        faol = [x for x in ([slot_ol(k - 1)] if k and t <= (k - 1) * Sf / fps + D0 else []) + [slot_ol(k)]]
+        mv = faol[-1][1]
+        if len(faol) == 2 and faol[0][1] != mv:                      # aralash mavzuda fon ham silliq almashadi
+            p = min(1, (t - faol[-1][0].bosh) / O)
+            img = cv2.addWeighted(fonlar[faol[0][1]], 1 - p, fonlar[mv], p, 0)
+        else:
+            img = fonlar[mv].copy()
+        orqa[mv].chiz(img, t)
+        for sl, _ in faol:
+            sl.chiz(img, t)
+        oldi[mv].chiz(img, t)
+        q = min(1.0, t / 0.8, (A - t) / 1.6)                         # boshida qorong'ilikdan chiqish, oxirida so'nish
+        return cv2.convertScaleAbs(img, alpha=max(0.0, q)) if q < 1 else img
+
+    # bo'laklar: 0-slayd (boshlanish), 1..davr — aylana, oxirgi 2 slayd (so'nish) — alohida
+    reja = []                                                        # har bir slayd qaysi bo'lakdan olinadi
+    for k in range(n):
+        if davr_sl and davr_sl < k < n - 2:
+            reja.append((k - 1) % davr_sl + 1)
+        else:
+            reja.append(k)
+    chizish = sorted(set(reja))
+    uzunlik = [(Sf if k < n - 1 else jami - k * Sf) for k in range(n)]
+    ish, bitdi = sum(uzunlik[k] for k in chizish), 0
+    papka = os.path.dirname(os.path.abspath(chiqish))
+    kesim, j = [], 0
+    for k in chizish[:-1]:
+        j += uzunlik[k]
+        kesim.append(j)
+    pr = _kodlovchi(ffmpeg, W, H, fps, v_kbps, os.path.join(papka, "bl%04d.mp4"), kesim)
     try:
-        for f in range(jami):
-            t = f / fps
-            # fon: aralash mavzuda kartochkalar almashganda fon ham silliq almashadi
-            faol = []
-            for r in rejalar:
-                if r["tugadi"]:
-                    continue
-                if t > r["bosh"] + D:
-                    r["sl"], r["tugadi"] = None, True      # ekrandan ketdi — xotiradan o'chiramiz
-                elif r["bosh"] <= t:
-                    faol.append((slot_ol(r), r["mv"]))
-                else:
-                    break
-            if len(mavzular) == 1 or not faol:
-                mv0 = faol[-1][1] if faol else mavzular[0]
-                img = fonlar[mv0].copy()
-                orqa[mv0].chiz(img, t)
-            else:
-                if len(faol) >= 2 and faol[0][1] != faol[-1][1]:
-                    a_sl = faol[-1][0]
-                    p = min(1, (t - a_sl.bosh) / OVERLAP) if OVERLAP else 1
-                    img = cv2.addWeighted(fonlar[faol[0][1]], 1 - p, fonlar[faol[-1][1]], p, 0)
-                else:
-                    img = fonlar[faol[-1][1]].copy()
-                orqa[faol[-1][1]].chiz(img, t)
-            for sl, _ in faol:
-                sl.chiz(img, t)
-            oldi[faol[-1][1] if faol else mavzular[0]].chiz(img, t)
-            # boshida qorong'ilikdan chiqish, oxirida so'nish
-            k = min(1.0, t / 0.8, (A - t) / 1.6)
-            if k < 1:
-                img = (img.astype(np.float32) * max(0.0, k)).astype(np.uint8)
-            pr.stdin.write(img.tobytes())
-            if jarayon and f % 24 == 0:
-                jarayon(f / jami)
+        for k in chizish:
+            for f in range(k * Sf, k * Sf + uzunlik[k]):
+                pr.stdin.write(cv2.cvtColor(kadr(f), cv2.COLOR_BGR2YUV_I420).data)
+                bitdi += 1
+                if jarayon and bitdi % 24 == 0:
+                    jarayon(bitdi / ish * 0.97)
         pr.stdin.close()
-        err = pr.stderr.read().decode("utf-8", "ignore")
-        kod = pr.wait()
     except BrokenPipeError:
-        err = pr.stderr.read().decode("utf-8", "ignore")
-        kod = pr.wait() or 1
-    if kod != 0:
+        pass
+    err = pr.stderr.read().decode("utf-8", "ignore")
+    if pr.wait() != 0:
         raise RuntimeError(err[-400:])
+    fayl = {k: f"bl{i:04d}.mp4" for i, k in enumerate(chizish)}
+    royxat = os.path.join(papka, "bl.txt")
+    with open(royxat, "w") as f:
+        f.writelines(f"file '{fayl[reja[k]]}'\nduration {uzunlik[k] / fps:.6f}\n" for k in range(n))
+    x = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", royxat, "-i", audio,
+                        "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", f"afade=t=out:st={max(0, A - 1.8):.3f}:d=1.8",
+                        "-c:a", "aac", "-b:a", f"{160 if A <= 240 else (128 if A <= 480 else 96)}k", "-t", f"{A:.3f}",
+                        "-movflags", "+faststart", chiqish], stderr=subprocess.PIPE)
+    if x.returncode != 0:
+        raise RuntimeError(x.stderr.decode("utf-8", "ignore")[-400:])
+    for y in fayl.values():
+        os.remove(os.path.join(papka, y))
     return chiqish
+
+
+if __name__ == "__main__":
+    with open(sys.argv[1]) as fl:
+        P = json.load(fl)
+    try:
+        render(**P, jarayon=lambda u: print(f"{u:.4f}", flush=True))
+    except Exception as e:
+        print(str(e)[-300:] or type(e).__name__, file=sys.stderr)
+        sys.exit(1)

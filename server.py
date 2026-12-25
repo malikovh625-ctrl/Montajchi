@@ -58,8 +58,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 log = logging.getLogger("montajchi")
-NAVBAT = asyncio.Semaphore(1)    # bepul serverda bir vaqtda bitta ish
-kutayotganlar = 0
+# Alohida navbatlar: uzoq video boshqalarning audio montajini ushlab turmaydi.
+# Audio montaj vaqtining ko'pi AI javobini kutish — ikkitasi yonma-yon boradi, og'ir ffmpeg qismi esa bittadan (M.OGIR).
+NAVBAT = {"audio": asyncio.Semaphore(2), "video": asyncio.Semaphore(1)}
+KUTMOQDA = {"audio": 0, "video": 0}
 
 SALOM = ("🎬 <b>Montajchi botga xush kelibsiz!</b>\n\n"
          "Audio va videolaringizni tez, oson va sifatli montaj qiling! 🚀 Sizga qulay xizmat va ajoyib natijalar tilaymiz. "
@@ -720,14 +722,22 @@ async def olmos_qaytar(s, user_id, rec):
             log.exception("Olmos qaytarilmadi")
 
 
-async def navbatda(app, user_id, ish_fn, papka, ish=None):
-    """ish_fn() -> (fayl, turi, izoh). Bitta-bitta bajariladi, natija chatga yuboriladi."""
-    global kutayotganlar
+def navbatga(app, user_id, ish_fn, papka, ish, yolak):
+    """Ishni o'z navbatiga qo'yadi -> oldinda kutayotganlar soni."""
+    oldinda = KUTMOQDA[yolak] + (1 if NAVBAT[yolak].locked() and not KUTMOQDA[yolak] else 0)
+    KUTMOQDA[yolak] += 1
+    ISHLAR[ish]["yolak"] = yolak
+    asyncio.get_running_loop().create_task(navbatda(app, user_id, ish_fn, papka, ish, yolak))
+    return oldinda
+
+
+async def navbatda(app, user_id, ish_fn, papka, ish=None, yolak="audio"):
+    """ish_fn() -> (fayl, turi, izoh). Har yo'lak o'z navbati bilan bajariladi, natija chatga yuboriladi."""
     s = app["s"]
     rec = ISHLAR.get(ish, {})
     try:
-        async with NAVBAT:
-            kutayotganlar -= 1
+        async with NAVBAT[yolak]:
+            KUTMOQDA[yolak] -= 1
             rec["holat"] = "ishlanmoqda"
             rec.setdefault("foiz", 2)
             natija = await ish_fn()
@@ -1303,7 +1313,7 @@ def eshitilmagan(sozlar, bl):
 async def sozga_aylantir(s, pcm, holat=lambda f, m: None):
     """Butun yozuv -> so'zlar. Uzun yozuvda oxiri (ko'pincha she'r!) tushib qolmasligi uchun parchalab eshittiriladi,
     matnga tushmagan joylar boshqa usulda qayta tinglatiladi. -> (so'zlar, izoh)"""
-    bl = M.bolaklar(pcm)
+    bl = await asyncio.to_thread(M.bolaklar, pcm)
     parchalar = []
     for a, o in bl:
         if parchalar and o - parchalar[-1][0] <= 95:
@@ -1571,7 +1581,7 @@ def gemini_chegara_fn(s):
                                                           "topilmadi" if js else "AI javob bermadi"))
             return i if mos(i) else None
         izlar = [usul]                                 # bot egasi /tafsilot bilan ko'radigan izoh
-        vazn = [x for x in vazn_sher(sozlar, tab or 0) if mos(x[1])]
+        vazn = [x for x in await asyncio.to_thread(vazn_sher, sozlar, tab or 0) if mos(x[1])]
         sher = next((i for i in sorted(x for x in sherlar if x) if mos(i)), None)
         izlandi = False
         if j:
@@ -1721,7 +1731,7 @@ async def tavsif_aylanma(s):
         try:
             bor = await B.tavsiflar()
             yoq = next((x["f"] for x in await B.qoshiq_royxat(2000) if x["f"] not in bor), None)
-            if yoq and not NAVBAT.locked():
+            if yoq and not any(KUTMOQDA.values()) and not any(x.get("holat") == "ishlanmoqda" for x in ISHLAR.values()):
                 kut = 25 if await qoshiq_tavsifi(s, yoq) else 1800      # limit tugagan bo'lsa — yarim soatdan keyin
             elif yoq:
                 kut = 60
@@ -2003,7 +2013,6 @@ async def jamendo_qoshiq(s, papka):
 
 
 async def api_ai_montaj(request):
-    global kutayotganlar
     papka = tempfile.mkdtemp(prefix="ai_")
     try:
         fayllar, maydon, user = await formani_oqi(request, papka, max_fayl=1)
@@ -2146,18 +2155,15 @@ async def api_ai_montaj(request):
     if yechildi is None:
         shutil.rmtree(papka, ignore_errors=True)
         return olmos_yetmadi("audio", qoldi)
-    navbat = kutayotganlar
-    kutayotganlar += 1
     ish = yangi_ish(user["id"])
     ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="audio")
     TAKROR[kalit] = (ish, time.time())
-    asyncio.get_running_loop().create_task(navbatda(request.app, user["id"], ish_fn, papka, ish))
+    navbat = navbatga(request.app, user["id"], ish_fn, papka, ish, ISHLAR[ish]["tur_ol"])
     return web.json_response({"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi})
 
 
 # ---------------- Rasmlardan video (slaydshou) ----------------
 async def api_slaydshou(request):
-    global kutayotganlar
     papka = tempfile.mkdtemp(prefix="ss_")
     rasmlar, audio, maydon = [], None, {}
     try:
@@ -2243,20 +2249,40 @@ async def api_slaydshou(request):
     async def ish_fn():
         jarayon(3)
         a = a0
-        yollar, mb_rasm = [], []
-        for i, x in enumerate(tartib):
-            if "y" in x:
-                path = rasmlar[int(x["y"])]
-                yollar.append(path)
-                mb_rasm.append(await manba_saqla(s, user["id"], path, f"rasm{i + 1}.jpg", hujjat=True))
-            else:
-                yollar.append(await tg_yukla(s, x["f"], papka, f"eski{i:02d}"))
-                mb_rasm.append({"f": x["f"], "s": x["s"]})
-            jarayon(3 + 9 * (i + 1) / len(tartib))
-        mb_audio = {"f": audio_tg, "s": imzo(audio_tg)} if audio_tg else await manba_saqla(s, user["id"], a, "audio.mp3")
-        if ish in ISHLAR:
-            ISHLAR[ish]["manba"] = {"audio": mb_audio, "rasmlar": [r for r in mb_rasm if r],
-                                    "nisbat": nisbat, "uslub": uslub, "mavzu": mavzu}
+        qulf, olindi = asyncio.Semaphore(5), [0]
+
+        async def ol(i, x):
+            async with qulf:
+                y = rasmlar[int(x["y"])] if "y" in x else await tg_yukla(s, x["f"], papka, f"eski{i:03d}")
+            olindi[0] += 1
+            jarayon(3 + 5 * olindi[0] / len(tartib), "Rasmlar tayyorlanmoqda")
+            return y
+        yollar = list(await asyncio.gather(*(ol(i, x) for i, x in enumerate(tartib))))
+
+        async def manba():
+            """Qayta montaj uchun rasmlarni saqlash — video chizilayotgan paytda, uni kuttirmasdan."""
+            q3 = asyncio.Semaphore(3)
+
+            async def bir(i, x):
+                if "y" not in x:
+                    return {"f": x["f"], "s": x["s"]}
+                async with q3:
+                    return await manba_saqla(s, user["id"], yollar[i], f"rasm{i + 1}.jpg", hujjat=True)
+            mb_audio = {"f": audio_tg, "s": imzo(audio_tg)} if audio_tg else await manba_saqla(s, user["id"], a, "audio.mp3")
+            mb_rasm = await asyncio.gather(*(bir(i, x) for i, x in enumerate(tartib)))
+            if ish in ISHLAR:
+                ISHLAR[ish]["manba"] = {"audio": mb_audio, "rasmlar": [r for r in mb_rasm if r],
+                                        "nisbat": nisbat, "uslub": uslub, "mavzu": mavzu}
+        manba_ishi = asyncio.create_task(manba())
+        try:
+            return await video_yasa(a, yollar)
+        finally:
+            try:
+                await manba_ishi
+            except Exception:
+                log.exception("Manba saqlanmadi")
+
+    async def video_yasa(a, yollar):
         rasmlar_ = yollar
         if uslub == "klassik":
             out, info = await M.slaydshou(rasmlar_, a, papka, nisbat)
@@ -2267,7 +2293,7 @@ async def api_slaydshou(request):
             else:
                 mavzu_ = mavzu
             out, info = await M.kartochkali_slaydshou(rasmlar_, a, papka, nisbat, mavzu_,
-                                                      jarayon=lambda p: jarayon(12 + p * 86), v_kbps=v_kbps)
+                                                      jarayon=lambda p: jarayon(8 + p * 90, "Video chizilmoqda"), v_kbps=v_kbps)
             qosh = info.get("mavzu", "")
         out = nomli_nusxa(out, p.get("nom") or "Tabrik video")
         return out, "video", (f"🎬 Slaydshou video tayyor!\n🖼 {len(rasmlar_)} ta rasm · {info['slayd']} ta slayd · "
@@ -2282,17 +2308,14 @@ async def api_slaydshou(request):
     if yechildi is None:
         shutil.rmtree(papka, ignore_errors=True)
         return olmos_yetmadi("video", qoldi)
-    navbat = kutayotganlar
-    kutayotganlar += 1
     ish = yangi_ish(user["id"])
     ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="video")
     TAKROR[kalit] = (ish, time.time())
-    asyncio.get_running_loop().create_task(navbatda(request.app, user["id"], ish_fn, papka, ish))
+    navbat = navbatga(request.app, user["id"], ish_fn, papka, ish, ISHLAR[ish]["tur_ol"])
     return web.json_response({"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi})
 
 
 async def api_montaj(request):
-    global kutayotganlar
     papka = tempfile.mkdtemp(prefix="mj_")
     fayllar, maydon = [], {}
     try:
@@ -2328,12 +2351,10 @@ async def api_montaj(request):
             return web.json_response({"ok": False, "xato": e.text})
         log.exception("Yuklashda xato")
         return web.json_response({"ok": False, "xato": "Yuklashda xato."})
-    navbat = kutayotganlar
-    kutayotganlar += 1
     ish = yangi_ish(user["id"])
     amal = maydon.get("amal")
-    asyncio.get_running_loop().create_task(navbatda(
-        request.app, user["id"], lambda: oddiy_ish(amal, p, fayllar, papka), papka, ish))
+    navbat = navbatga(request.app, user["id"], lambda: oddiy_ish(amal, p, fayllar, papka), papka, ish,
+                      "video" if amal == "format" else "audio")
     return web.json_response({"ok": True, "navbat": navbat, "ish": ish})
 
 
