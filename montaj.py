@@ -25,7 +25,34 @@ class MontajXato(Exception):
     pass
 
 
-OGIR = asyncio.Semaphore(1)      # audio montajning og'ir (aralashtirish) qismi bittadan — xotira va protsessor yetishi uchun
+def server_kuchi():
+    """Serverga ajratilgan protsessor (0.5, 1, 2 ...) va xotira (MB). Tarif oshirilsa bot buni o'zi sezadi."""
+    def oqi(*yollar):
+        for y in yollar:
+            try:
+                with open(y) as f:
+                    return f.read().split()
+            except OSError:
+                pass
+        return []
+    cpu, xotira = float(os.cpu_count() or 1), 0.0
+    q = oqi("/sys/fs/cgroup/cpu.max")
+    if len(q) == 2 and q[0] != "max":
+        cpu = int(q[0]) / int(q[1])
+    else:
+        a, b = oqi("/sys/fs/cgroup/cpu/cpu.cfs_quota_us"), oqi("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+        if a and b and int(a[0]) > 0:
+            cpu = int(a[0]) / int(b[0])
+        else:
+            cpu = float(os.environ.get("RENDER_CPU_COUNT") or (0.5 if os.environ.get("RENDER") else cpu))     # chegara ko'rinmasa — ehtiyotkor
+    m = oqi("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
+    if m and m[0].isdigit() and int(m[0]) < 1 << 40:
+        xotira = int(m[0]) / 1048576
+    return round(cpu, 2), xotira or (512 if os.environ.get("RENDER") else 2048)
+
+
+# audio montajning og'ir (aralashtirish) qismi protsessor soniga qarab — xotira va protsessor yetishi uchun
+OGIR = asyncio.Semaphore(max(1, int(server_kuchi()[0])))
 
 
 def past(n):

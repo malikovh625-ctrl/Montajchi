@@ -1053,6 +1053,7 @@
     <div class="ekv"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div class="jr-foiz" id="ssjr-foiz">0%</div>
     <div class="jarayon"><i id="ssjr-bar"></i></div>
+    <p class="izoh" id="ssjr-bosqich" style="text-align:center;margin:8px 0 0"></p>
     <div id="ssjr-tayyor" style="display:none">
       <button class="asosiy" id="ssjr-kor">▶ Videoni ko'rish</button>
       <button class="ikkinchi" id="ssjr-royxat">📦 Tayyor videolar</button>
@@ -2289,9 +2290,9 @@ $('#slaydshou .chips[data-nom="uslub"]').addEventListener('click', () => setTime
 
 // --- video tayyorlash foizi ---
 let ssIsh = null, ssTimer = null;
-function ssJr(foiz, bitdi) {
+function ssJr(foiz, bitdi, bosqich) {
   const j = $('#ss-jarayon'); j.style.display = 'block'; j.classList.toggle('bitdi', !!bitdi);
-  $('#ssjr-foiz').textContent = foiz + '%'; $('#ssjr-bar').style.width = foiz + '%';
+  $('#ssjr-foiz').textContent = foiz + '%'; $('#ssjr-bosqich').textContent = bitdi ? '' : bosqich || ''; $('#ssjr-bar').style.width = foiz + '%';
   $('#ssjr-tayyor').style.display = bitdi ? 'block' : 'none';
   $('#ss-boshla').style.display = bitdi || !ssIsh ? 'block' : 'none';
 }
@@ -2304,7 +2305,7 @@ function ssKuzat() {
       if (r.holat === 'tayyor' || r.holat === 'nomalum') { const i = ssIsh; ssIsh = null; ssJr(100, true); if (r.holat === 'tayyor') ssRasmTozala(i); tekshir(); ssOxirgi = i;
         tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); return; }
       if (r.holat === 'xato') { ssIsh = null; $('#ss-jarayon').style.display = 'none'; $('#ss-boshla').style.display = 'block'; ogoh('slaydshou', '❌ ' + (r.xato || 'Xato')); tekshir(); return; }
-      ssJr(Math.max(10, Math.round(10 + (r.foiz || 0) * 0.9)), false);
+      ssJr(Math.max(10, Math.round(10 + (r.foiz || 0) * 0.9)), false, r.bosqich);
     }).catch(() => {}).finally(() => { if (ssIsh) ssTimer = setTimeout(ssKuzat, 2000); });
 }
 let ssOxirgi = null;

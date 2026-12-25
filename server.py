@@ -59,9 +59,60 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 log = logging.getLogger("montajchi")
 # Alohida navbatlar: uzoq video boshqalarning audio montajini ushlab turmaydi.
-# Audio montaj vaqtining ko'pi AI javobini kutish — ikkitasi yonma-yon boradi, og'ir ffmpeg qismi esa bittadan (M.OGIR).
-NAVBAT = {"audio": asyncio.Semaphore(2), "video": asyncio.Semaphore(1)}
-KUTMOQDA = {"audio": 0, "video": 0}
+# Audio montaj vaqtining ko'pi AI javobini kutish — bir nechtasi yonma-yon boradi, og'ir ffmpeg qismi esa cheklangan (M.OGIR).
+class Navbat:
+    """Adolatli navbat: joy bo'shaganda ishi eng kam foydalanuvchi oldin o'tadi. Bir kishi 10 ta ish qo'ysa,
+    birinchisi oddiy navbatda, qolganlari esa boshqalarning birinchi ishidan KEYIN bajariladi."""
+
+    def __init__(self, joy):
+        self.joy, self.n = joy, 0
+        self.kut, self.faol = [], {}             # [(tartib, uid, future, rec)], uid -> hozir ishlayotganlari
+        self.olgan = {}                          # uid -> oxirgi yarim soatda boshlangan ishlari vaqti
+
+    def saralangan(self):
+        chek = time.time() - 1800
+        self.olgan = {u: v for u, t in self.olgan.items() if (v := [x for x in t if x > chek])}
+        nechanchi, l = {u: len(t) for u, t in self.olgan.items()}, []
+        for x in sorted(self.kut, key=lambda x: x[0]):
+            k = nechanchi.get(x[1], 0)
+            nechanchi[x[1]] = k + 1
+            l.append((k, x[0], x))
+        return [x for _, _, x in sorted(l, key=lambda y: y[:2])]
+
+    def yangila(self):
+        while self.kut and sum(self.faol.values()) < self.joy:
+            x = self.saralangan()[0]
+            self.kut.remove(x)
+            self.faol[x[1]] = self.faol.get(x[1], 0) + 1
+            self.olgan.setdefault(x[1], []).append(time.time())
+            if not x[2].done():
+                x[2].set_result(True)
+        for i, x in enumerate(self.saralangan()):
+            x[3]["oldinda"] = i + 1
+            x[3]["bosqich"] = "Navbatda: keyingi siz" if i == 0 else f"Navbatda: oldingizda {i} ta ish"
+
+    def qosh(self, uid, rec):
+        """-> (kutiladigan future, oldinda nechta ish bor: 0 — darhol boshlanadi)"""
+        self.n += 1
+        f = asyncio.get_running_loop().create_future()
+        self.kut.append((self.n, uid, f, rec))
+        self.yangila()
+        return f, 0 if f.done() else rec.get("oldinda", 1)
+
+    def tugadi(self, uid):
+        self.faol[uid] = self.faol.get(uid, 1) - 1
+        if self.faol[uid] <= 0:
+            self.faol.pop(uid, None)
+        self.yangila()
+
+    def band(self):
+        return bool(self.kut or self.faol)
+
+
+CPU, XOTIRA = M.server_kuchi()
+JOY = {"video": int(os.environ.get("VIDEO_JOY") or max(1, min(int(CPU), int((XOTIRA - 300) / 350)))),
+       "audio": int(os.environ.get("AUDIO_JOY") or max(2, min(int(CPU * 4), int((XOTIRA - 250) / 120), 12)))}
+NAVBAT = {k: Navbat(v) for k, v in JOY.items()}
 
 SALOM = ("🎬 <b>Montajchi botga xush kelibsiz!</b>\n\n"
          "Audio va videolaringizni tez, oson va sifatli montaj qiling! 🚀 Sizga qulay xizmat va ajoyib natijalar tilaymiz. "
@@ -759,73 +810,71 @@ async def olmos_qaytar(s, user_id, rec):
 
 def navbatga(app, user_id, ish_fn, papka, ish, yolak):
     """Ishni o'z navbatiga qo'yadi -> oldinda kutayotganlar soni."""
-    oldinda = KUTMOQDA[yolak] + (1 if NAVBAT[yolak].locked() and not KUTMOQDA[yolak] else 0)
-    KUTMOQDA[yolak] += 1
-    ISHLAR[ish]["yolak"] = yolak
-    asyncio.get_running_loop().create_task(navbatda(app, user_id, ish_fn, papka, ish, yolak))
+    navbat_f, oldinda = NAVBAT[yolak].qosh(user_id, ISHLAR[ish])
+    asyncio.get_running_loop().create_task(navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f))
     return oldinda
 
 
-async def navbatda(app, user_id, ish_fn, papka, ish=None, yolak="audio"):
+async def navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f):
     """ish_fn() -> (fayl, turi, izoh). Har yo'lak o'z navbati bilan bajariladi, natija chatga yuboriladi."""
     s = app["s"]
     rec = ISHLAR.get(ish, {})
     try:
-        async with NAVBAT[yolak]:
-            KUTMOQDA[yolak] -= 1
-            rec["holat"] = "ishlanmoqda"
-            rec.setdefault("foiz", 2)
-            natija = await ish_fn()
-            out, turi, toliq = natija[:3]
-            caption, qoldiq = izoh_bol(toliq)          # sig'magan qismi audio ortidan alohida xabar bo'lib boradi
-            bz = natija[3] if len(natija) > 3 else None
-            rec["mb"] = round(os.path.getsize(out) / 1048576, 1)
-            if turi == "video" and rec["mb"] > VIDEO_MAX_MB:
-                raise M.MontajXato(f"Video hajmi {rec['mb']:.0f} MB chiqdi — {VIDEO_MAX_MB} MB dan oshgani uchun yuborilmadi. "
-                                   "Qisqaroq audio tanlang.")
-            katta = None
-            if os.path.getsize(out) > TG_MAX:
-                # to'liq sifatli faylni saqlab, havola beramiz; chatga 50 MB ga sig'adigan nusxa
-                rec["bosqich"] = "Katta fayl saqlanmoqda"
-                os.makedirs(KATTA_PAPKA, exist_ok=True)
-                katta = os.urandom(12).hex() + os.path.splitext(out)[1]
-                shutil.move(out, os.path.join(KATTA_PAPKA, katta))
-                hajm = os.path.getsize(os.path.join(KATTA_PAPKA, katta)) / 1048576
-                havola = f"{URL}/yukla/{katta}"
-                rec.update(katta=katta, katta_mb=round(hajm, 1), katta_nom=os.path.splitext(os.path.basename(out))[0])
-                # 1) Imkon bo'lsa — to'liq sifatda, siqmasdan (MTProto, 2000 MB gacha)
-                rec["bosqich"] = "Katta fayl Telegram'ga yuklanmoqda"
-                if await mt_yubor(user_id, os.path.join(KATTA_PAPKA, katta), turi, caption, rec["katta_nom"], bz,
-                                  lambda u: rec.update(foiz=int(90 + 9 * u), bosqich=f"Telegram'ga yuklanmoqda: {int(100 * u)}%")):
-                    await qoldiq_yubor(s, user_id, qoldiq)
-                    rec.update(holat="tayyor", f="", turi=turi, izoh=toliq, foiz=100)
-                    return
-                # 2) Bo'lmasa — havola + 50 MB lik nusxa
-                if ADMIN_IDS and not _MT["aytildi"]:
-                    _MT["aytildi"] = True
-                    await tg(s, "sendMessage", chat_id=min(ADMIN_IDS), text="⚠️ 50 MB dan katta fayl chatga to'liq sifatda yuborilmadi, havola berildi.\n"
-                             f"Sababi: {_MT['sabab'] or 'nomaʼlum'}\n\nHolatni /baza buyrug'i bilan tekshirasiz.")
-                ilova = f"\n\n📥 To'liq sifat ({hajm:.0f} MB): {havola}\n(havola {KATTA_KUN} kun ishlaydi)"
-                caption, qoldiq = izoh_bol(toliq, 1024 - len(ilova) - 4)
-                caption += ilova
-                kichik = None
-                if turi == "video":
-                    dur = (await M.malumot(os.path.join(KATTA_PAPKA, katta)))["dur"]
-                    kichik = await M.hajmga_moslash(os.path.join(KATTA_PAPKA, katta), papka, dur)
-                if kichik:
-                    out = kichik
-                else:
-                    await tg(s, "sendMessage", chat_id=user_id, text=caption,
-                             reply_markup={"inline_keyboard": [[{"text": "📥 To'liq faylni yuklab olish", "url": havola}]]})
-                    await qoldiq_yubor(s, user_id, qoldiq)
-                    rec.update(holat="tayyor", f="", turi=turi, izoh=toliq, foiz=100)
-                    return
-            mid = []
-            fid = await tg_fayl(s, user_id, out, turi, caption, bz, mid)
-            if not fid:
-                raise M.MontajXato("Faylni yuborib bo'lmadi.")
-            rec["mid"] = mid + await qoldiq_yubor(s, user_id, qoldiq)
-            rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=toliq, foiz=100)
+        await navbat_f
+        rec["bosqich"] = ""
+        rec["holat"] = "ishlanmoqda"
+        rec.setdefault("foiz", 2)
+        natija = await ish_fn()
+        out, turi, toliq = natija[:3]
+        caption, qoldiq = izoh_bol(toliq)          # sig'magan qismi audio ortidan alohida xabar bo'lib boradi
+        bz = natija[3] if len(natija) > 3 else None
+        rec["mb"] = round(os.path.getsize(out) / 1048576, 1)
+        if turi == "video" and rec["mb"] > VIDEO_MAX_MB:
+            raise M.MontajXato(f"Video hajmi {rec['mb']:.0f} MB chiqdi — {VIDEO_MAX_MB} MB dan oshgani uchun yuborilmadi. "
+                               "Qisqaroq audio tanlang.")
+        katta = None
+        if os.path.getsize(out) > TG_MAX:
+            # to'liq sifatli faylni saqlab, havola beramiz; chatga 50 MB ga sig'adigan nusxa
+            rec["bosqich"] = "Katta fayl saqlanmoqda"
+            os.makedirs(KATTA_PAPKA, exist_ok=True)
+            katta = os.urandom(12).hex() + os.path.splitext(out)[1]
+            shutil.move(out, os.path.join(KATTA_PAPKA, katta))
+            hajm = os.path.getsize(os.path.join(KATTA_PAPKA, katta)) / 1048576
+            havola = f"{URL}/yukla/{katta}"
+            rec.update(katta=katta, katta_mb=round(hajm, 1), katta_nom=os.path.splitext(os.path.basename(out))[0])
+            # 1) Imkon bo'lsa — to'liq sifatda, siqmasdan (MTProto, 2000 MB gacha)
+            rec["bosqich"] = "Katta fayl Telegram'ga yuklanmoqda"
+            if await mt_yubor(user_id, os.path.join(KATTA_PAPKA, katta), turi, caption, rec["katta_nom"], bz,
+                              lambda u: rec.update(foiz=int(90 + 9 * u), bosqich=f"Telegram'ga yuklanmoqda: {int(100 * u)}%")):
+                await qoldiq_yubor(s, user_id, qoldiq)
+                rec.update(holat="tayyor", f="", turi=turi, izoh=toliq, foiz=100)
+                return
+            # 2) Bo'lmasa — havola + 50 MB lik nusxa
+            if ADMIN_IDS and not _MT["aytildi"]:
+                _MT["aytildi"] = True
+                await tg(s, "sendMessage", chat_id=min(ADMIN_IDS), text="⚠️ 50 MB dan katta fayl chatga to'liq sifatda yuborilmadi, havola berildi.\n"
+                         f"Sababi: {_MT['sabab'] or 'nomaʼlum'}\n\nHolatni /baza buyrug'i bilan tekshirasiz.")
+            ilova = f"\n\n📥 To'liq sifat ({hajm:.0f} MB): {havola}\n(havola {KATTA_KUN} kun ishlaydi)"
+            caption, qoldiq = izoh_bol(toliq, 1024 - len(ilova) - 4)
+            caption += ilova
+            kichik = None
+            if turi == "video":
+                dur = (await M.malumot(os.path.join(KATTA_PAPKA, katta)))["dur"]
+                kichik = await M.hajmga_moslash(os.path.join(KATTA_PAPKA, katta), papka, dur)
+            if kichik:
+                out = kichik
+            else:
+                await tg(s, "sendMessage", chat_id=user_id, text=caption,
+                         reply_markup={"inline_keyboard": [[{"text": "📥 To'liq faylni yuklab olish", "url": havola}]]})
+                await qoldiq_yubor(s, user_id, qoldiq)
+                rec.update(holat="tayyor", f="", turi=turi, izoh=toliq, foiz=100)
+                return
+        mid = []
+        fid = await tg_fayl(s, user_id, out, turi, caption, bz, mid)
+        if not fid:
+            raise M.MontajXato("Faylni yuborib bo'lmadi.")
+        rec["mid"] = mid + await qoldiq_yubor(s, user_id, qoldiq)
+        rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=toliq, foiz=100)
     except M.MontajXato as e:
         rec.update(holat="xato", xato=str(e))
         await olmos_qaytar(s, user_id, rec)
@@ -836,6 +885,7 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None, yolak="audio"):
         await tg(s, "sendMessage", chat_id=user_id, text="❌ Kutilmagan xato. Qaytadan urinib ko'ring.")
         await olmos_qaytar(s, user_id, rec)
     finally:
+        NAVBAT[yolak].tugadi(user_id)
         shutil.rmtree(papka, ignore_errors=True)
         if rec.get("holat") == "tayyor" and rec.get("olmos") == "bepul":
             q = await B.bepul(user_id)
@@ -1771,7 +1821,7 @@ async def tavsif_aylanma(s):
         try:
             bor = await B.tavsiflar()
             yoq = next((x["f"] for x in await B.qoshiq_royxat(2000) if x["f"] not in bor), None)
-            if yoq and not any(KUTMOQDA.values()) and not any(x.get("holat") == "ishlanmoqda" for x in ISHLAR.values()):
+            if yoq and not any(x.band() for x in NAVBAT.values()):
                 kut = 25 if await qoshiq_tavsifi(s, yoq) else 1800      # limit tugagan bo'lsa — yarim soatdan keyin
             elif yoq:
                 kut = 60
@@ -2994,8 +3044,9 @@ async def baza_holati():
         joy += "\n⏳ Oxirgi o'zgarish hozir saqlanmoqda" if ZAX["son"] != B.OZGARISH else ""
     else:
         joy = f"❌ Saqlanmayapti: {ZAX['xato'] or 'nomaʼlum sabab'}"
+    band = " · ".join(f"{n}: {sum(NAVBAT[k].faol.values())}/{JOY[k]} ishlamoqda, {len(NAVBAT[k].kut)} kutmoqda" for k, n in (("audio", "🎙 audio"), ("video", "🎬 video")))
     katta = "✅ chatga to'liq sifatda yuboriladi" if await mt_mijoz() else f"❌ faqat havola beriladi ({_MT['sabab'] or 'nomaʼlum'})"
-    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta (AI tinglab chiqqani: {eshitdi} ta)\n🎼 Fon musiqalar: {fon} ta\n\nSaqlanish joyi: {joy}\n\n📦 50 MB dan katta fayllar: {katta}"
+    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta (AI tinglab chiqqani: {eshitdi} ta)\n🎼 Fon musiqalar: {fon} ta\n\nSaqlanish joyi: {joy}\n\n📦 50 MB dan katta fayllar: {katta}\n\n⚙️ Server: {CPU:g} CPU, {XOTIRA:.0f} MB\n{band}"
             + (f"\n\n⚠️ DATABASE_URL ulanmadi: {B.DB_XATO}" if B.DB_XATO else ""))
 
 
