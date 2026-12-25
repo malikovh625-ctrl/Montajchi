@@ -1219,11 +1219,16 @@ The transcript is automatic and may contain mistakes: listen to the audio and tr
 The recording has up to three parts, always in this order:
 1) TANISHUV (introduction): the presenter greets, says who he is, for whom / from whom / on what occasion the greeting is.
    It may itself contain "Assalomu alaykum" and may be long. It lasts until the presenter has completely finished it, including
-   the handover sentence, for example: "boshladik", "tabrikni o'qib eshittiraman", "tabrikni o'qib beraman",
-   "tabrikni eshitamiz", "marhamat, tinglang", "tabrik sizga".
+   the handover sentence, for example: "boshladim", "boshladik", "diqqat bilan tinglang", "tinglang", "eshiting", "quloq soling",
+   "tabrikni o'qib eshittiraman", "tabrikni o'qib beraman", "tabrikni eshitamiz", "marhamat, tinglang", "tabrik sizga".
 2) TABRIK (the greeting itself): starts right AFTER the handover sentence, normally with a new "Assalomu alaykum ..." spoken
    to the person being congratulated. The handover sentence still belongs to part 1.
    Do not mistake the presenter's own first "Assalomu alaykum" for the beginning of part 2.
+   Decide in this order: (a) a handover phrase such as "boshladim / diqqat bilan tinglang / tinglang / eshiting" -> part 2 is the first
+   sentence after it; (b) a second "Assalomu alaykum" addressed to the congratulated person -> part 2 is that word; (c) if neither exists,
+   use the MEANING of the text: part 2 starts at the first sentence spoken directly to the congratulated person (his or her name or
+   "onajonim, opajonim, do'stim...", "sizni ... bilan tabriklayman", wishes), after the presenter's greetings, names and "kim nomidan" are over.
+   Lines that contain such phrases, found by a word search (may be wrong or empty): {belgi}
    If the recording has no introduction at all (it begins directly with the greeting to the person), part 2 starts at line 1.
 3) SHER (poem): where the speaker starts RECITING VERSE. How to recognise it:
    - short lines of similar length (usually 7-11 syllables) in quatrains, spoken with a steady rhythm;
@@ -1286,6 +1291,22 @@ Transcript:
 Answer JSON only:
 {{"boshlovchi": "<what the introduction shows>", "murojaat": ["<forms of address found>"], "sher": "<what the poem shows>",
   "kimdan": "<id>", "kimga": "<id>", "ishonch": "yuqori" | "past", "dalil": "<short: the decisive words>"}}"""
+
+TABRIK_PROMPT = """You get the first {o:.0f} seconds of a recorded Uzbek greeting (tabriknoma) and its automatic transcript:
+[line number] (start time) text
+{matn}
+
+First comes the INTRODUCTION: the presenter greets the listeners, asks how they are, says who he is, for whom, from whom ("... nomidan") and on what
+occasion the greeting is. Then the GREETING ITSELF begins and background music must change exactly on its first word. Find that word.
+Go through the lines one by one and mark each as K (introduction) or T (the greeting itself). Judge by meaning and by what you hear
+(a pause, a new tone, as if reading aloud or speaking to the person):
+ - K: hello to listeners, small talk, the presenter's name, names of sender and receiver in the third person, the occasion, and handover phrases
+   ("boshladim", "diqqat bilan tinglang", "tinglang", "eshiting", "o'qib eshittiraman");
+ - T: speech addressed to the congratulated person ("aziz onajonim", "sizni ... tabriklayman"), praise, wishes, memories, or a new "Assalomu alaykum" to him or her.
+The answer is the first T line after which the introduction does not return. If there is no introduction at all, the answer is line 1.
+A first estimate was line {taxmin}; it may be wrong. Lines with typical starting phrases: {belgi}
+Answer JSON only: {{"belgilar": "<K/T for each line>", "satr": <line number>, "boshi": "<first 3-5 words of the greeting itself, copied from the transcript>",
+  "sabab": "<short, in Uzbek>"}}"""
 
 SHER_PROMPT = """This is a fragment ({a:.0f}-{o:.0f} s) of a recorded Uzbek greeting. Somewhere in it the speaker passes from ordinary speech to
 RECITING A POEM, and background music must change exactly on the first word of the poem. Find that word.
@@ -1612,18 +1633,82 @@ def salommi(sozlar, i):
         (w == "salom" and i + 1 < len(sozlar) and B.normal(sozlar[i + 1][0]).startswith(("alayk", "aleyk")))
 
 
-TOPSHIRISH = re.compile(r"boshladi[km]|boshlaymi[zn]|eshit(ami[zn]|ing|tiraman|tiramiz|asiz)|tinglang|tinglaymiz|marhamat|"
-                        r"o ?q(ib|iyman|iymiz)( |$)|uqib")
+# Tabrik boshlanishini bildiradigan so'zlar (normallashtirilgan matnda): kuchli va oddiy
+BOSHLASH = re.compile(r"\b(boshladi[km]|boshlay(man|miz|mizmi|pman|pmiz|lik)|boshlayap(man|miz)|diqqat bilan( \w+)? (tingla|eshit)\w*|diqqat qiling\w*|"
+                      r"diqqatingiz\w* \w+|quloq (soling|tuting)\w*|marhamat( \w+)? (tingla|eshit)\w*|"
+                      r"tabri\w+( \w+)? (tinglang|eshiting|boshlandi|boshlanadi)\w*)\b")
+TINGLASH = re.compile(r"\b(tinglang(iz|lar|izlar)?|eshiting(iz|lar|izlar)?|eshitami[zn]\w*|tinglaymiz|eshittira(man|miz)|eshitasiz\w*|marhamat|"
+                      r"oq(ib|iyman|iymiz)( (beraman|beramiz|eshittiraman|eshittiramiz))?)\b")
+SHER_ELONI = re.compile(r"\b(sher\w*|misra\w*|tortlik\w*|satrlar\w*)\b.*\b(bagishla\w*|qabul \w+|oqi\w*|eshit\w*|tingla\w*|atadi\w*|atayman|yolla\w*)\b")
+TANISH_SOZ = re.compile(r"\b(nomidan|tomonidan|mikrofon\w*|boshlovchi\w*|tinglovchi\w*|tabriknoma\w*|yolla\w*|yubor\w*|tabriklaydi\w*|buyurtma\w*)\b")
 
 
-def qoida_tabrik(sozlar):
-    """AI tahlil qila olmasa: «...tabrikni o'qib eshittiraman»dan keyingi yoki ikkinchi «Assalomu alaykum»."""
-    salom = [i for i in range(len(sozlar)) if salommi(sozlar, i)]
-    for i in salom:
-        if i >= 4 and TOPSHIRISH.search(B.normal(" ".join(x[0] for x in sozlar[max(0, i - 12):i]))):
-            return i
-    keyin = [i for i in salom if i >= 8 and sozlar[i][1] - sozlar[0][1] >= 6]
-    return keyin[0] if keyin else None
+def belgi_top(sozlar, satr):
+    """Matndan tabrik boshlanishi mumkin bo'lgan joylar -> [(kuch, so'z raqami, aytilgan belgi)], vaqt tartibida.
+    3 — «boshladim / diqqat bilan tinglang / eshiting» va undan keyingi salom; 2 — shunday so'zning o'zi (tabrik undan keyingi gapdan);
+    1.5 — ikkinchi «Assalomu alaykum»; 1 — faqat «tinglang/eshiting»."""
+    n, matn, joy = len(sozlar), "", []                 # matndagi har bir belgi qaysi so'zga tegishli
+    for i, x in enumerate(sozlar):
+        q = B.normal(x[0]).replace(" ", "") + " "
+        matn += q
+        joy += [i] * len(q)
+    qator = {i: r for r in satr for i in r}
+    salom = [i for i in range(n) if salommi(sozlar, i)]
+    topildi = [(2, m) for m in BOSHLASH.finditer(matn)] + [(1, m) for m in TINGLASH.finditer(matn)]
+    natija = {}
+    for kuch, m in sorted(topildi, key=lambda x: x[1].start()):
+        i, oxir = joy[m.start()], joy[m.end() - 1]
+        keyin = next((x for x in salom if oxir < x <= oxir + 18 and sozlar[x][1] - sozlar[oxir][2] <= 12), None)
+        if keyin is not None:
+            kuch, k = 3, keyin
+        else:
+            k, r = oxir + 1, qator[oxir]
+            if r[-1] - oxir <= 3 and sozlar[oxir][0][-1:] not in ".!?":     # «...tinglang bo'lmasa» — gap oxirigacha
+                k = r[-1] + 1
+        if k < n and (k not in natija or natija[k][0] < kuch):
+            natija[k] = (kuch, k, " ".join(x[0] for x in sozlar[i:oxir + 1]).strip(" .,!?"))
+    # «boshladim, diqqat bilan tinglang» — ketma-ket belgilar bitta: oxirgisidan keyin boshlanadi
+    r = [natija[k] for k in sorted(natija)]
+    r = [x for q, x in enumerate(r) if not (q + 1 < len(r) and r[q + 1][1] - x[1] <= 6 and sozlar[r[q + 1][1]][1] - sozlar[x[1]][1] <= 6 and x[0] < 3)]
+    bor = {x[1] for x in r}
+    r += [(1.5, i, "ikkinchi salom") for i in salom if i not in bor and i >= 6 and sozlar[i][1] - sozlar[0][1] >= 5]
+    return sorted(r, key=lambda x: x[1])
+
+
+def belgi_mos(belgilar, sozlar, tab):
+    """AI ko'rsatgan joy yonidagi aytilgan belgi (bo'lsa) — tabrik aynan o'shandan boshlanadi."""
+    t = sozlar[tab][1]
+    oraliq = {3: (-8, 15), 2: (-8, 8), 1.5: (-5, 8), 1: (-5, 2.5)}
+    yaqin = [x for x in belgilar if oraliq[x[0]][0] <= sozlar[x[1]][1] - t <= oraliq[x[0]][1]]
+    if salommi(sozlar, tab):                           # AI salomni ko'rsatdi: faqat undan keyingi, topshirishdan so'nggi salom kuchliroq
+        yaqin = [x for x in yaqin if x[1] == tab or (x[0] >= 3 and x[1] > tab)]
+    return max(yaqin, key=lambda x: (x[0], -abs(sozlar[x[1]][1] - t))) if yaqin else None
+
+
+def qoida_tabrik(sozlar, satr=None, belgilar=None):
+    """AI tahlil qila olmasa: aytilgan so'zlar, ikkinchi salom, bo'lmasa — tanishuv gaplari («... nomidan») tugagan joy."""
+    satr = satr or satrlarga(sozlar)
+    belgilar = belgi_top(sozlar, satr) if belgilar is None else belgilar
+    uzun = sozlar[-1][2] - sozlar[0][1]
+    chek = sozlar[0][1] + min(max(45, uzun * 0.5), uzun * 0.75)
+    for kam in (3, 2, 1.5, 1):
+        x = next((x for x in belgilar if x[0] >= kam and x[1] >= 4 and
+                  sozlar[x[1]][1] <= (chek if kam > 1 else sozlar[0][1] + uzun * 0.4)), None)
+        if x:
+            return x[1]
+    tan = [k for k, q in enumerate(satr) if sozlar[q[0]][1] <= chek and TANISH_SOZ.search(B.normal(" ".join(sozlar[i][0] for i in q)))]
+    return satr[tan[-1] + 1][0] if tan and tan[-1] + 1 < len(satr) else None
+
+
+def elondan_keyin(sozlar, satr, i):
+    """«Ushbu she'rni sizga bag'ishlayman» — hali she'r emas: keyingi satrga o'tamiz."""
+    for _ in range(2):
+        k = next(k for k, q in enumerate(satr) if i in q)
+        if k + 1 < len(satr) and i == satr[k][0] and SHER_ELONI.search(B.normal(" ".join(sozlar[x][0] for x in satr[k]))):
+            i = satr[k + 1][0]
+        else:
+            break
+    return i
 
 
 def bogin(t):
@@ -1725,19 +1810,42 @@ def gemini_chegara_fn(s):
         satr = satrlarga(sozlar)
         matn = "\n".join(f"[{k + 1}] ({sozlar[r[0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in r) for k, r in enumerate(satr))
         log.info("Matn (%s, %d so'z):\n%s", usul, len(sozlar), matn[:6000])
+        izlar = [usul]                                 # bot egasi /tafsilot bilan ko'radigan izoh
+        belgilar = belgi_top(sozlar, satr)
+
+        def satri(i):
+            return next(k + 1 for k, r in enumerate(satr) if i in r)
+        belgi_m = ", ".join(f"line {satri(i)} («{b}»)" for _, i, b in belgilar[:8]) or "-"
         holat(26, "Sun'iy intellekt so'zlarni tahlil qilmoqda")
         j, model = await gemini_json(s, TAHLIL_MODELLAR, [{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
-                                                          {"text": PROMPT.format(matn=matn, dur=dur)}])
+                                                          {"text": PROMPT.format(matn=matn, dur=dur, belgi=belgi_m)}])
         # --- 2-qism: tabrik ---
         if j:
             t = j.get("tabrik") if isinstance(j.get("tabrik"), dict) else None
             tab = soz_top(sozlar, satr, t.get("satr"), str(t.get("boshi", ""))) if t else None
-            if tab is not None and not salommi(sozlar, tab):
-                # AI topshirish gapini ham tabrikka qo'shib yuborgan bo'lsa — undan keyingi salomga suramiz
-                tab = next((i for i in range(tab + 1, len(sozlar)) if sozlar[i][1] <= sozlar[tab][1] + 15 and salommi(sozlar, i)), tab)
+            b = belgi_mos(belgilar, sozlar, tab) if tab is not None else None
+            kuchli = next((x for x in belgilar if x[0] >= 3 and sozlar[x[1]][1] <= sozlar[0][1] + max(45, dur * 0.5)), None)
+            if b is None and not (tab is not None and salommi(sozlar, tab) and not kuchli):
+                # aytilgan belgi yo'q yoki AI boshqa joyni ko'rsatyapti — matn mazmuni bo'yicha alohida aniqlaymiz
+                holat(28, "Tabrik boshlangan joy aniqlanmoqda")
+                o = min(dur, max(75.0, (sozlar[tab][1] if tab is not None else 0) + 40, (sozlar[kuchli[1]][1] if kuchli else 0) + 40), 420.0)
+                jt, _m = await gemini_json(s, TAHLIL_MODELLAR, [
+                    {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, 0.0, o)).decode()}},
+                    {"text": TABRIK_PROMPT.format(o=o, taxmin=satri(tab) if tab is not None else "-", belgi=belgi_m, matn="\n".join(
+                        q for q, r in zip(matn.split("\n"), satr) if sozlar[r[0]][1] < o))}])
+                yangi = soz_top(sozlar, satr, jt["satr"], str(jt.get("boshi", ""))) if jt and jt.get("satr") else None
+                if yangi is not None and sozlar[yangi][1] <= o:
+                    tab = yangi
+                    izlar.append("tabrik matn mazmunidan topildi" + (f": {str(jt.get('sabab'))[:120]}" if jt.get("sabab") else ""))
+                elif kuchli:
+                    tab = kuchli[1]
+                b = belgi_mos(belgilar, sozlar, tab) if tab is not None else None
+            if b:
+                tab = b[1]
+                izlar.append(f"tabrik belgisi: «{b[2]}»")
             sherlar = [soz_top(sozlar, satr, x.get("satr"), str(x.get("boshi", ""))) for x in j.get("sherlar") or [] if isinstance(x, dict)]
         else:
-            tab = qoida_tabrik(sozlar)
+            tab = qoida_tabrik(sozlar, satr, belgilar)
             sherlar = [qoida_sher(sozlar, satr, tab or 0)]
         kirish = tab is not None and sozlar[tab][1] - sozlar[0][1] >= 2.5       # tabrikdan oldin tanishuv bormi
         qismlar = [{"tur": "tanishuv" if kirish or (tab is None and j is None) else "tabrik", "bosh": 0.0}]
@@ -1748,9 +1856,6 @@ def gemini_chegara_fn(s):
 
         def mos(i):
             return i and quyi <= sozlar[i][1] < dur - 4
-
-        def satri(i):
-            return next(k + 1 for k, r in enumerate(satr) if i in r)
 
         async def sher_izla(nega):
             """Butun yozuvni faqat she'r uchun qayta tinglatish."""
@@ -1770,7 +1875,8 @@ def gemini_chegara_fn(s):
             izlar.append(f"{nega} → qayta izlandi: " + (f"{sozlar[i][1]:.0f}-soniya, ishonch {js.get('ehtimol')}%" if i is not None else
                                                           "topilmadi" if js else "AI javob bermadi"))
             return i if mos(i) else None
-        izlar = [usul]                                 # bot egasi /tafsilot bilan ko'radigan izoh
+        izlar.append(f"Tabrik {sozlar[tab][1]:.1f}-soniyada: «" + " ".join(x[0] for x in sozlar[tab:tab + 8]) + "…»" if tab is not None
+                     else "Tabrik boshi topilmadi")
         vazn = [x for x in await asyncio.to_thread(vazn_sher, sozlar, tab or 0) if mos(x[1])]
         sher = next((i for i in sorted(x for x in sherlar if x) if mos(i)), None)
         izlandi = False
@@ -1805,6 +1911,14 @@ def gemini_chegara_fn(s):
                         sher = boshqa
                         continue
                 break
+        if sher is None:                                   # oxirgi chora: she'r e'lon qilingan gapdan keyingi satr
+            for k, q in enumerate(satr[:-4]):
+                if mos(satr[k + 1][0]) and SHER_ELONI.search(B.normal(" ".join(sozlar[i][0] for i in q))):
+                    sher = satr[k + 1][0]
+                    izlar.append("she'r e'lon qilingan gapdan keyin olindi")
+        if sher is not None:
+            yangi = elondan_keyin(sozlar, satr, sher)
+            sher = yangi if mos(yangi) else sher
         if sher is not None:
             if sozlar[sher][1] - quyi < 2.5:               # tabrikning o'zi she'r bilan boshlangan
                 qismlar[-1]["tur"] = "sher"
@@ -2345,7 +2459,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
         if len({t["f"] for t in tanlov}) < 3:
             hisobot += f"\n⚠️ Botda atigi {len(fonlar)} xil fon musiqa bor. Uch qismda uch xil musiqa uchun kamida 3 ta kerak."
         if admin(user["id"]):
-            TAFSILOT[user["id"]] = hisobot + "\n\n📜 She'r:\n" + "\n".join("• " + x for x in info.get("sher_izoh") or ["tahlil bo'lmadi"]) + (
+            TAFSILOT[user["id"]] = hisobot + "\n\n📜 AI tahlili:\n" + "\n".join("• " + x for x in info.get("sher_izoh") or ["tahlil bo'lmadi"]) + (
                 f"\n\n🤖 {info.get('model') or 'AI javob bermadi'}\n\n📝 AI eshitgan matn (soniyasi bilan):\n{info.get('matn') or '-'}")
         log.info("%s", hisobot)                # qismlar va qo'shiq tafsiloti faqat Render logida
         caption = TAYYOR_MATN
