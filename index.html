@@ -1040,7 +1040,7 @@
     <div id="ss-fon-blok"><div class="fonlar" id="ss-fonlar"></div></div>
   </div>
   <div class="ogoh"></div>
-  <button class="asosiy pulsar" id="ss-boshla">🎬 Video tayyorlash · 💎 3</button>
+  <button class="asosiy pulsar" id="ss-boshla">🎬 Video tayyorlash</button>
   <div class="karta ss-katta" id="ss-katta" style="display:none">
     <div class="ss-katta-b">⚠️ <b>Video 512 MB dan katta bo'lmasligi kerak</b></div>
     <p id="ss-katta-m"></p>
@@ -1563,7 +1563,7 @@ function tekshir() {
         const r = d.ishlar[x.i]; if (!r) return;
         if (r.holat === 'tayyor') { Object.assign(x, { h: (r.f || r.katta) ? 'tayyor' : 'chat', dur: r.dur || x.dur || '', mid: r.mid || [], f: r.f, s: r.s, turi: r.turi, c: r.izoh, katta: r.katta || '', kmb: r.katta_mb || 0, hj: r.katta_mb || r.mb || 0 });
           if (r.manba) { const m = r.manba; x.mbr = m.rasmlar || []; x.mb = { ovoz: m.ovoz, audio: m.audio, nisbat: m.nisbat, uslub: m.uslub, mavzu: m.mavzu, rn: (m.rasmlar || []).length }; }
-          tySaqla(x); ozg = true;
+          tySaqla(x); ozg = true; ssRasmTozala(x.i);
           if (joriy === 'tayyor') { $('#tayyor-matn').textContent = '✅ Montaj tayyor! Uni chatda yoki «Tayyor montajlar»da tinglashingiz mumkin.'; tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } }
         else if (r.holat === 'xato') { Object.assign(x, { h: 'xato', c: r.xato }); tySaqla(x); ozg = true; }
         else if (r.foiz != null && r.foiz !== x.foiz) { x.foiz = r.foiz; ozg = true; }
@@ -1827,6 +1827,21 @@ function ssRasmSaqla() {
 function ssRasmTikla() {
   try { const l = JSON.parse(localStorage.getItem('mj_ss_tg') || '[]');
     if (Array.isArray(l) && l.length && !ssRasmlar.length) ssRasmlar = l.map(r => ({ tg: r, url: eshitUrl(r.f, r.s) })); } catch (e) {}
+}
+// video tayyor bo'lib, chatga yuborilgach — shu videoda ishlatilgan rasmlar bo'limdan olinadi (keyin qo'shilganlari qoladi)
+let ssIshlatilgan = null;       // {ish, r: [rasm obyektlari], f: [bot orqali kelgan rasmlar]}
+function ssIshSaqla(ish, rasmlar) {
+  ssIshlatilgan = { ish, r: rasmlar, f: rasmlar.filter(x => x.tg).map(x => x.tg.f) };
+  try { localStorage.setItem('mj_ss_ish', JSON.stringify({ ish, f: ssIshlatilgan.f })); } catch (e) {}
+}
+function ssRasmTozala(ish) {
+  let u = ssIshlatilgan;
+  if (!u || u.ish !== ish) { try { u = JSON.parse(localStorage.getItem('mj_ss_ish') || 'null'); } catch (e) { u = null; } }   // ilova yopib-ochilgan
+  if (!u || u.ish !== ish) return;
+  const ob = new Set(u.r || []), fl = new Set(u.f || []);
+  ssRasmlar = ssRasmlar.filter(x => { const ol = ob.has(x) || (x.tg && fl.has(x.tg.f)); if (ol && x.f) URL.revokeObjectURL(x.url); return !ol; });
+  ssIshlatilgan = null; try { localStorage.removeItem('mj_ss_ish'); } catch (e) {}
+  ssRasmSaqla(); ssChiz();
 }
 function botRasmlariniOl() {
   if (!tg || !tg.initData) return;
@@ -2286,7 +2301,7 @@ function ssKuzat() {
   fetch('/api/holat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: tg.initData, ishlar: [ssIsh] }) })
     .then(r => r.json()).then(d => {
       const r = d.ok && d.ishlar[ssIsh]; if (!r) return;
-      if (r.holat === 'tayyor' || r.holat === 'nomalum') { const i = ssIsh; ssIsh = null; ssJr(100, true); tekshir(); ssOxirgi = i;
+      if (r.holat === 'tayyor' || r.holat === 'nomalum') { const i = ssIsh; ssIsh = null; ssJr(100, true); if (r.holat === 'tayyor') ssRasmTozala(i); tekshir(); ssOxirgi = i;
         tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); return; }
       if (r.holat === 'xato') { ssIsh = null; $('#ss-jarayon').style.display = 'none'; $('#ss-boshla').style.display = 'block'; ogoh('slaydshou', '❌ ' + (r.xato || 'Xato')); tekshir(); return; }
       ssJr(Math.max(10, Math.round(10 + (r.foiz || 0) * 0.9)), false);
@@ -2338,7 +2353,7 @@ $('#ss-kamayt').onclick = () => {
   const savol = `Oxirgi ${ssRasmlar.length - n} ta rasm olib tashlansinmi? (${n} ta qoladi)`;
   if (tg && tg.showConfirm && tg.isVersionAtLeast && tg.isVersionAtLeast('6.2')) tg.showConfirm(savol, y => { if (y) ok(); }); else if (confirm(savol)) ok();
 };
-function ssTugmaStd() { return '🎬 Video tayyorlash · ' + (OLM.bepul && OLM.bepul.video ? '🎁 Bepul' : '💎 ' + (OLM.narx.video || 3)); }
+function ssTugmaStd() { return '🎬 Video tayyorlash' + (OLM.bepul && OLM.bepul.video ? '' : ' · 💎 ' + (OLM.narx.video || 3)); }
 function ssTugmaMatn(m) { const b = $('#ss-boshla'); b.textContent = m || ssTugmaStd(); b.disabled = !!m; }
 $('#ss-boshla').onclick = () => { ssSiqish = false; ssBoshla(); };
 async function ssBoshla() {
@@ -2362,11 +2377,11 @@ async function ssBoshla() {
   try { localStorage.setItem('mj_oxirgi_fon', yangiFon); } catch (e) {}
   const ssParams = Object.assign({ nisbat: '9:16', uslub: 'kartochka', mavzu: yangiFon, siqish: ssSiqish }, ssAudio ? { audio_f: ssAudio.f, audio_s: ssAudio.s } : {});
   if (ssAudioFayl) fd.append('audio', ssAudioFayl, ssAudioFayl.name);
-  const rasmTartib = []; let y = 0;
-  for (let i = 0; i < ssRasmlar.length; i++) {
-    const r = ssRasmlar[i];
+  const rasmTartib = [], yuborilgan = ssRasmlar.slice(); let y = 0;
+  for (let i = 0; i < yuborilgan.length; i++) {
+    const r = yuborilgan[i];
     if (r.tg) { rasmTartib.push({ f: r.tg.f, s: r.tg.s }); continue; }
-    ssTugmaMatn(`📤 Rasmlar tayyorlanmoqda… ${i + 1}/${ssRasmlar.length}`);
+    ssTugmaMatn(`📤 Rasmlar tayyorlanmoqda… ${i + 1}/${yuborilgan.length}`);
     fd.append('rasm', await rasmKichrayt(r.f), `rasm${y}.jpg`);
     rasmTartib.push({ y: y++ });
   }
@@ -2384,7 +2399,7 @@ async function ssBoshla() {
       tarix.unshift({ a: 'slaydshou', t: 'video', n: nom.slice(0, 28), v: Date.now() }); saqla();
       if (d.ish) tyQosh({ i: d.ish, a: 'slaydshou', n: nom.slice(0, 40), v: Date.now(), h: 'kut' });
       if (d.balans != null) { OLM.balans = d.balans; olmosYukla(); }
-      ssIsh = d.ish; ssJr(10, false); $('#ss-jarayon').scrollIntoView({ behavior: 'smooth', block: 'center' }); ssKuzat();
+      ssIsh = d.ish; ssIshSaqla(d.ish, yuborilgan); ssJr(10, false); $('#ss-jarayon').scrollIntoView({ behavior: 'smooth', block: 'center' }); ssKuzat();
       tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
     } else if (d.kod === 'katta') { ssIsh = null; ssKattaKorsat(d.taxmin || 513); }
     else if (d.kod === 'olmos') { ssIsh = null; $('#ss-jarayon').style.display = 'none'; OLM.balans = d.balans; olmosYetmadi('video'); }
