@@ -379,7 +379,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     try:
         tugash = min(dur, bolaklar(await pcm_oqi(ovoz))[-1][1])
         soz_oxiri = float((t or {}).get("nutq_oxiri") or 0)
-        if soz_oxiri and tugash - soz_oxiri > 1.5:      # so'zdan ancha keyingi tovush — shovqin yoki tugma ovozi
+        if soz_oxiri and 1.5 < tugash - soz_oxiri < 5:  # so'zdan sal keyingi tovush — shovqin yoki tugma ovozi (ko'p bo'lsa — nutq, kesmaymiz)
             tugash = min(dur, soz_oxiri + 0.2)
     except Exception:
         log.exception("Nutq oxiri")

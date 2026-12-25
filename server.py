@@ -1269,14 +1269,14 @@ def soniya(x, yoq=None):
         return yoq
 
 
-async def nutq_sozlar(s, b64, dur):
-    """Ovoz -> [(so'z, boshi, oxiri)] — maxsus nutq modeli har bir so'zning vaqtini beradi."""
+async def nutq_parcha(s, wav, dur):
+    """~1.5 daqiqalik parcha -> [(so'z, boshi, oxiri)] (parcha boshidan). Maxsus nutq modeli har bir so'zning vaqtini beradi."""
     for tillar in (["uz-UZ"], []):
         att = {"wordTimestamp": True}
         if tillar:
             att["languageCodes"] = tillar
-        d = await gemini_post(s, NUTQ_MODEL, {"contents": [{"parts": [{"inline_data": {"mime_type": "audio/mp3", "data": b64}}]}],
-                                              "generationConfig": {"audioTranscriptionConfig": att}}, max(120, dur))
+        d = await gemini_post(s, NUTQ_MODEL, {"contents": [{"parts": [{"inline_data": {"mime_type": "audio/wav", "data": wav}}]}],
+                                              "generationConfig": {"audioTranscriptionConfig": att}}, 150)
         if not d:
             continue
         sozlar, oldingi = [], 0.0
@@ -1290,15 +1290,52 @@ async def nutq_sozlar(s, b64, dur):
                         continue
                     a = max(a, oldingi); o = max(a, o)
                     sozlar.append((soz, a, o)); oldingi = o
-        if len(sozlar) >= 4 and sozlar[-1][2] > dur * 0.5:
+        if sozlar:
             return sozlar
-        log.warning("Nutq modeli: %d ta so'z — yetarli emas", len(sozlar))
     return []
 
 
-async def bolak_sozlar(s, pcm, dur):
-    """Zaxira: ovoz pauzalardan bo'laklanadi, har bo'lak raqami bilan yuboriladi — vaqt bo'lakning o'zidan ma'lum."""
+def eshitilmagan(sozlar, bl):
+    """Ovoz bor, lekin matnga tushmagan nutq bo'laklari (har birida kamida 1.2 s)."""
+    return [(a, o) for a, o in bl if o - a >= 1.2 and sum(max(0.0, min(o, z) - max(a, x)) for _, x, z in sozlar) < (o - a) * 0.2]
+
+
+async def sozga_aylantir(s, pcm, holat=lambda f, m: None):
+    """Butun yozuv -> so'zlar. Uzun yozuvda oxiri (ko'pincha she'r!) tushib qolmasligi uchun parchalab eshittiriladi,
+    matnga tushmagan joylar boshqa usulda qayta tinglatiladi. -> (so'zlar, izoh)"""
     bl = M.bolaklar(pcm)
+    parchalar = []
+    for a, o in bl:
+        if parchalar and o - parchalar[-1][0] <= 95:
+            parchalar[-1][1] = o
+        else:
+            parchalar.append([a, o])
+    qulf, tayyor = asyncio.Semaphore(3), [0]
+
+    async def bir(a, o):
+        a, o = max(0.0, a - 0.2), o + 0.3
+        async with qulf:
+            w = await nutq_parcha(s, base64.b64encode(M.wav_bolak(pcm, a, o)).decode(), o - a)
+        tayyor[0] += 1
+        holat(16 + int(8 * tayyor[0] / len(parchalar)), "Sun'iy intellekt tinglab, so'zga aylantirmoqda")
+        return [(x, a + b0, a + b1) for x, b0, b1 in w]
+    sozlar = [w for l in await asyncio.gather(*(bir(a, o) for a, o in parchalar)) for w in l]
+    nutq = sum(o - a for a, o in bl)
+    yoq = eshitilmagan(sozlar, bl)
+    asl = sum(o - a for a, o in yoq)
+    if asl > max(4.0, nutq * 0.03):
+        holat(24, "Tushib qolgan so'zlar qayta tinglanmoqda")
+        yangi = await bolak_sozlar(s, pcm, yoq)
+        sozlar = sorted([w for w in sozlar if not any(a <= (w[1] + w[2]) / 2 <= o for a, o in yoq)] + yangi, key=lambda w: w[1])
+        yoq = eshitilmagan(sozlar, bl)
+    qoldi = sum(o - a for a, o in yoq)
+    izoh = f"matnga aylandi: nutqning {100 - round(100 * qoldi / max(nutq, 1))}% i" + (f" ({asl:.0f} soniyasi qayta tinglandi)" if asl > max(4.0, nutq * 0.03) else "")
+    log.info("Ovoz -> matn: %d parcha, %d so'z, %s", len(parchalar), len(sozlar), izoh)
+    return (sozlar if qoldi < nutq * 0.6 else []), izoh
+
+
+async def bolak_sozlar(s, pcm, bl):
+    """Ko'rsatilgan nutq bo'laklari raqami bilan yuboriladi — vaqt bo'lakning o'zidan ma'lum."""
     guruhlar, g, uz = [], [], 0.0
     for i, (a, o) in enumerate(bl):
         if g and uz + o - a > 80:
@@ -1322,8 +1359,6 @@ async def bolak_sozlar(s, pcm, dur):
         for x in (j or {}).get("bolaklar") or []:
             if isinstance(x, dict) and isinstance(x.get("n"), int) and x["n"] - 1 in g:
                 matnlar[x["n"] - 1] = str(x.get("matn") or "")
-    if len(matnlar) < len(bl) * 0.6:
-        return []
     sozlar = []
     for i, (a, o) in enumerate(bl):
         w = matnlar.get(i, "").split()
@@ -1483,9 +1518,7 @@ def gemini_chegara_fn(s):
             b64 = base64.b64encode(f.read()).decode()
         pcm = await M.pcm_oqi(path)
         holat(16, "Sun'iy intellekt tinglab, so'zga aylantirmoqda")
-        sozlar, usul = await nutq_sozlar(s, b64, dur), NUTQ_MODEL
-        if not sozlar:
-            sozlar, usul = await bolak_sozlar(s, pcm, dur), "bo'laklar"
+        sozlar, usul = await sozga_aylantir(s, pcm, holat)
         if not sozlar:
             log.warning("AI ovozni so'zga aylantira olmadi")
             return None
@@ -1522,8 +1555,13 @@ def gemini_chegara_fn(s):
         async def sher_izla(nega):
             """Butun yozuvni faqat she'r uchun qayta tinglatish."""
             holat(29, "She'r qismi izlanmoqda")
+            qism = path + ".she.mp3"
+            await M.ishga(["-ss", f"{max(0.0, quyi - 1):.2f}", "-i", path, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", qism], timeout=300)
+            with open(qism, "rb") as f:
+                b64q = base64.b64encode(f.read()).decode()
             js, m2 = await gemini_json(s, TAHLIL_MODELLAR, [
-                {"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+                {"text": f"The audio below starts at second {max(0.0, quyi - 1):.0f} of the recording; transcript times count from the recording's beginning."},
+                {"inline_data": {"mime_type": "audio/mp3", "data": b64q}},
                 {"text": SHER_IZLA_PROMPT.format(matn=matn, boshi=satri(tab) if tab is not None else 1,
                                                  nomzod=", ".join(str(satri(i)) for _, i in vazn[:4]) or "-")}])
             i = None
@@ -1532,7 +1570,7 @@ def gemini_chegara_fn(s):
             izlar.append(f"{nega} → qayta izlandi: " + (f"{sozlar[i][1]:.0f}-soniya, ishonch {js.get('ehtimol')}%" if i is not None else
                                                           "topilmadi" if js else "AI javob bermadi"))
             return i if mos(i) else None
-        izlar = []                                     # bot egasi /tafsilot bilan ko'radigan izoh
+        izlar = [usul]                                 # bot egasi /tafsilot bilan ko'radigan izoh
         vazn = [x for x in vazn_sher(sozlar, tab or 0) if mos(x[1])]
         sher = next((i for i in sorted(x for x in sherlar if x) if mos(i)), None)
         izlandi = False
@@ -1540,7 +1578,7 @@ def gemini_chegara_fn(s):
             izlar.append("1-tahlil: " + (f"she'r {sozlar[sher][1]:.0f}-soniyada" if sher is not None else "she'r topilmadi"))
             if sher is None:
                 izlandi, sher = True, await sher_izla("1-tahlilda yo'q")
-        if sher is None and vazn and vazn[0][0] >= 7:      # AI topmadi/javob bermadi, vazn va qofiya esa aniq she'rni ko'rsatyapti
+        if sher is None and vazn and vazn[0][0] >= 6:      # AI topmadi/javob bermadi, vazn va qofiya esa aniq she'rni ko'rsatyapti
             kuchli = vazn[0][0]
             sher = min(i for b0, i in vazn if b0 >= kuchli - 2)
             izlar.append(f"vazn va qofiya bo'yicha topildi: {sozlar[sher][1]:.0f}-soniya")
