@@ -1063,7 +1063,7 @@
     </div>
   </div>
   <div class="ss-chegara">⚠️ Video hajmi <b>512 MB</b> dan oshmasligi kerak — oshsa, video yuborilmaydi.</div>
-  <p class="izoh" style="margin-top:10px" id="ss-uslub-izoh">Rasmlar ramkali kartochka bo'lib chiroyli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi. Har bir videoga boshqa fon tanlanadi. Video 9:16 o'lchamda tayyorlanadi.</p>
+  <p class="izoh" style="margin-top:10px" id="ss-uslub-izoh">Har bir rasmga oltin ramka qo'yiladi, u gulli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi. Har bir videoga boshqa fon tanlanadi. Video 9:16 o'lchamda tayyorlanadi.</p>
 </section>
 
 <!-- ============ TOIFA TANLASH OYNASI ============ -->
@@ -2295,7 +2295,7 @@ function uslubIzoh() {
   const k = chip('slaydshou', 'uslub') === 'kartochka';
   $('#ss-fon-blok').style.display = k ? 'block' : 'none';
   $('#ss-uslub-izoh').textContent = k
-    ? "Rasmlar ramkali kartochka bo'lib chiroyli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi. Har bir videoga boshqa fon tanlanadi. Video 9:16 o'lchamda tayyorlanadi."
+    ? "Har bir rasmga oltin ramka qo'yiladi, u gulli fon ustiga uchib kiradi, sekin kattalashadi va aylanib uchib chiqadi. Har bir videoga boshqa fon tanlanadi. Video 9:16 o'lchamda tayyorlanadi."
     : "Har bir rasm ekranni to'liq egallaydi, sekin suzadi va silliq o'tishlar bilan almashadi.";
 }
 $('#slaydshou .chips[data-nom="uslub"]').addEventListener('click', () => setTimeout(uslubIzoh, 0));

@@ -1,0 +1,847 @@
+"""ffmpeg bilan montaj amallari (faqat standart kutubxona)."""
+import asyncio
+import json
+import logging
+import os
+import re
+import shutil
+import sys
+
+
+def ffmpeg_yoli():
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return shutil.which("ffmpeg") or "ffmpeg"
+
+
+log = logging.getLogger("montajchi")
+FFMPEG = ffmpeg_yoli()
+X264 = ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+
+
+class MontajXato(Exception):
+    pass
+
+
+def server_kuchi():
+    """Serverga ajratilgan protsessor (0.5, 1, 2 ...) va xotira (MB). Tarif oshirilsa bot buni o'zi sezadi."""
+    def oqi(*yollar):
+        for y in yollar:
+            try:
+                with open(y) as f:
+                    return f.read().split()
+            except OSError:
+                pass
+        return []
+    cpu, xotira = float(os.cpu_count() or 1), 0.0
+    q = oqi("/sys/fs/cgroup/cpu.max")
+    if len(q) == 2 and q[0] != "max":
+        cpu = int(q[0]) / int(q[1])
+    else:
+        a, b = oqi("/sys/fs/cgroup/cpu/cpu.cfs_quota_us"), oqi("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+        if a and b and int(a[0]) > 0:
+            cpu = int(a[0]) / int(b[0])
+        else:
+            cpu = float(os.environ.get("RENDER_CPU_COUNT") or (0.5 if os.environ.get("RENDER") else cpu))     # chegara ko'rinmasa — ehtiyotkor
+    m = oqi("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
+    if m and m[0].isdigit() and int(m[0]) < 1 << 40:
+        xotira = int(m[0]) / 1048576
+    return round(cpu, 2), xotira or (512 if os.environ.get("RENDER") else 2048)
+
+
+# audio montajning og'ir (aralashtirish) qismi protsessor soniga qarab — xotira va protsessor yetishi uchun
+OGIR = asyncio.Semaphore(max(1, int(server_kuchi()[0])))
+
+
+def past(n):
+    """Jarayon ustuvorligi: bot javoblari > audio (5) > video (15). Shunda uzoq ish boshqalarni sekinlatmaydi."""
+    def f():
+        try:
+            os.nice(n)
+        except OSError:
+            pass
+    return f
+
+
+def vaqt(s):
+    """'1:05', '01:02:03', '75', '12.5' -> soniya (float). Bo'sh -> None."""
+    s = (s or "").strip().replace(",", ".")
+    if not s:
+        return None
+    if not re.fullmatch(r"\d+(\.\d+)?(:\d+(\.\d+)?){0,2}", s):
+        raise MontajXato(f"Vaqt noto'g'ri yozilgan: {s} (misol: 1:25)")
+    sek = 0.0
+    for q in s.split(":"):
+        sek = sek * 60 + float(q)
+    return sek
+
+
+async def ishga(args, timeout=900):
+    p = await asyncio.create_subprocess_exec(
+        FFMPEG, "-hide_banner", "-y", *args,
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, preexec_fn=past(5))
+    try:
+        _, err = await asyncio.wait_for(p.communicate(), timeout)
+    except asyncio.TimeoutError:
+        p.kill()
+        raise MontajXato("Ishlov berish juda uzoq davom etdi. Qisqaroq fayl yuboring.")
+    return p.returncode, err.decode("utf-8", "ignore")
+
+
+async def ishga_jarayon(args, jami_sek, cb, timeout=3600):
+    """ffmpeg'ni ishga tushiradi va 'time=' bo'yicha bajarilish ulushini (0..1) cb ga beradi."""
+    p = await asyncio.create_subprocess_exec(
+        FFMPEG, "-hide_banner", "-y", *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, preexec_fn=past(5))
+    oxirgi, bufer = b"", []
+
+    async def oqi():
+        nonlocal oxirgi
+        while True:
+            chunk = await p.stderr.read(4096)
+            if not chunk:
+                break
+            bufer.append(chunk)
+            oxirgi = (oxirgi + chunk)[-400:]
+            m = re.findall(rb"time=(\d+):(\d+):(\d+\.\d+)", oxirgi)
+            if m and jami_sek > 0:
+                h, mi, se = m[-1]
+                try:
+                    cb(min(1.0, (int(h) * 3600 + int(mi) * 60 + float(se)) / jami_sek))
+                except Exception:
+                    pass
+    try:
+        await asyncio.wait_for(asyncio.gather(oqi(), p.wait()), timeout)
+    except asyncio.TimeoutError:
+        p.kill()
+        raise MontajXato("Ishlov berish juda uzoq davom etdi.")
+    return p.returncode, b"".join(bufer).decode("utf-8", "ignore")
+
+
+async def malumot(path):
+    """Davomiylik va oqimlar haqida ma'lumot."""
+    _, err = await ishga(["-i", path], timeout=60)
+    d = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", err)
+    dur = int(d[1]) * 3600 + int(d[2]) * 60 + float(d[3]) if d else 0.0
+    # mp3 muqovasi (mjpeg/png rasm) videoga hisoblanmasin
+    vids = re.findall(r"Stream #.*Video: (\w+)", err)
+    video = any(v not in ("mjpeg", "png") for v in vids)
+    audio = bool(re.search(r"Stream #.*Audio:", err))
+    if not d and not video and not audio:
+        raise MontajXato("Fayl o'qilmadi. Video yoki audio fayl yuboring.")
+    wh = re.search(r"Stream #.*Video: (?!mjpeg|png)\w+.*?, (\d{2,5})x(\d{2,5})", err)
+    return {"dur": dur, "video": video, "audio": audio,
+            "w": int(wh[1]) if wh else 0, "h": int(wh[2]) if wh else 0}
+
+
+async def bajar(args, chiqish):
+    kod, err = await ishga(args)
+    if kod != 0 or not os.path.exists(chiqish) or os.path.getsize(chiqish) == 0:
+        oxir = "\n".join(err.strip().splitlines()[-3:])
+        raise MontajXato("Montaj bajarilmadi.\n" + oxir[-300:])
+    return chiqish
+
+
+# ---------------- Amallar ----------------
+async def qirqish(kirish, chiqish_papka, boshi, oxiri):
+    m = await malumot(kirish)
+    b, o = vaqt(boshi) or 0.0, vaqt(oxiri)
+    if o is None or o > m["dur"] > 0:
+        o = m["dur"] or None
+    if o is not None and o <= b:
+        raise MontajXato("Tugash vaqti boshlanish vaqtidan katta bo'lishi kerak.")
+    vaqtlar = ["-ss", f"{b:.3f}"] + (["-to", f"{o:.3f}"] if o else [])
+    if m["video"]:
+        out = os.path.join(chiqish_papka, "qirqilgan.mp4")
+        args = ["-i", kirish, *vaqtlar, "-map", "0:v:0", "-map", "0:a:0?", *X264, "-crf", "23",
+                "-c:a", "aac", "-b:a", "160k", out]
+        return await bajar(args, out), "video"
+    out = os.path.join(chiqish_papka, "qirqilgan.mp3")
+    args = ["-i", kirish, *vaqtlar, "-vn", "-c:a", "libmp3lame", "-b:a", "192k", out]
+    return await bajar(args, out), "audio"
+
+
+async def mp3(kirish, chiqish_papka, sifat="192"):
+    m = await malumot(kirish)
+    if not m["audio"]:
+        raise MontajXato("Bu videoda ovoz yo'q.")
+    sifat = sifat if sifat in ("128", "192", "320") else "192"
+    out = os.path.join(chiqish_papka, "audio.mp3")
+    args = ["-i", kirish, "-vn", "-c:a", "libmp3lame", "-b:a", f"{sifat}k", out]
+    return await bajar(args, out), "audio"
+
+
+async def musiqa(video, audio, chiqish_papka, rejim="aralash", musiqa_baland=60, asl_baland=100):
+    mv = await malumot(video)
+    ma = await malumot(audio)
+    if not mv["video"]:
+        raise MontajXato("Birinchi fayl video bo'lishi kerak.")
+    if not ma["audio"]:
+        raise MontajXato("Ikkinchi fayl audio (musiqa) bo'lishi kerak.")
+    mvol = max(0, min(int(musiqa_baland), 200)) / 100
+    avol = max(0, min(int(asl_baland), 200)) / 100
+    out = os.path.join(chiqish_papka, "musiqali.mp4")
+    kir = ["-i", video, "-stream_loop", "-1", "-i", audio]
+    if rejim == "aralash" and mv["audio"]:
+        fg = (f"[0:a]volume={avol}[a0];[1:a]volume={mvol}[a1];"
+              f"[a0][a1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]")
+        args = [*kir, "-filter_complex", fg, "-map", "0:v:0", "-map", "[a]"]
+    else:
+        args = [*kir, "-filter_complex", f"[1:a]volume={mvol}[a]", "-map", "0:v:0", "-map", "[a]"]
+    args += ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", f"{mv['dur']:.3f}",
+             "-movflags", "+faststart", out]
+    return await bajar(args, out), "video"
+
+
+OLCHAM = {"9:16": (720, 1280), "1:1": (1080, 1080), "16:9": (1280, 720)}
+SIFAT = {"yuqori": 23, "orta": 28, "past": 32}
+
+
+async def format_siqish(kirish, chiqish_papka, nisbat="asl", joylash="kesish", sifat="orta"):
+    m = await malumot(kirish)
+    if not m["video"]:
+        raise MontajXato("Video fayl yuboring.")
+    crf = SIFAT.get(sifat, 28)
+    if nisbat in OLCHAM:
+        w, h = OLCHAM[nisbat]
+        if joylash == "fon":  # orqa fonda xira nusxa, o'rtada to'liq video
+            vf = (f"split[a][b];[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},"
+                  f"boxblur=20:2[bg];[b]scale={w}:{h}:force_original_aspect_ratio=decrease[fg];"
+                  f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1")
+        elif joylash == "qora":
+            vf = (f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                  f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1")
+        else:
+            vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
+    else:
+        vf = ("scale=w=min(1280\\,iw):h=min(1280\\,ih):force_original_aspect_ratio=decrease,"
+              "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1")
+    out = os.path.join(chiqish_papka, "format.mp4")
+    args = ["-i", kirish, "-filter_complex", f"[0:v:0]{vf}[v]", "-map", "[v]", "-map", "0:a:0?",
+            *X264, "-crf", str(crf), "-c:a", "aac", "-b:a", "128k", out]
+    return await bajar(args, out), "video"
+
+
+async def audio_montaj(fayllar, chiqish_papka, baland=100, fade_in=0, fade_out=0, tezlik=100):
+    if not fayllar:
+        raise MontajXato("Kamida bitta audio fayl yuboring.")
+    dur = 0.0
+    for f in fayllar:
+        mi = await malumot(f)
+        if not mi["audio"]:
+            raise MontajXato(f"{os.path.basename(f)} faylida ovoz yo'q.")
+        dur += mi["dur"]
+    t = max(50, min(int(tezlik), 200)) / 100
+    dur = dur / t
+    fi = max(0.0, float(fade_in or 0))
+    fo = max(0.0, float(fade_out or 0))
+    n = len(fayllar)
+    # har bir faylni bir xil formatga keltirib, ketma-ket ulaymiz
+    qism = "".join(f"[{i}:a:0]aresample=44100,aformat=channel_layouts=stereo[s{i}];" for i in range(n))
+    fg = qism + "".join(f"[s{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1"
+    fg += f",volume={max(0, min(int(baland), 300)) / 100}"
+    if t != 1:
+        fg += f",atempo={t}"
+    if fi > 0:
+        fg += f",afade=t=in:st=0:d={fi}"
+    if fo > 0 and dur > fo:
+        fg += f",afade=t=out:st={dur - fo:.3f}:d={fo}"
+    fg += "[a]"
+    out = os.path.join(chiqish_papka, "montaj.mp3")
+    args = []
+    for f in fayllar:
+        args += ["-i", f]
+    args += ["-filter_complex", fg, "-map", "[a]", "-c:a", "libmp3lame", "-b:a", "192k", out]
+    return await bajar(args, out), "audio"
+
+
+# =====================================================================
+#  AI TABRIK MONTAJI: ovozni 3 qismga ajratib, har biriga alohida fon
+#  musiqa qo'yadi va oxirida qo'shiq ulaydi.
+# =====================================================================
+async def pauzalar(path, shovqin_db=None, min_sek=0.35):
+    """Ovozdagi jimlik joylari: [(boshi, oxiri), ...]. Chegara ovoz balandligiga moslanadi."""
+    if shovqin_db is None:
+        _, e = await ishga(["-i", path, "-af", "volumedetect", "-f", "null", "-"], timeout=300)
+        mv = re.search(r"mean_volume: (-?\d+\.?\d*) dB", e)
+        shovqin_db = max(-55.0, min(-22.0, (float(mv[1]) if mv else -20.0) - 16))
+    _, err = await ishga(["-i", path, "-af", f"silencedetect=noise={shovqin_db}dB:d={min_sek}",
+                          "-f", "null", "-"], timeout=300)
+    boshlar = [float(x) for x in re.findall(r"silence_start: (-?\d+\.?\d*)", err)]
+    oxirlar = [float(x) for x in re.findall(r"silence_end: (\d+\.?\d*)", err)]
+    pz = [(max(0.0, b), o) for b, o in zip(boshlar, oxirlar)]
+    return [p for p in pz if p[1] - p[0] < 30]   # butun fayl "jim" deb topilsa — e'tiborsiz
+
+
+def oddiy_chegaralar(dur, pz):
+    """AI ishlamasa: tanishuv va 2-qism tugashini eng uzun pauzalardan topadi."""
+    def eng_uzun(a, b):
+        nomzod = [p for p in pz if a * dur <= (p[0] + p[1]) / 2 <= b * dur]
+        if not nomzod:
+            return None
+        p = max(nomzod, key=lambda p: p[1] - p[0])
+        return (p[0] + p[1]) / 2
+    t1 = eng_uzun(0.08, 0.38) or dur * 0.22
+    t2 = eng_uzun(max(0.42, t1 / dur + 0.1), 0.85) or dur * 0.62
+    return t1, t2
+
+
+async def pcm_oqi(path):
+    """Ovozni 16 kHz mono raqamlarga aylantiradi (numpy int16)."""
+    import numpy as np
+    xom = path + ".pcm"
+    kod, _ = await ishga(["-i", path, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", xom], timeout=300)
+    if kod != 0:
+        raise MontajXato("Ovozni o'qib bo'lmadi.")
+    x = np.fromfile(xom, dtype=np.int16)
+    os.remove(xom)
+    return x
+
+
+def _kuch(pcm, qadam=320):
+    """Har 20 ms uchun ovoz balandligi (dB)."""
+    import numpy as np
+    n = len(pcm) // qadam
+    e = np.empty(n)
+    for i in range(0, n, 3000):                    # 1 daqiqadan: tez va xotirani kam oladi
+        x = pcm[i * qadam:min(n, i + 3000) * qadam].astype(np.float32).reshape(-1, qadam)
+        e[i:i + 3000] = 20 * np.log10(np.sqrt((x * x).mean(axis=1)) + 1)
+    return e
+
+
+def bolaklar(pcm):
+    """Nutqni pauzalardan 1.2-9 soniyalik bo'laklarga ajratadi: [(boshi, oxiri), ...]. Shovqinga o'zi moslashadi."""
+    import numpy as np
+    e = _kuch(pcm)
+    if len(e) < 60:
+        return [(0.0, len(pcm) / 16000)]
+    e = np.convolve(e, np.ones(5) / 5, "same")
+    past, baland = np.percentile(e, 8), np.percentile(e, 90)
+    jim = e < past + (baland - past) * 0.3
+    bl, i, n = [], 0, len(e)
+    while i < n:                                   # nutqli bo'laklar (0.24 s dan qisqa jimlik — bo'lak ichida)
+        if jim[i]:
+            i += 1
+            continue
+        k = o = i
+        while k < n and k - o < 12:
+            if not jim[k]:
+                o = k
+            k += 1
+        bl.append([i, o + 1]); i = k
+    natija = []
+    for a, o in bl:                                # uzun bo'lak — eng sokin joyidan bo'linadi
+        while o - a > 450:
+            c = a + 150 + int(np.argmin(e[a + 150:a + 450]))
+            natija.append([a, c]); a = c
+        natija.append([a, o])
+    birga = []
+    for x in natija:                               # juda qisqasi — oldingisiga
+        if birga and (x[1] - x[0] < 60 or birga[-1][1] - birga[-1][0] < 60) and x[1] - birga[-1][0] <= 450 and x[0] - birga[-1][1] < 40:
+            birga[-1][1] = x[1]
+        else:
+            birga.append(x)
+    return [(max(0, a - 4) * 0.02, min(n, o + 4) * 0.02) for a, o in birga] or [(0.0, n * 0.02)]
+
+
+def wav_bolak(pcm, a, o):
+    import io
+    import wave
+    f = io.BytesIO()
+    with wave.open(f, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(pcm[int(a * 16000):int(o * 16000)].tobytes())
+    return f.getvalue()
+
+
+def almashish(pcm, oldingi_oxiri, soz_boshi):
+    """Musiqa almashadigan aniq lahza: oldingi so'z tugagan, yangi qismning birinchi so'zi hali boshlanmagan joy."""
+    import numpy as np
+    quyi, yuqori = max(oldingi_oxiri - 0.1, soz_boshi - 0.9, 0.0), soz_boshi + 0.1
+    i, k = int(quyi * 50), int(yuqori * 50) + 1
+    e = _kuch(pcm[i * 320:k * 320])
+    if len(e) < 3:
+        return soz_boshi
+    e = np.convolve(np.pad(e, 1, "edge"), np.ones(3) / 3, "valid")
+    jim = np.where(e <= e.min() + 4)[0]            # sokin joylarning so'zga eng yaqini
+    return max(0.0, min(soz_boshi, (i + int(jim[-1])) * 0.02 - 0.15) if len(jim) > 8 else (i + int(np.argmin(e))) * 0.02)
+
+
+async def balandlik(path, filtr):
+    """O'rtacha balandlik (LUFS) va eng baland nuqta (dBFS) -> (I, cho'qqi) yoki (None, None)."""
+    _, err = await ishga(["-i", path, "-vn", "-af", filtr + ",ebur128=peak=true:framelog=quiet", "-f", "null", "-"], timeout=300)
+    x = err[err.rfind("Summary:"):] if "Summary:" in err else ""
+    i, c = re.search(r"I:\s+(-?[\d.]+) LUFS", x), re.search(r"Peak:\s+(-?[\d.]+) dBFS", x)
+    return (float(i[1]), float(c[1])) if i and c and float(i[1]) > -60 else (None, None)
+
+
+# Fon musiqa butun tabrik davomida bir tekis, ovozdan ~20 dB past («orta»),
+# gapirilganda ham, pauzada ham o'zgarmaydi (pasayib-ko'tarilmaydi).
+SOZ_FON = {"past": 0.07, "orta": 0.1, "baland": 0.15}
+
+
+async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=240, jarayon=None, sozlama=None, boshlangich=None):
+    """
+    boshlangich — boshlang'ich musiqa: tabrikdan (va uning musiqali kirishidan) oldin to'liq chalinadi
+    ovoz       — yozilgan tabrik (audio yoki video)
+    musiqalar  — fon musiqalar: [0] — tanishuv uchun (kayfiyatli), qolganlari keyingi qismlarga navbat bilan
+    qoshiq     — qo'shiq fayli, None, yoki async fn(toifa, tahlil) -> (fayl, nom) — AI aniqlagan toifa bo'yicha tanlash
+    chegara_fn — async (ovoz_path, dur, jarayon) -> {"qismlar": [{tur, bosh}], izoh, toifa} | None (vaqtlar aniq, so'z chegarasida)
+    jarayon    — fn(foiz, matn) — bajarilish foizi
+    sozlama    — {"fon": past|orta|baland, "qoshiq_max": soniya, "tozala": bool}
+    """
+    soz = sozlama or {}
+    j = jarayon or (lambda f, m: None)
+    qoshiq_max = int(soz.get("qoshiq_max") or qoshiq_max)
+    m = await malumot(ovoz)
+    if not m["audio"]:
+        raise MontajXato("Yuklangan faylda ovoz yo'q.")
+    dur = m["dur"]
+    if dur < 6:
+        raise MontajXato("Ovoz juda qisqa. Kamida 6 soniyalik tabrik yuklang.")
+    if not musiqalar:
+        raise MontajXato("Avval «Mening profilim → Fon musiqalarim» bo'limiga fon musiqa yuklang.")
+    izoh, usul, toifa, t = "", "pauza", "", None
+    chegaralar, turlar = [], ["tabrik"]
+    if chegara_fn:
+        j(12, "Sun'iy intellekt ovozni tinglamoqda")
+        try:
+            t = await chegara_fn(ovoz, dur, j)
+        except Exception:
+            log.exception("AI tahlil")
+        usul = "ai" if t else "xato"               # xato bo'lsa taxminan bo'lmaymiz: butun tabrikka bitta musiqa
+        if t:
+            izoh, toifa = t.get("izoh", ""), t.get("toifa", "")
+            turlar = [t["qismlar"][0]["tur"]]
+            for q in t["qismlar"][1:]:
+                chegaralar.append(q["bosh"]); turlar.append(q["tur"])
+    else:
+        j(12, "Ovozdagi pauzalar aniqlanmoqda")
+        chegaralar, turlar = list(oddiy_chegaralar(dur, await pauzalar(ovoz))), ["tanishuv", "tabrik", "tilak"]
+
+    # nutq haqiqatda tugaydigan lahza (yozuv oxiridagi jimlik hisobga olinmaydi)
+    tugash = dur
+    try:
+        tugash = min(dur, (await asyncio.to_thread(bolaklar, await pcm_oqi(ovoz)))[-1][1])
+        soz_oxiri = float((t or {}).get("nutq_oxiri") or 0)
+        if soz_oxiri and 1.5 < tugash - soz_oxiri < 5:  # so'zdan sal keyingi tovush — shovqin yoki tugma ovozi (ko'p bo'lsa — nutq, kesmaymiz)
+            tugash = min(dur, soz_oxiri + 0.2)
+    except Exception:
+        log.exception("Nutq oxiri")
+
+    q_nom = ""
+    if callable(qoshiq):
+        j(38, "Mos qo'shiq tanlanmoqda")
+        qoshiq, q_nom = await qoshiq(toifa, t or {})
+
+    # Ovozdan oldin ~5 s faqat musiqa; qo'shiq esa tabrik tugashidan 1.5 s oldin ovoz ustiga kiradi
+    L, TAIL, X = 5.0, 1.2, 1.4            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)
+    USTIDAN = 1.5                          # qo'shiq oxirgi so'zlardan shuncha soniya oldin, ovoz ustiga kiradi
+    q_bosh = L + max(1.0, tugash - USTIDAN)
+    oxir = (L + tugash + 0.4) if qoshiq else dur + L + TAIL
+    nuqtalar = [0.0] + [c + L for c in chegaralar] + [oxir]
+    qismlar = [(nuqtalar[i], nuqtalar[i + 1]) for i in range(len(nuqtalar) - 1)]
+    N = len(qismlar)
+    # har bir qismga musiqa: 1-qism — kayfiyatli (ro'yxat boshida), qolganlari navbat bilan, yonma-yon takrorlanmasin
+    tanlov = [0]
+    qolgan = list(range(1, len(musiqalar))) or [0]
+    for i in range(1, N):
+        k = qolgan[(i - 1) % len(qolgan)]
+        if k == tanlov[-1] and len(musiqalar) > 1:
+            k = next(x for x in range(len(musiqalar)) if x != tanlov[-1])
+        tanlov.append(k)
+
+    # musiqalar boshidagi/oxiridagi jimlikni olib tashlaymiz — o'tishda "teshik" qolmasin
+    j(45, "Fon musiqalar tayyorlanmoqda")
+    tozalar = {}
+    for k in sorted(set(tanlov)):
+        tozalar[k] = await jimlikni_kes(musiqalar[k], os.path.join(papka, f"toza{k}.m4a"))
+    args = ["-i", ovoz]
+    for k in tanlov:
+        args += ["-stream_loop", "-1", "-i", tozalar[k]]
+    q_dur = 0.0
+    if qoshiq:
+        qoshiq = await jimlikni_kes(qoshiq, os.path.join(papka, "toza_q.m4a"), max_sek=qoshiq_max)
+        q_dur = (await malumot(qoshiq))["dur"] or qoshiq_max
+        args += ["-i", qoshiq]
+    b_dur = 0.0
+    if boshlangich:
+        boshlangich = await jimlikni_kes(boshlangich, os.path.join(papka, "toza_b.m4a"))
+        b_dur = (await malumot(boshlangich))["dur"] or 0.0
+        if b_dur < 1:
+            raise MontajXato("Boshlang'ich musiqa juda qisqa yoki bo'sh. Sozlamalarda boshqasini yuklang.")
+
+    fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    tozalash = "afftdn=nf=-28:nr=12," if soz.get("tozala") else ""
+    # Ovoz sifati o'zgarmaydi: kesish, siqish, avtomatik tekislash yo'q — butun yozuvga bitta o'zgarmas balandlik beriladi,
+    # musiqa va qo'shiq esa ovozga moslanadi
+    j(47, "Ovoz balandligi o'lchanmoqda")
+    I, choqqi = await balandlik(ovoz, fmt)
+    kuch = max(-20.0, min(-16 - I, -1.5 - choqqi, 24.0)) if I is not None else 0.0
+    moslik = max(0.4, min(1.3, 10 ** ((I + kuch + 16) / 20))) if I is not None else 1.0
+    fg = [f"[0:a]{fmt},{tozalash}volume={kuch:.2f}dB,"
+          f"adelay={int(L * 1000)}:all=1,apad=pad_dur={TAIL},asetpts=N/SR/TB[ov]",
+          "[ov]anull[ov1]"]
+    for i, (a, b) in enumerate(qismlar):
+        # keyingi musiqa aynan chegarada (oldingi qismning oxirgi so'zidan keyin) kiradi, oldingisi shu payt so'nadi
+        oxirgi = i == N - 1
+        bosh = a
+        uzun = (b + (0 if oxirgi else X)) - bosh
+        fo = (min(uzun, oxir - q_bosh) if qoshiq else 2.5) if oxirgi else X     # qo'shiq kirganda fon so'nadi
+        fg.append(f"[{i + 1}:a]{fmt},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,"
+                  f"atrim=0:{uzun:.3f},asetpts=PTS-STARTPTS,"
+                  f"afade=t=in:st=0:d={0.8 if i else 1.5}:curve=qsin,"
+                  f"afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo:.3f}:curve=qsin,"
+                  f"adelay={int(bosh * 1000)}:all=1,asetpts=N/SR/TB[m{i}]")
+    # Musiqa balandligi: butun davomida bir tekis
+    G = round(SOZ_FON.get(soz.get("fon"), SOZ_FON["orta"]) * moslik, 4)
+    fg.append("".join(f"[m{i}]" for i in range(N)) + f"amix=inputs={N}:duration=longest:normalize=0,volume={G}[fond]")
+    fg.append(f"[ov1][fond]amix=inputs=2:duration=longest:normalize=0,atrim=0:{oxir:.3f}[nutq]")
+    if qoshiq:
+        fg.append(f"[{N + 1}:a]{fmt},loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100,volume={moslik:.3f},atrim=0:{q_dur:.3f},"
+                  f"asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, q_dur - 3):.3f}:d=3,"
+                  # oxirgi so'zlar eshitilib turishi uchun qo'shiq pastroq kirib, ovoz tugagach to'liq kuchiga chiqadi
+                  f"volume='if(lt(t,{USTIDAN}),0.4,min(1,0.4+(t-{USTIDAN})*0.75))':eval=frame,"
+                  f"adelay={int(q_bosh * 1000)}:all=1,asetpts=N/SR/TB[qo]")
+        fg.append("[nutq][qo]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89:level=disabled[out]")
+    else:
+        fg.append("[nutq]alimiter=limit=0.89:level=disabled[out]")
+    out = os.path.join(papka, "tabrik_montaj.mp3")
+    jami = q_bosh + q_dur if qoshiq else oxir
+    sifat = "256k" if jami + b_dur < 590 else "192k"      # fayl 20 MB dan oshmasin — kattasini bot keyin o'qiy olmaydi
+    args += ["-filter_complex", ";".join(fg), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", sifat, out]
+    j(50, "Musiqalar ovozga qo'shilmoqda")
+    if OGIR.locked():
+        j(49, "Boshqa montaj tugashi kutilmoqda")
+    async with OGIR:
+        kod, err = await ishga_jarayon(args, jami, lambda p: j(50 + int(p * 45), "Musiqalar ovozga qo'shilmoqda"))
+    if kod != 0 or not os.path.exists(out):
+        raise MontajXato("Montaj bajarilmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
+    B = 0.0                                # tabrik montaji boshlanadigan vaqt
+    if boshlangich:
+        # xotira tejash uchun alohida o'tishda: musiqa ohista tugaydi, montaj qayta siqilmasdan ortidan ulanadi
+        j(95, "Boshlang'ich musiqa ulanmoqda")
+        b_mp3, royxat, birga = (os.path.join(papka, x) for x in ("bosh_q.mp3", "bosh_r.txt", "tabrik_birga.mp3"))
+        fo = min(1.5, b_dur / 3)
+        kod, err = await ishga(["-i", boshlangich, "-vn", "-af", f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100,afade=t=out:st={b_dur - fo:.3f}:d={fo:.3f}",
+                                "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", sifat, "-map_metadata", "-1", b_mp3], timeout=600)
+        if kod == 0:
+            with open(royxat, "w") as f:
+                f.write("file 'bosh_q.mp3'\nfile 'tabrik_montaj.mp3'\n")
+            kod, err = await ishga(["-f", "concat", "-safe", "0", "-i", royxat, "-c", "copy", birga], timeout=300)
+        if kod != 0 or not os.path.exists(birga):
+            raise MontajXato("Boshlang'ich musiqani ulab bo'lmadi. Sozlamalarda boshqasini yuklab ko'ring.")
+        os.replace(birga, out)
+        B = b_dur
+    j(96, "Tayyor fayl yuborilmoqda")
+    info_q = [{"tur": turlar[i] if i < len(turlar) else "tabrik", "bosh": B + a, "oxir": B + min(b, dur + L), "mus": tanlov[i]}
+              for i, (a, b) in enumerate(qismlar)]
+    return out, {"L": L, "qismlar": info_q, "dur": dur, "usul": usul, "izoh": izoh, "qoshiq": bool(qoshiq),
+                 "toifa": toifa, "q_nom": q_nom, **{k: (t or {}).get(k) for k in ("sher_izoh", "matn", "model")}}
+
+
+async def jimlikni_kes(kirish, chiqish, max_sek=420):
+    """Musiqaning boshidagi va oxiridagi jimlikni kesadi (eng ko'pi max_sek soniya)."""
+    af = ("silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse,"
+          "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse")
+    kod, _ = await ishga(["-t", str(max_sek), "-i", kirish, "-vn", "-af", af,
+                          "-c:a", "aac", "-b:a", "192k", chiqish], timeout=300)
+    if kod == 0 and os.path.exists(chiqish) and os.path.getsize(chiqish) > 1000:
+        return chiqish
+    return kirish
+
+
+def vaqt_yoz(s):
+    s = max(0, int(round(s)))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+# =====================================================================
+#  MUSIQA KAYFIYATI: "kayfiyatli" (quvnoq, kayfiyat ulashadigan) yoki
+#  "tasirli" (sokin, mayus, ta'sirlantiradigan). AI bo'lmasa — tovush tahlili.
+# =====================================================================
+async def kayfiyat_tahlil(path):
+    """Ohang tahlili: temp (BPM), zarb aniqligi, yorqinlik -> ('kayfiyatli'|'tasirli', ma'lumot)"""
+    import numpy as np
+    m = await malumot(path)
+    bosh = max(0.0, (m["dur"] or 0) * 0.25 - 5)
+    p = await asyncio.create_subprocess_exec(
+        FFMPEG, "-hide_banner", "-ss", f"{bosh:.1f}", "-t", "45", "-i", path, "-vn", "-ac", "1",
+        "-ar", "11025", "-f", "s16le", "-", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, preexec_fn=past(5))
+    raw, _ = await asyncio.wait_for(p.communicate(), 120)
+    x = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768
+    if len(x) < 11025 * 8:
+        return "tasirli", {}
+    sr, n, hop = 11025, 1024, 256
+    fr = np.lib.stride_tricks.sliding_window_view(x, n)[::hop] * np.hanning(n)
+    mag = np.abs(np.fft.rfft(fr, axis=1))
+    rms = np.sqrt((fr ** 2).mean(axis=1)) + 1e-9
+    freqs = np.fft.rfftfreq(n, 1 / sr)
+    markaz = float((mag * freqs).sum(1).mean() / (mag.sum(1).mean() + 1e-9))
+    lm = np.log1p(mag * 10)
+    flux = np.maximum(lm[1:] - lm[:-1], 0).sum(1)
+    zarb_kuchi = float(flux.mean() / (lm.sum(1).mean() + 1e-9))   # ohang qanchalik "urg'uli"
+    flux = flux - np.convolve(flux, np.ones(16) / 16, mode="same")
+    flux = np.maximum(flux, 0)
+    fps = sr / hop
+    ac = np.correlate(flux, flux, mode="full")[len(flux) - 1:]
+    lo, hi = int(fps * 60 / 180), int(fps * 60 / 70)
+    lag = lo + int(np.argmax(ac[lo:hi]))
+    bpm = 60 * fps / lag
+    if bpm < 85 and ac[lag // 2] > 0.6 * ac[lag]:
+        bpm *= 2
+    aniqlik = float(ac[lag] / (ac[0] + 1e-9))           # zarb qanchalik aniq (raqs, ritm)
+    zarbdor = float(np.percentile(flux, 95) / (flux.mean() + 1e-9))
+    dinamika = float(np.std(20 * np.log10(rms)))
+    ball = 0.0
+    if zarb_kuchi < 0.05:            # deyarli urg'usiz, cho'ziq ohang — sokin/ta'sirli
+        aniqlik, ball = aniqlik * 0.3, -1.0
+    ball += 1.2 if bpm >= 108 else (0.5 if bpm >= 96 else -0.6)
+    ball += 1.0 if aniqlik > 0.28 else (0.3 if aniqlik > 0.18 else -0.4)
+    ball += 0.6 if markaz > 1700 else (-0.8 if markaz < 900 else 0)
+    ball += 0.4 if zarbdor > 4.5 else 0
+    ball -= 0.4 if dinamika > 7 else 0
+    return ("kayfiyatli" if ball >= 1.3 else "tasirli"), {
+        "bpm": round(bpm), "aniqlik": round(aniqlik, 2), "markaz": round(markaz), "zarb": round(zarb_kuchi, 4), "ball": round(ball, 2)}
+
+
+# =====================================================================
+#  SLAYDSHOU: rasmlardan audio uzunligidagi chiroyli video
+#  — har bir rasm xira fonli kadrga joylanadi (yoki to'liq to'ldiriladi),
+#  — kadr sekin suzadi (Ken Burns), rasmlar orasida chiroyli o'tishlar,
+#  — boshida qorong'ilikdan chiqadi, oxirida asta so'nadi.
+# =====================================================================
+SLAYD_OLCHAM = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
+OTISHLAR = ["fade", "smoothleft", "dissolve", "smoothup", "circleopen", "fade", "smoothright", "radial", "smoothdown"]
+
+
+async def rasm_olchami(path):
+    _, err = await ishga(["-i", path], timeout=60)
+    m = re.search(r"Video: [^\n]*?(\d{2,5})x(\d{2,5})", err)
+    if not m:
+        raise MontajXato(f"Rasm o'qilmadi: {os.path.basename(path)}")
+    return int(m[1]), int(m[2])
+
+
+async def kadr_tayyorla(rasm, chiqish, cw, ch):
+    """Rasmni cw x ch kadrga joylaydi: nisbati yaqin bo'lsa to'liq to'ldiradi,
+    aks holda xira, qorong'ilashtirilgan fon ustida butun rasm ko'rinadi. Chetlari biroz soyali."""
+    w, h = await rasm_olchami(rasm)
+    yaqin = abs((w / h) / (cw / ch) - 1) < 0.28
+    if yaqin:
+        fg = f"[0:v]scale={cw}:{ch}:force_original_aspect_ratio=increase:flags=lanczos,crop={cw}:{ch},setsar=1[k]"
+    else:
+        kw, kh = cw // 8 * 2, ch // 8 * 2
+        w0, h0 = round(cw / 1.18), round(ch / 1.18)
+        fw, fh = (2 * w0 - cw) // 2 * 2, (2 * h0 - ch) // 2 * 2   # surilganda ham rasm to'liq ko'rinib tursin
+        fg = (f"[0:v]split[a][b];[a]scale={kw}:{kh}:force_original_aspect_ratio=increase,crop={kw}:{kh},"
+              f"boxblur=12:3,scale={cw}:{ch}:flags=bicubic,eq=brightness=-0.10:saturation=1.15[bg];"
+              f"[b]scale={fw}:{fh}:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
+              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[k]")
+    fg += ";[k]vignette=angle=PI/5.5,format=yuvj420p[o]"
+    kod, err = await ishga(["-i", rasm, "-filter_complex", fg, "-map", "[o]", "-frames:v", "1", "-q:v", "2", chiqish],
+                           timeout=120)
+    if kod != 0:
+        raise MontajXato(f"Rasmni tayyorlab bo'lmadi: {os.path.basename(rasm)}")
+    return chiqish
+
+
+def slayd_jadval(n_rasm, A, T=1.0, d_min=3.0, d_max=8.0, max_slot=45):
+    """Har bir slayd davomiyligi: sum(D) - (n-1)*T = A. Rasm kam bo'lsa takrorlanadi, ko'p bo'lsa saralanadi."""
+    n = n_rasm
+    D = (A + (n - 1) * T) / n
+    if D > d_max:                      # rasm kam — aylana bo'ylab takrorlaymiz
+        n = min(max_slot, max(n, int((A - T) // (d_max - T)) + 1))
+    elif D < d_min:                    # rasm juda ko'p — teng oraliqda tanlaymiz
+        n = max(1, min(max_slot, int((A - T) // (d_min - T)) + 1))
+    n = min(n, max_slot)
+    D = (A + (n - 1) * T) / n
+    if n_rasm >= n:
+        tartib = [round(i * (n_rasm - 1) / max(1, n - 1)) for i in range(n)] if n > 1 else [0]
+    else:
+        tartib = [i % n_rasm for i in range(n)]
+    return tartib, D
+
+
+def bitreyt(A, max_mb=46):
+    """Fayl max_mb dan oshmasligi uchun (video_kbps, audio_kbps). Uzun videoda o'lcham kichrayadi."""
+    jami = max_mb * 8 * 1048576 / 1000 / max(A, 1) * 0.94      # 6% konteyner zaxirasi
+    audio = 160 if A <= 240 else (128 if A <= 480 else 96)
+    return int(max(150, min(4500, jami - audio))), audio
+
+
+async def hajmga_moslash(kirish, papka, A, max_mb=46):
+    """Agar video Telegram chegarasidan (50 MB) katta chiqsa — aniq bitreyt bilan qayta siqadi."""
+    if os.path.getsize(kirish) <= max_mb * 1048576:
+        return kirish
+    v, a = bitreyt(A, max_mb - 4)
+    olcham = "540:960" if v < 900 else "720:1280"
+    out = os.path.join(papka, "siqilgan.mp4")
+    args = ["-i", kirish, "-vf", f"scale={olcham}:flags=lanczos", "-c:v", "libx264", "-preset", "veryfast",
+            "-b:v", f"{v}k", "-maxrate", f"{v}k", "-bufsize", f"{v}k", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", f"{a}k", "-movflags", "+faststart", out]
+    await bajar(args, out)
+    if os.path.getsize(out) > 49 * 1048576:
+        return None                    # juda uzun — chatga faqat havola yuboriladi
+    return out
+
+
+def video_taxmin(n_rasm, A):
+    """Video hajmini oldindan hisoblash (MB): taxminiy oraliq va eng yomon holat (bitreyt chegarasida)."""
+    tartib, D = slayd_jadval(n_rasm, A, 0.45, d_min=2.6, d_max=7.5, max_slot=150)
+    n = len(tartib)
+    aud = 160
+    kbps = min(2800, 160 + 53 * n / (A / 60)) + aud
+    mb = A * kbps / 8 / 1024
+    return {"slayd": n, "D": D, "past": mb * 0.75, "yuqori": mb * 1.3,
+            "eng_katta": A * (2800 + aud) / 8 / 1024 * 1.03, "aud": aud}
+
+
+def siqish_bitreyt(A, max_mb=500):
+    """Video max_mb dan oshmasligi uchun video bitreyti (kbps); juda uzun audioda None."""
+    aud = 160
+    v = int(max_mb * 8 * 1024 / max(A, 1) * 0.96 - aud)
+    return min(2800, v) if v >= 250 else None
+
+
+AN_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "animatsiya.py")
+FONLAR = ["siren", "pushtisiren", "dala", "yogoch", "oltinnur", "pushtigul"]      # bezaklar.zip ichidagi rasmli fonlar
+MAVZU_NOMI = {"siren": "💜 Oq siren", "pushtisiren": "💜 Pushti siren", "dala": "🌸 Dala guli", "yogoch": "🌷 Bahor guli",
+              "oltinnur": "✨ Oltin nur", "pushtigul": "🌹 Pushti atirgul",
+              "oltin": "✨ Oltin kecha", "pushti": "🌸 Pushti bayram", "tun": "🌙 Tungi osmon", "moviy": "💎 Moviy orzu",
+              "qizil": "🌹 Qizil gul", "yashil": "🌿 Yashil bahor"}
+
+
+async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="oltin", max_mb=46, fps=24, jarayon=None, v_kbps=None):
+    """Namunadagidek: animatsion fon + uchib kiruvchi ramkali rasmlar + yaltiroq zarralar."""
+    if not rasmlar:
+        raise MontajXato("Kamida 1 ta rasm yuklang.")
+    ma = await malumot(audio)
+    if not ma["audio"]:
+        raise MontajXato("Audio faylda ovoz yo'q.")
+    A = ma["dur"]
+    if A < 3:
+        raise MontajXato("Audio juda qisqa.")
+    W, H = SLAYD_OLCHAM.get(nisbat, SLAYD_OLCHAM["9:16"])
+    O = 0.45
+    tartib, D = slayd_jadval(len(rasmlar), A, O, d_min=2.6, d_max=7.5, max_slot=150)
+    if len(tartib) == 1:
+        D = A
+    v_kbps = v_kbps or 2800            # to'liq sifat (siqilgan holatda — 512 MB ga sig'adigan bitreyt)
+    out = os.path.join(papka, "slaydshou.mp4")
+    try:
+        # alohida jarayon, eng past ustuvorlik: video qancha uzun bo'lmasin, bot va audio montajlar undan oldin xizmat oladi
+        ish = os.path.join(papka, "ish.json")
+        with open(ish, "w") as f:
+            json.dump({"rasm_yollari": [os.path.abspath(x) for x in rasmlar], "audio": os.path.abspath(audio), "chiqish": os.path.abspath(out),
+                       "A": A, "W": W, "H": H, "mavzu": mavzu, "fps": fps, "v_kbps": v_kbps, "ffmpeg": FFMPEG,
+                       "tartib": tartib, "D": D, "OVERLAP": O}, f)
+        p = await asyncio.create_subprocess_exec(sys.executable, os.path.abspath(AN_FAYL), ish, stdout=asyncio.subprocess.PIPE,
+                                                 stderr=asyncio.subprocess.PIPE, preexec_fn=past(15))
+
+        async def foiz():
+            async for q in p.stdout:
+                try:
+                    jarayon and jarayon(float(q))
+                except ValueError:
+                    pass
+        try:
+            _, err, _ = await asyncio.wait_for(asyncio.gather(foiz(), p.stderr.read(), p.wait()), 3 * 3600)
+        except asyncio.TimeoutError:
+            p.kill()
+            raise MontajXato("Video juda uzoq tayyorlandi. Qisqaroq audio tanlang.")
+        if p.returncode != 0 or not os.path.exists(out):
+            log.error("Video jarayoni (%s): %s", p.returncode, err.decode("utf-8", "ignore")[-800:])
+            raise RuntimeError("Server xotirasi yetmadi, qayta urinib ko'ring." if p.returncode in (-9, 137) else err.decode("utf-8", "ignore")[-200:])
+    except MontajXato:
+        raise
+    except Exception as e:
+        raise MontajXato("Video tayyorlanmadi. " + str(e)[-200:])
+    return out, {"slayd": len(tartib), "har_biri": round(D, 1), "dur": A, "W": W, "H": H,
+                 "mavzu": MAVZU_NOMI.get(mavzu, "🎲 Aralash")}
+
+
+async def slaydshou(rasmlar, audio, papka, nisbat="9:16", max_mb=46, fps=24):
+    if not rasmlar:
+        raise MontajXato("Kamida 1 ta rasm yuklang.")
+    ma = await malumot(audio)
+    if not ma["audio"]:
+        raise MontajXato("Audio faylda ovoz yo'q.")
+    A = ma["dur"]
+    if A < 3:
+        raise MontajXato("Audio juda qisqa.")
+    W, H = SLAYD_OLCHAM.get(nisbat, SLAYD_OLCHAM["9:16"])
+    CW, CH = int(W * 1.18) // 2 * 2, int(H * 1.18) // 2 * 2
+    T = 1.0 if len(rasmlar) > 1 else 0.0
+
+    kadrlar = []
+    for i, r in enumerate(rasmlar):
+        kadrlar.append(await kadr_tayyorla(r, os.path.join(papka, f"kadr{i}.jpg"), CW, CH))
+
+    tartib, D = slayd_jadval(len(kadrlar), A, T if T else 1.0)
+    if len(kadrlar) == 1:
+        tartib, D, T = [0], A, 0.0
+    n = len(tartib)
+    mx, my = CW - W, CH - H
+    # harakat yo'nalishlari: (x0, y0) -> (x1, y1) — kadr ichida sekin suzish
+    yol = [((0, my / 2), (mx, my / 2)), ((mx, my / 2), (0, my / 2)), ((mx / 2, 0), (mx / 2, my)),
+           ((mx / 2, my), (mx / 2, 0)), ((0, 0), (mx, my)), ((mx, my), (0, 0)), ((mx, 0), (0, my)), ((0, my), (mx, 0))]
+    v_kbps = 2800                                                     # to'liq sifat
+    enc = ["-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-crf", "21",
+           "-maxrate", f"{v_kbps}k", "-bufsize", f"{v_kbps * 2}k", "-pix_fmt", "yuv420p", "-r", str(fps),
+           "-g", str(fps * 4), "-threads", "2"]
+    S = lambda k: k * (D - T)                        # k-slaydning umumiy boshlanish vaqti
+    oxir_fr = round(A * fps)
+
+    # Xotira tejash: video 5 slayddan iborat bo'laklarda tayyorlanadi, keyin qayta kodlamasdan ulanadi.
+    BOLAK = 5
+    bolaklar = []
+    for j, i0 in enumerate(range(0, n, BOLAK)):
+        i1 = min(n - 1, i0 + BOLAK - 1)
+        g0 = round((S(i0) + (T if j else 0)) * fps)                 # bo'lak boshlanishi (kadr)
+        g1 = round((S(i1 + 1) + T) * fps) if i1 + 1 < n else oxir_fr
+        g1 = min(g1, oxir_fr)
+        if g1 <= g0:
+            continue
+        slaydlar = list(range(i0, min(n, i1 + 2)))                 # keyingi bo'lakning birinchi slaydi — o'tish uchun
+        args, fg = [], []
+        for q, k in enumerate(slaydlar):
+            boshlash = T if (q == 0 and j) else 0.0                 # oldingi bo'lakda ko'rsatilgan qism
+            uzun = D - boshlash
+            args += ["-i", kadrlar[tartib[k]]]
+            (x0, y0), (x1, y1) = yol[k % len(yol)]
+            fg.append(f"[{q}:v]format=yuv420p,loop=loop={int((uzun + 0.1) * fps) + 1}:size=1:start=0,setpts=N/{fps}/TB,"
+                      f"crop={W}:{H}:x='{x0:.1f}+({x1 - x0:.1f})*(t+{boshlash})/{D:.3f}':"
+                      f"y='{y0:.1f}+({y1 - y0:.1f})*(t+{boshlash})/{D:.3f}',setsar=1,settb=AVTB,fps={fps}[s{q}]")
+        oldingi, vaqt = "s0", D - (T if j else 0)
+        for q in range(1, len(slaydlar)):
+            k = slaydlar[q]
+            fg.append(f"[{oldingi}][s{q}]xfade=transition={OTISHLAR[(k - 1) % len(OTISHLAR)]}:duration={T}:"
+                      f"offset={vaqt - T:.3f}[x{q}]")
+            oldingi, vaqt = f"x{q}", vaqt + D - T
+        son = g1 - g0
+        filt = f"[{oldingi}]trim=end_frame={son},setpts=N/{fps}/TB"
+        if g0 == 0:
+            filt += ",fade=t=in:st=0:d=1"
+        fo = (A - 1.8) - g0 / fps
+        if fo < son / fps:
+            filt += f",fade=t=out:st={max(0.0, fo):.3f}:d=1.8"
+        fg.append(filt + "[v]")
+        chiq = os.path.join(papka, f"bolak{j:03d}.mp4")
+        kod, err = await ishga([*args, "-filter_complex", ";".join(fg), "-map", "[v]", *enc, "-an", chiq], timeout=3600)
+        if kod != 0 or not os.path.exists(chiq):
+            raise MontajXato("Video tayyorlanmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
+        bolaklar.append(chiq)
+
+    royxat = os.path.join(papka, "bolaklar.txt")
+    with open(royxat, "w") as f:
+        f.writelines(f"file '{os.path.basename(p)}'\n" for p in bolaklar)
+    out = os.path.join(papka, "slaydshou.mp4")
+    kod, err = await ishga(["-f", "concat", "-safe", "0", "-i", royxat, "-i", audio, "-map", "0:v", "-map", "1:a",
+                            "-c:v", "copy", "-af", f"afade=t=out:st={max(0, A - 1.8):.3f}:d=1.8",
+                            "-c:a", "aac", "-b:a", "160k", "-t", f"{A:.3f}", "-movflags", "+faststart", out],
+                           timeout=600)
+    if kod != 0 or not os.path.exists(out):
+        raise MontajXato("Video ulanmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
+    return out, {"slayd": n, "har_biri": round(D, 1), "dur": A, "W": W, "H": H}

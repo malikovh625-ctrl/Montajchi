@@ -12,6 +12,7 @@ import os
 import random
 import subprocess
 import sys
+import zipfile
 
 import cv2
 import numpy as np
@@ -32,6 +33,120 @@ MAVZULAR = {
                "zarra": [(200, 255, 230), (255, 255, 255), (130, 230, 255)], "ramka": [(255, 255, 255), (170, 235, 210), (140, 215, 255)]},
 }
 MAVZU_TARTIB = list(MAVZULAR)
+
+# Rasmli fonlar va oltin ramkalar — bezaklar.zip ichida (fon/*.jpg, ramka/*.png, m.json). Fayl bo'lmasa, yuqoridagi chizma fonlar ishlaydi.
+BEZAK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bezaklar.zip")
+_OQ, _TILLA = (255, 255, 255), (120, 215, 255)
+RASMLI = {
+    "siren": [_OQ, (255, 200, 235), _TILLA], "pushtisiren": [_OQ, (255, 200, 235), _TILLA], "dala": [_OQ, (225, 190, 255), _TILLA],
+    "yogoch": [_OQ, (255, 210, 220), _TILLA], "oltinnur": [_TILLA, (150, 235, 255), _OQ], "pushtigul": [_OQ, (225, 200, 255), _TILLA],
+}
+
+
+def _bezak_rasm(nom, rejim):
+    with zipfile.ZipFile(BEZAK) as z:
+        im = cv2.imdecode(np.frombuffer(z.read(nom), np.uint8), rejim)
+    if im is None:
+        raise ValueError(f"Bezak o'qilmadi: {nom}")
+    return im
+
+
+def rasmli_fon(mavzu, W, H):
+    im = _bezak_rasm(f"fon/{mavzu}.jpg", cv2.IMREAD_COLOR)
+    if W > H:
+        im = cv2.rotate(im, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    h, w = im.shape[:2]
+    k = max(W / w, H / h)
+    if k != 1:
+        im = cv2.resize(im, (math.ceil(w * k), math.ceil(h * k)), interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC)
+    y, x = (im.shape[0] - H) // 2, (im.shape[1] - W) // 2
+    return im[y:y + H, x:x + W].copy()
+
+
+class Ramkalar:
+    """Oltin ramkalar: burchak va naqshlar buzilmaydi, faqat tekis joylari rasm o'lchamiga qarab cho'ziladi."""
+
+    def __init__(self):
+        with zipfile.ZipFile(BEZAK) as z:
+            self.m = json.loads(z.read("m.json"))
+        self.nomlar, self.kesh = sorted(self.m), {}
+
+    def ol(self, nom, yotiq):
+        if (nom, yotiq) not in self.kesh:
+            r = _bezak_rasm(f"ramka/{nom}.png", cv2.IMREAD_UNCHANGED).astype(np.float32)
+            r[..., :3] *= r[..., 3:] / 255                           # shaffoflikka ko'paytirilgan
+            m, bx, by = _bezak_rasm(f"ramka/{nom}_m.png", cv2.IMREAD_GRAYSCALE).astype(np.float32), self.m[nom]["x"], self.m[nom]["y"]
+            if yotiq:                                                # yotiq rasmga ramka ham yotqiziladi
+                w = r.shape[1]
+                r, m = cv2.rotate(r, cv2.ROTATE_90_COUNTERCLOCKWISE), cv2.rotate(m, cv2.ROTATE_90_COUNTERCLOCKWISE)
+                bx, by = by, [[w - q, w - p] for p, q in reversed(bx)]
+            ys, xs = np.where(m > 127)
+            ich = (int(xs.min()), int(ys.min()), m.shape[1] - int(xs.max()) - 1, m.shape[0] - int(ys.max()) - 1)
+            if len(self.kesh) > 3:
+                self.kesh.clear()
+            self.kesh[nom, yotiq] = r, m, bx, by, ich
+        return self.kesh[nom, yotiq]
+
+    @staticmethod
+    def _oq(n, bandlar, s, uzun):
+        """Chiqishdagi har bir piksel manbaning qayeridan olinadi (bitta o'q bo'yicha)."""
+        jami = sum(q - p for p, q in bandlar)
+        chz = (uzun - (n - jami) * s) / jami                         # cho'ziladigan joylarning masshtabi
+        man, chiq, x, j = [0.0], [0.0], 0.0, 0
+        for p, q in bandlar:
+            x += (p - j) * s
+            man.append(p); chiq.append(x)
+            x += (q - p) * chz
+            man.append(q); chiq.append(x)
+            j = q
+        man.append(n); chiq.append(uzun)
+        return np.interp(np.arange(uzun) + 0.5, chiq, man).astype(np.float32) - 0.5
+
+    def karta(self, im, box_w, box_h, nom):
+        """Rasm + oltin ramka + soya -> (B*a, G*a, R*a, 255*(1-a)) uint8."""
+        h, w = im.shape[:2]
+        nis = min(2.4, max(0.42, w / h))                             # juda cho'ziq rasm chetidan ozroq kesiladi
+        if w / h > nis:
+            c = int(h * nis); im = im[:, (w - c) // 2:(w - c) // 2 + c]
+        elif w / h < nis:
+            c = int(w / nis); im = im[(h - c) // 3:(h - c) // 3 + c]
+        r, m, bx, by, (cl, ct, cr, cb) = self.ol(nom, nis > 1.08)
+        fh, fw = m.shape
+        s = min(box_w / fw, box_h / fh)
+        for _ in range(12):                                          # ramka qalinligi va rasm o'lchami bir-biriga moslashadi
+            rh = min(box_h - (ct + cb) * s, (box_w - (cl + cr) * s) / nis)
+            tw, th = rh * nis + (cl + cr) * s, rh + (ct + cb) * s
+            s = min(tw / fw, th / fh)
+        tw, th = int(tw), int(th)
+        mx, my = np.meshgrid(self._oq(fw, bx, s, tw), self._oq(fh, by, s, th))
+        if s < 0.75:                                                 # kichraytirishda naqsh "arra tishli" bo'lmasin
+            b = 0.45 * (1 / s - 1) + 0.2
+            r, m = cv2.GaussianBlur(r, (0, 0), b), cv2.GaussianBlur(m, (0, 0), b)
+        rr = cv2.remap(r, mx, my, cv2.INTER_CUBIC if s > 1 else cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+        rr = np.clip(rr, 0, 255)
+        mm = np.clip(cv2.remap(m, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT) / 255, 0, 1)
+        x0, y0 = int(cl * s), int(ct * s)
+        x1, y1 = min(tw, math.ceil(tw - cr * s)), min(th, math.ceil(th - cb * s))
+        rasm = np.zeros((th, tw, 3), np.float32)
+        rasm[y0:y1, x0:x1] = cv2.resize(im, (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA if im.shape[1] > x1 - x0 else cv2.INTER_CUBIC)
+        mm[:y0] = mm[y1:] = 0
+        mm[:, :x0] = mm[:, x1:] = 0
+        # ramkaning rasm va fonga tushadigan nozik soyasi — oltin chiziqlar ajralib turadi
+        ra = rr[..., 3] / 255
+        ich_s = cv2.GaussianBlur(np.roll(ra, (3, 2), (0, 1)), (0, 0), 3.0) * 0.45
+        rasm *= (1 - ich_s)[..., None]
+        pad = int(max(tw, th) * 0.045)
+        out = np.zeros((th + 2 * pad, tw + 2 * pad, 4), np.float32)
+        a = mm + ra * (1 - mm)
+        soya = np.zeros(out.shape[:2], np.float32)
+        soya[pad:pad + th, pad:pad + tw] = a
+        soya = np.roll(cv2.GaussianBlur(soya, (0, 0), pad * 0.3), (int(pad * 0.3), int(pad * 0.18)), (0, 1)) * 0.55
+        out[..., 3] = soya
+        q = out[pad:pad + th, pad:pad + tw]
+        q[..., :3] = rasm * (mm * (1 - ra))[..., None] + rr[..., :3]
+        q[..., 3] = a + q[..., 3] * (1 - a)
+        out[..., 3] = 255 * (1 - out[..., 3])
+        return np.clip(out + 0.5, 0, 255).astype(np.uint8)
 
 
 # ---------------------------------------------------------------- fon
@@ -81,7 +196,7 @@ class Zarralar:
     def __init__(self, mavzu, W, H, son, oldi, seed, davr=None):
         """davr (soniya) — shuncha vaqtdan keyin manzara aynan takrorlanadi (choksiz aylana)."""
         rnd = random.Random(seed)
-        m = MAVZULAR[mavzu]
+        ranglar = RASMLI.get(mavzu) or MAVZULAR[mavzu]["zarra"]
         self.W, self.H, self.p = W, H, []
         olcham = [1, 2, 2, 3, 4] if oldi else [3, 5, 7]
         self.spr = {}
@@ -90,7 +205,7 @@ class Zarralar:
             return max(1, round(f * davr / math.tau)) * math.tau / davr if davr else f
         for _ in range(son):
             o = rnd.choice(olcham)
-            rang = rnd.choice(m["zarra"])
+            rang = rnd.choice(ranglar)
             yulduz = oldi and o >= 2 and rnd.random() < 0.5
             key = (o, rang, yulduz)
             if key not in self.spr:
@@ -250,7 +365,13 @@ def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=
     """Slaydlar bo'yicha bo'laklar chiziladi, bir xil bo'laklar qayta ishlatiladi, oxirida qayta kodlamasdan ulanadi.
     Bloklovchi funksiya — alohida jarayonda chaqiring."""
     cv2.setNumThreads(1)
-    mavzular = MAVZU_TARTIB if mavzu == "aralash" else [mavzu if mavzu in MAVZULAR else "oltin"]
+    # bitta video — bitta rasmli fon; ramkalar har rasmda almashadi, tartibi har videoda boshqacha
+    rasmli = os.path.exists(BEZAK)
+    if rasmli:
+        mavzu = mavzu if mavzu in RASMLI else random.choice(list(RASMLI))
+        ramkalar = Ramkalar()
+        r_tartib = random.sample(ramkalar.nomlar, len(ramkalar.nomlar))
+    mavzular = [mavzu] if rasmli else MAVZU_TARTIB if mavzu == "aralash" else [mavzu if mavzu in MAVZULAR else "oltin"]
     n, nm = len(tartib), len(mavzular)
     portret = H >= W
     box_w, box_h = (W * 0.84, H * 0.70) if portret else (W * 0.56, H * 0.80)
@@ -273,7 +394,7 @@ def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=
         if c + 2 < n:
             davr_sl = c
     davr = davr_sl * Sf / fps if davr_sl else None
-    fonlar = {mv: fon_yasash(mv, W, H, seed=i + 3) for i, mv in enumerate(mavzular)}
+    fonlar = {mv: rasmli_fon(mv, W, H) if rasmli else fon_yasash(mv, W, H, seed=i + 3) for i, mv in enumerate(mavzular)}
     orqa = {mv: Zarralar(mv, W, H, int(W * H / 26000), False, 11 + i, davr) for i, mv in enumerate(mavzular)}
     oldi = {mv: Zarralar(mv, W, H, int(W * H / 14000), True, 29 + i, davr) for i, mv in enumerate(mavzular)}
     kesh = {}                                                        # xotirada bir vaqtda 2 ta kartochka turadi
@@ -291,9 +412,12 @@ def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=
             kk = min(1.0, 1600 / max(h0, w0))
             if kk < 1:
                 im = cv2.resize(im, (int(w0 * kk), int(h0 * kk)), interpolation=cv2.INTER_AREA)
-            ramka = MAVZULAR[mv]["ramka"][q % len(MAVZULAR[mv]["ramka"])]
+            if rasmli:
+                karta = ramkalar.karta(im, box_w, box_h, r_tartib[q % len(r_tartib)])
+            else:
+                karta = kartochka(im, box_w, box_h, MAVZULAR[mv]["ramka"][q % len(MAVZULAR[mv]["ramka"])])
             uzun = D0 if k < n - 1 else A - k * Sf / fps            # oxirgi slayd audio tugaguncha turadi
-            kesh[k] = Slot(kartochka(im, box_w, box_h, ramka), k * Sf / fps, uzun, q, W, H), mv
+            kesh[k] = Slot(karta, k * Sf / fps, uzun, q, W, H), mv
         return kesh[k]
 
     def kadr(f):

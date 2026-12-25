@@ -706,7 +706,10 @@ def siqish_bitreyt(A, max_mb=500):
 
 
 AN_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "animatsiya.py")
-MAVZU_NOMI = {"oltin": "✨ Oltin kecha", "pushti": "🌸 Pushti bayram", "tun": "🌙 Tungi osmon", "moviy": "💎 Moviy orzu",
+FONLAR = ["siren", "pushtisiren", "dala", "yogoch", "oltinnur", "pushtigul"]      # bezaklar.zip ichidagi rasmli fonlar
+MAVZU_NOMI = {"siren": "💜 Oq siren", "pushtisiren": "💜 Pushti siren", "dala": "🌸 Dala guli", "yogoch": "🌷 Bahor guli",
+              "oltinnur": "✨ Oltin nur", "pushtigul": "🌹 Pushti atirgul",
+              "oltin": "✨ Oltin kecha", "pushti": "🌸 Pushti bayram", "tun": "🌙 Tungi osmon", "moviy": "💎 Moviy orzu",
               "qizil": "🌹 Qizil gul", "yashil": "🌿 Yashil bahor"}
 
 

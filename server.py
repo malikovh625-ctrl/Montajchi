@@ -2383,7 +2383,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
             mb_r = [r for r in await asyncio.gather(*(bir(i, y) for i, y in enumerate(rasmlar))) if r] + [{"f": x["f"], "s": x["s"]} for x in rasm_tg]
             if mb_audio:
                 rec["manba"] = {"audio": mb_audio, "rasmlar": mb_r, "nisbat": "9:16", "uslub": "kartochka", "mavzu": mavzu}
-        mavzu = random.choice(["oltin", "pushti", "tun", "moviy", "qizil", "yashil"])
+        mavzu = keyingi_fon(user["id"])
         manba_ishi = asyncio.create_task(manba())
         try:
             v_kbps = M.siqish_bitreyt(A, VIDEO_MAX_MB - 12) if M.video_taxmin(len(yollar), A)["eng_katta"] > VIDEO_MAX_MB else None
@@ -2413,6 +2413,22 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
 
 
 # ---------------- Rasmlardan video (slaydshou) ----------------
+FON_NAVBATI = {}
+
+
+def keyingi_fon(uid):
+    """Har bir videoga boshqa fon: hammasi bir martadan chiqmaguncha takrorlanmaydi, ketma-ket ikkita bir xil ham bo'lmaydi."""
+    eski, qolgan = FON_NAVBATI.pop(uid, (None, []))
+    if not qolgan:
+        qolgan = random.sample(M.FONLAR, len(M.FONLAR))
+        if qolgan[0] == eski:
+            qolgan.append(qolgan.pop(0))
+    FON_NAVBATI[uid] = (qolgan[0], qolgan[1:])
+    while len(FON_NAVBATI) > 5000:
+        FON_NAVBATI.pop(next(iter(FON_NAVBATI)))
+    return qolgan[0]
+
+
 async def api_slaydshou(request):
     papka = tempfile.mkdtemp(prefix="ss_")
     rasmlar, audio, maydon = [], None, {}
@@ -2538,10 +2554,7 @@ async def api_slaydshou(request):
             out, info = await M.slaydshou(rasmlar_, a, papka, nisbat)
             qosh = "🎞 Klassik"
         else:
-            if mavzu not in ("oltin", "pushti", "tun", "moviy", "qizil", "yashil", "aralash"):
-                mavzu_ = random.choice(["oltin", "pushti", "tun", "moviy", "qizil", "yashil"])
-            else:
-                mavzu_ = mavzu
+            mavzu_ = keyingi_fon(user["id"])
             out, info = await M.kartochkali_slaydshou(rasmlar_, a, papka, nisbat, mavzu_,
                                                       jarayon=lambda p: jarayon(8 + p * 90, "Video chizilmoqda"), v_kbps=v_kbps)
             qosh = info.get("mavzu", "")
