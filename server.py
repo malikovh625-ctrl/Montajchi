@@ -1238,13 +1238,14 @@ The transcript is automatic and may contain mistakes: listen to the audio and tr
 The recording has up to three parts, always in this order:
 1) TANISHUV (introduction): the presenter greets, says who he is, for whom / from whom / on what occasion the greeting is.
    It may itself contain "Assalomu alaykum" and may be long. It lasts until the presenter has completely finished it, including
-   the handover sentence, for example: "boshladim", "boshladik", "diqqat bilan tinglang", "tinglang", "eshiting", "quloq soling",
+   the handover sentence, for example: "boshladim", "boshladik", "maylimi?", "eshittirsam bo'ladimi?", "eshittirsam maylimi?", "diqqat bilan tinglang", "tinglang", "eshiting", "quloq soling",
    "tabrikni o'qib eshittiraman", "tabrikni o'qib beraman", "tabrikni eshitamiz", "marhamat, tinglang", "tabrik sizga".
 2) TABRIK (the greeting itself): starts right AFTER the handover sentence, normally with a new "Assalomu alaykum ..." spoken
    to the person being congratulated. The handover sentence still belongs to part 1.
    Do not mistake the presenter's own first "Assalomu alaykum" for the beginning of part 2.
-   Decide in this order: (a) a handover phrase such as "boshladim / diqqat bilan tinglang / tinglang / eshiting" -> part 2 is the first
-   sentence after it; (b) a second "Assalomu alaykum" addressed to the congratulated person -> part 2 is that word; (c) if neither exists,
+   Decide in this order: (a) a handover phrase such as "boshladim / maylimi / eshittirsam bo'ladimi / diqqat bilan tinglang / quloq soling / eshiting"
+   -> part 2 is the first word of the new sentence after it (skip a short "ha, mayli" reply); if several such phrases occur, the last one before the
+   greeting counts; (b) a second "Assalomu alaykum", "Salom" or similar opening word addressed to the congratulated person -> part 2 is that word; (c) if neither exists,
    use the MEANING of the text: part 2 starts at the first sentence spoken directly to the congratulated person (his or her name or
    "onajonim, opajonim, do'stim...", "sizni ... bilan tabriklayman", wishes), after the presenter's greetings, names and "kim nomidan" are over.
    Lines that contain such phrases, found by a word search (may be wrong or empty): {belgi}
@@ -1320,7 +1321,7 @@ occasion the greeting is. Then the GREETING ITSELF begins and background music m
 Go through the lines one by one and mark each as K (introduction) or T (the greeting itself). Judge by meaning and by what you hear
 (a pause, a new tone, as if reading aloud or speaking to the person):
  - K: hello to listeners, small talk, the presenter's name, names of sender and receiver in the third person, the occasion, and handover phrases
-   ("boshladim", "diqqat bilan tinglang", "tinglang", "eshiting", "o'qib eshittiraman");
+   ("boshladim", "maylimi", "eshittirsam bo'ladimi", "diqqat bilan tinglang", "quloq soling", "tinglang", "eshiting", "o'qib eshittiraman") and replies to them;
  - T: speech addressed to the congratulated person ("aziz onajonim", "sizni ... tabriklayman"), praise, wishes, memories, or a new "Assalomu alaykum" to him or her.
 The answer is the first T line after which the introduction does not return. If there is no introduction at all, the answer is line 1.
 A first estimate was line {taxmin}; it may be wrong. Lines with typical starting phrases: {belgi}
@@ -1647,19 +1648,31 @@ def soz_top(sozlar, satr, n, boshi):
 
 
 def salommi(sozlar, i):
-    w = B.normal(sozlar[i][0])
-    return w.startswith(("assalom", "asalom", "assalam", "asalam")) or \
-        (w == "salom" and i + 1 < len(sozlar) and B.normal(sozlar[i + 1][0]).startswith(("alayk", "aleyk")))
+    """«Assalomu alaykum», «Salom», «Xayrli kun» kabi boshlang'ich so'z shu yerdan boshlanadimi."""
+    w = B.normal(sozlar[i][0]).replace(" ", "")
+    if w.startswith(("assalom", "asalom", "assalam", "asalam")):
+        return True
+    keyingi = B.normal(sozlar[i + 1][0]) if i + 1 < len(sozlar) else ""
+    if w == "salom" and keyingi.startswith(("alayk", "aleyk")):
+        return True
+    # yakka «salom» faqat yangi gap boshida; «salom yo'lladi / aytdi» — salomlashish emas
+    gap_boshi = i == 0 or sozlar[i][1] - sozlar[i - 1][2] >= 0.25 or sozlar[i - 1][0][-1:] in ".!?"
+    return gap_boshi and ((w == "salom" and not keyingi.startswith(("yolla", "ayt", "yubor", "ber", "deb"))) or
+                          (w in ("xayrli", "hayrli") and keyingi.startswith(("kun", "kech", "tong", "oqshom"))))
 
 
 # Tabrik boshlanishini bildiradigan so'zlar (normallashtirilgan matnda): kuchli va oddiy
 BOSHLASH = re.compile(r"\b(boshladi[km]|boshlay(man|miz|mizmi|pman|pmiz|lik)|boshlayap(man|miz)|diqqat bilan( \w+)? (tingla|eshit)\w*|diqqat qiling\w*|"
                       r"diqqatingiz\w* \w+|quloq (soling|tuting)\w*|marhamat( \w+)? (tingla|eshit)\w*|"
-                      r"tabri\w+( \w+)? (tinglang|eshiting|boshlandi|boshlanadi)\w*)\b")
+                      r"tabri\w+( \w+)? (tinglang|eshiting|boshlandi|boshlanadi)\w*|"
+                      r"(eshittir|oqi|oqib ber|oqib eshittir|boshla|yetkaz|ayt)\w*sa[mk] (maylimi\w*|mayli|bol\w*mi)|"
+                      r"(eshittir|oqi|boshla)\w*(ay|aylik)mi|maylimi\w*|ruxsat\w* (bilan|bering\w*|berasiz\w*)|quloq bering\w*|etibor (bering|qiling)\w*)\b")
 TINGLASH = re.compile(r"\b(tinglang(iz|lar|izlar)?|eshiting(iz|lar|izlar)?|eshitami[zn]\w*|tinglaymiz|eshittira(man|miz)|eshitasiz\w*|marhamat|"
                       r"oq(ib|iyman|iymiz)( (beraman|beramiz|eshittiraman|eshittiramiz))?)\b")
+QOSHIMCHA = {"bolmasa", "endi", "hozir", "iltimos", "marhamat", "unda", "birga", "birgalikda", "shuni", "buni", "mana", "xop", "ha", "mayli", "qani",
+             "azizlar", "dostlar", "aziz", "hurmatli", "jon", "xolos", "bizni", "meni", "diqqat", "bilan", "boladi", "albatta", "rahmat", "ozi"}
 SHER_ELONI = re.compile(r"\b(sher\w*|misra\w*|tortlik\w*|satrlar\w*)\b.*\b(bagishla\w*|qabul \w+|oqi\w*|eshit\w*|tingla\w*|atadi\w*|atayman|yolla\w*)\b")
-TANISH_SOZ = re.compile(r"\b(nomidan|tomonidan|mikrofon\w*|boshlovchi\w*|tinglovchi\w*|tabriknoma\w*|yolla\w*|yubor\w*|tabriklaydi\w*|buyurtma\w*)\b")
+TANISH_SOZ = re.compile(r"\b(nomidan|tomonidan|mikrofon\w*|boshlovchi\w*|tinglovchi\w*|tabriknoma\w*|(yolla|yubor)(di|gan|yapti|moqda|ymiz|yman|ishdi|ishgan|amiz)\w*|tabriklaydi\w*|buyurtma\w*)\b")
 
 
 def belgi_top(sozlar, satr):
@@ -1682,8 +1695,10 @@ def belgi_top(sozlar, satr):
             kuch, k = 3, keyin
         else:
             k, r = oxir + 1, qator[oxir]
-            if r[-1] - oxir <= 3 and sozlar[oxir][0][-1:] not in ".!?":     # «...tinglang bo'lmasa» — gap oxirigacha
-                k = r[-1] + 1
+            for q in ([x for x in r if x > oxir], qator.get(r[-1] + 1, [])):  # «...tinglang bo'lmasa», «Ha, mayli» — yangi gap undan keyin
+                m_ = [B.normal(sozlar[x][0]).replace(" ", "") for x in q]
+                if q and q[0] == k and len(q) <= 4 and (all(x in QOSHIMCHA for x in m_) or m_[-1].startswith(("tinglovchi", "mehmon", "azizlar", "dostlar"))):
+                    k = q[-1] + 1
         if k < n and (k not in natija or natija[k][0] < kuch):
             natija[k] = (kuch, k, " ".join(x[0] for x in sozlar[i:oxir + 1]).strip(" .,!?"))
     # «boshladim, diqqat bilan tinglang» — ketma-ket belgilar bitta: oxirgisidan keyin boshlanadi
@@ -1704,17 +1719,31 @@ def belgi_mos(belgilar, sozlar, tab):
     return max(yaqin, key=lambda x: (x[0], -abs(sozlar[x[1]][1] - t))) if yaqin else None
 
 
+def asosiy_belgi(sozlar, satr, belgilar, kam):
+    """Tabrik boshlanadigan belgi. «Eshittirsam maylimi?»dan keyin yana tanishuv («... nomidan», «mikrofonda») davom etsa — keyingi belgi olinadi."""
+    uzun = sozlar[-1][2] - sozlar[0][1]
+    chek = sozlar[0][1] + (min(max(45, uzun * 0.5), uzun * 0.75) if kam > 1 else uzun * 0.4)
+    nomzod = [x for x in belgilar if x[0] >= kam and x[1] >= 1 and sozlar[x[1]][1] <= chek and (kam > 1 or x[1] >= 4)]
+    for q, x in enumerate(nomzod):
+        t = sozlar[x[1]][1]
+        keyingi = next((y for y in belgilar if y[1] > x[1] and y[0] >= 1.5 and sozlar[y[1]][1] <= chek), None)
+        if keyingi and any(x[1] <= g[0] < keyingi[1] and sozlar[g[0]][1] <= t + 40 and
+                           TANISH_SOZ.search(B.normal(" ".join(sozlar[i][0] for i in g))) for g in satr):
+            continue
+        return x
+    return nomzod[-1] if nomzod else None
+
+
 def qoida_tabrik(sozlar, satr=None, belgilar=None):
     """AI tahlil qila olmasa: aytilgan so'zlar, ikkinchi salom, bo'lmasa — tanishuv gaplari («... nomidan») tugagan joy."""
     satr = satr or satrlarga(sozlar)
     belgilar = belgi_top(sozlar, satr) if belgilar is None else belgilar
-    uzun = sozlar[-1][2] - sozlar[0][1]
-    chek = sozlar[0][1] + min(max(45, uzun * 0.5), uzun * 0.75)
     for kam in (3, 2, 1.5, 1):
-        x = next((x for x in belgilar if x[0] >= kam and x[1] >= 4 and
-                  sozlar[x[1]][1] <= (chek if kam > 1 else sozlar[0][1] + uzun * 0.4)), None)
+        x = asosiy_belgi(sozlar, satr, belgilar, kam)
         if x:
             return x[1]
+    uzun = sozlar[-1][2] - sozlar[0][1]
+    chek = sozlar[0][1] + min(max(45, uzun * 0.5), uzun * 0.75)
     tan = [k for k, q in enumerate(satr) if sozlar[q[0]][1] <= chek and TANISH_SOZ.search(B.normal(" ".join(sozlar[i][0] for i in q)))]
     return satr[tan[-1] + 1][0] if tan and tan[-1] + 1 < len(satr) else None
 
@@ -1843,7 +1872,7 @@ def gemini_chegara_fn(s):
             t = j.get("tabrik") if isinstance(j.get("tabrik"), dict) else None
             tab = soz_top(sozlar, satr, t.get("satr"), str(t.get("boshi", ""))) if t else None
             b = belgi_mos(belgilar, sozlar, tab) if tab is not None else None
-            kuchli = next((x for x in belgilar if x[0] >= 3 and sozlar[x[1]][1] <= sozlar[0][1] + max(45, dur * 0.5)), None)
+            kuchli = asosiy_belgi(sozlar, satr, belgilar, 3)
             if b is None and not (tab is not None and salommi(sozlar, tab) and not kuchli):
                 # aytilgan belgi yo'q yoki AI boshqa joyni ko'rsatyapti — matn mazmuni bo'yicha alohida aniqlaymiz
                 holat(28, "Tabrik boshlangan joy aniqlanmoqda")
