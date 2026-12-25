@@ -148,8 +148,12 @@
     animation:ayl 1s linear infinite;vertical-align:-2px;margin-right:4px}
   @keyframes ayl{to{transform:rotate(360deg)}}
   #pr-sarlavha{font-size:17px;margin:2px 4px 14px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-  #pr-grid .menyu{min-height:62px}
-  #pr-grid .menyu.tan{border-color:#d6f5ff;background:linear-gradient(110deg,rgba(60,170,240,.95),rgba(60,100,220,.9))}
+  /* 20 dan ortiq tugma: har birida shisha/nur effekti bo'lsa telefon chizib ulgurmaydi — bu yerda oddiy bo'yoq */
+  #pr-grid .menyu{min-height:62px;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none;transition:none;animation:none;
+    background:linear-gradient(110deg,#235e87,#24306f)}
+  #pr-grid .menyu::after{box-shadow:none;filter:none;height:3px}
+  #pr-grid .menyu:active{transform:none;filter:none;border-color:#fff}
+  #pr-grid .menyu.tan{border-color:#d6f5ff;background:linear-gradient(110deg,#3aa2e5,#385dcb)}
   .tanlov{display:flex;align-items:center;gap:12px;width:100%;padding:14px;border-radius:18px;border:1.6px solid rgba(255,190,110,.7);
     background:linear-gradient(110deg,rgba(170,120,50,.45),rgba(150,60,70,.4));color:#fff;font:inherit;text-align:left}
   .tanlov b{flex:1;font-size:16px}.tanlov small{display:block;font-weight:500;font-size:13px;color:#ffe2c4;margin-top:2px}
