@@ -510,6 +510,8 @@ async def webhook(request):
             await tg(request.app["s"], "sendMessage", chat_id=chat, text=t[i:i + 4000])
     elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() in ("/limit", "/limitlar"):
         await tg(request.app["s"], "sendMessage", chat_id=chat, text=limit_matn(), disable_web_page_preview=True)
+    elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() in ("/statistika", "/stat"):
+        await tg(request.app["s"], "sendMessage", chat_id=chat, text=stat_matn())
     elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() in ("/baza", "/zaxira"):
         await tg(request.app["s"], "sendMessage", chat_id=chat, text=await baza_holati())
     elif chat and shaxsiy and (matn.startswith(("/video", "/rasm")) or matn == "🎞 Video montaj"):
@@ -1010,6 +1012,9 @@ async def navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f):
         if rec.get("yolak"):
             NAVBAT[rec["yolak"]].tugadi(user_id)
         shutil.rmtree(papka, ignore_errors=True)
+        if rec.get("holat") == "tayyor" and rec.get("montaj"):
+            stat_qosh(user_id, rec["montaj"])
+            await sarf_saqla()
         if rec.get("holat") == "tayyor":
             yech = [n for _, n in rec.get("olmoslar") or [("", rec.get("olmos"))]]
             sarf, qator = sum(n for n in yech if isinstance(n, int)), []
@@ -1550,20 +1555,59 @@ def limit_matn():
         bosh = f"🤖 Bugun yana taxminan {n + m} ta tabrikka yetadi" + (f"\n({n} tasi kuchli AI bilan, {m} tasi yengil AI bilan)" if m else "")
         if n + m == 0:
             bosh = "🤖 Bugungi AI limiti tugagan. Montajlar ishlaydi, lekin musiqalar pauzalar bo'yicha qo'yiladi."
-    return (f"{bosh}\n\n✅ Bugun tahlil qilingan tabriklar: {SARF['n']} ta\n⏰ Limit {qoldi // 3600} soat {qoldi % 3600 // 60} daqiqadan keyin yangilanadi (13:00)"
+    return (f"{bosh}\n\n✅ Shu limitdan foydalangan tabriklar: {SARF['n']} ta (/statistika — kunlik hisob)\n⏰ Limit {qoldi // 3600} soat {qoldi % 3600 // 60} daqiqadan keyin yangilanadi (13:00)"
             f"\n\nAI so'rovlari (ishlatildi / kunlik limit):\n" + "\n".join(q) + "\n\n«~» — taxminiy limit. Aniq son: aistudio.google.com/rate-limit")
+
+
+STAT = {}               # "2026-12-25" (Toshkent kuni) -> {"a": audio, "v": video, "av": audio+video, "u": {uid: nechta}}
+
+
+def stat_kun(orqaga=0):
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + 5 * 3600 - orqaga * 86400))
+
+
+def stat_qosh(uid, tur):
+    """Tayyor bo'lgan har bir montaj hisobga olinadi (bot egasiniki ham)."""
+    k = STAT.setdefault(stat_kun(), {"a": 0, "v": 0, "av": 0, "u": {}})
+    k[tur] += 1
+    k["u"][str(uid)] = k["u"].get(str(uid), 0) + 1
+    for x in sorted(STAT)[:-31]:                       # oxirgi 31 kun
+        del STAT[x]
+
+
+def stat_matn():
+    def jami(k):
+        return k["a"] + k["v"] + k["av"]
+    b = STAT.get(stat_kun()) or {"a": 0, "v": 0, "av": 0, "u": {}}
+    t = (f"📊 Bugun botda jami {jami(b)} ta montaj qilindi\n🎙 Audio: {b['a']} · 🎬 Video: {b['v']} · 🎬 Audio + video: {b['av']}\n"
+         f"🤖 AI limitidan foydalangani (audio va audio + video): {b['a'] + b['av']} ta\n👥 Foydalanuvchilar: {len(b['u'])} kishi")
+    kop = sorted(b["u"].items(), key=lambda x: -x[1])[:3]
+    if kop:
+        t += "\nEng ko'p: " + ", ".join(("siz" if admin(int(u)) else f"ID {u}") + f" — {n} ta" for u, n in kop)
+    kunlar = [(stat_kun(i), STAT.get(stat_kun(i))) for i in range(1, 7)]
+    if any(k for _, k in kunlar):
+        t += "\n\n📅 Oldingi kunlar:\n" + "\n".join(f"{d[8:]}.{d[5:7]} — {jami(k)} ta, shundan AI bilan {k['a'] + k['av']} ta ({len(k['u'])} kishi)" for d, k in kunlar if k)
+    oy = [k for d, k in STAT.items() if d[:7] == stat_kun()[:7]]
+    return t + f"\n\n🗓 Shu oyda jami: {sum(map(jami, oy))} ta, shundan AI bilan {sum(k['a'] + k['av'] for k in oy)} ta"
 
 
 async def sarf_saqla():
     """Bugungi sarf yangilanishdan keyin ham esda qolsin."""
     try:
-        await B.profil_qoy(0, {"sarf": {"kun": SARF["kun"], "s": dict(SARF["s"]), "n": SARF["n"], "limit": dict(LIMIT)}})
+        await B.profil_qoy(0, {"sarf": {"kun": SARF["kun"], "s": dict(SARF["s"]), "n": SARF["n"], "limit": dict(LIMIT)}, "stat": json.loads(json.dumps(STAT))})
     except Exception:
         log.exception("AI sarfi")
 
 
 async def sarf_tikla():
-    x = (await B.profil_ol(0)).get("sarf") or {}
+    p = await B.profil_ol(0)
+    x = p.get("sarf") or {}
+    for d, k in (p.get("stat") or {}).items():
+        y = STAT.setdefault(d, {"a": 0, "v": 0, "av": 0, "u": {}})
+        for t in ("a", "v", "av"):
+            y[t] += int(k.get(t) or 0)
+        for u, n in (k.get("u") or {}).items():
+            y["u"][u] = y["u"].get(u, 0) + int(n)
     LIMIT.update({k: int(v) for k, v in (x.get("limit") or {}).items()})
     s = ai_sarf()
     if x.get("kun") == SARF["kun"]:
@@ -2911,7 +2955,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
         shutil.rmtree(papka, ignore_errors=True)
         return olmos_yetmadi("ikki" if videoli else "audio", qoldi, kerak)
     ish = yangi_ish(user["id"])
-    ISHLAR[ish].update(qoldi=qoldi, tur_ol="audio", **({"olmoslar": yechildi} if videoli else {"olmos": yechildi}))
+    ISHLAR[ish].update(qoldi=qoldi, tur_ol="audio", montaj="av" if videoli else "a", **({"olmoslar": yechildi} if videoli else {"olmos": yechildi}))
     TAKROR[kalit] = (ish, time.time())
     navbat = navbatga(app, user["id"], ish_fn, papka, ish, "audio")
     return {"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi, "video": videoli}
@@ -3078,7 +3122,7 @@ async def api_slaydshou(request):
         shutil.rmtree(papka, ignore_errors=True)
         return web.json_response(olmos_yetmadi("video", qoldi))
     ish = yangi_ish(user["id"])
-    ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="video")
+    ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="video", montaj="v")
     TAKROR[kalit] = (ish, time.time())
     navbat = navbatga(request.app, user["id"], ish_fn, papka, ish, ISHLAR[ish]["tur_ol"])
     buyurtma_xabari(request.app, user["id"], "video", navbat)
