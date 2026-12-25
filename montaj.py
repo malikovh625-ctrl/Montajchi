@@ -330,9 +330,9 @@ async def balandlik(path, filtr):
     return (float(i[1]), float(c[1])) if i and c and float(i[1]) > -60 else (None, None)
 
 
-# Fon musiqa butun tabrik davomida bir tekis, ovozdan ~17 dB past («orta»),
+# Fon musiqa butun tabrik davomida bir tekis, ovozdan ~20 dB past («orta»),
 # gapirilganda ham, pauzada ham o'zgarmaydi (pasayib-ko'tarilmaydi).
-SOZ_FON = {"past": 0.095, "orta": 0.14, "baland": 0.2}
+SOZ_FON = {"past": 0.07, "orta": 0.1, "baland": 0.15}
 
 
 async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=240, jarayon=None, sozlama=None, boshlangich=None):
@@ -340,7 +340,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     boshlangich — boshlang'ich musiqa: tabrikdan (va uning musiqali kirishidan) oldin to'liq chalinadi
     ovoz       — yozilgan tabrik (audio yoki video)
     musiqalar  — fon musiqalar: [0] — tanishuv uchun (kayfiyatli), qolganlari keyingi qismlarga navbat bilan
-    qoshiq     — qo'shiq fayli, None, yoki async fn(toifa) -> (fayl, nom) — AI aniqlagan toifa bo'yicha tanlash
+    qoshiq     — qo'shiq fayli, None, yoki async fn(toifa, tahlil) -> (fayl, nom) — AI aniqlagan toifa bo'yicha tanlash
     chegara_fn — async (ovoz_path, dur, jarayon) -> {"qismlar": [{tur, bosh}], izoh, toifa} | None (vaqtlar aniq, so'z chegarasida)
     jarayon    — fn(foiz, matn) — bajarilish foizi
     sozlama    — {"fon": past|orta|baland, "qoshiq_max": soniya, "tozala": bool}
@@ -387,7 +387,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     q_nom = ""
     if callable(qoshiq):
         j(38, "Mos qo'shiq tanlanmoqda")
-        qoshiq, q_nom = await qoshiq(toifa)
+        qoshiq, q_nom = await qoshiq(toifa, t or {})
 
     # Ovozdan oldin ~5 s faqat musiqa; qo'shiq esa tabrik tugashidan 1.5 s oldin ovoz ustiga kiradi
     L, TAIL, X = 5.0, 1.2, 1.4            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)

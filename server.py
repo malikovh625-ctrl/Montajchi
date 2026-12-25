@@ -1632,6 +1632,92 @@ async def kayfiyat_aniqla(s, path):
         return "tasirli"
 
 
+# ---------------- Mos qo'shiqni tanlash ----------------
+TAVSIF_PROMPT = """Listen to this song (usually Uzbek). It may be placed at the end of a personal greeting, so describe what it is about.
+Do NOT quote the lyrics. Answer JSON only, in Uzbek:
+{"kimga": "<whom the singer addresses: onaga, dadaga, opaga, do'stga, sevgilisiga, hammaga ...>",
+ "kimdan": "<in whose voice: o'g'li, qizi, ukasi ... or noma'lum>", "munosabat": "<occasion: tug'ilgan kun, umumiy, to'y, sog'inch ...>",
+ "kayfiyat": "<quvnoq | ta'sirli | sokin | g'amgin>", "mazmun": "<one short sentence, own words>"}"""
+
+TANLASH_PROMPT = """You choose the song that will play at the end of a recorded Uzbek greeting. Read the transcript (automatic, may contain mistakes):
+who congratulates whom, the occasion, what the greeting and especially the poem speak about, and their mood.
+{matn}
+
+Songs of the matching section ({bolim}): number. title | what the song is about (may be missing: then judge by the title and what you know of the song)
+{royxat}
+
+Choose the ONE song that continues the greeting best: right addressee and right sender's voice first, then the theme and images of the poem, then mood.
+Never choose a sad song about death, separation or longing for someone lost if another one exists.
+Answer JSON only: {{"raqam": <number>, "sabab": "<very short reason in Uzbek>"}}"""
+OXIRGI_Q = {}        # uid -> yaqinda qo'yilgan qo'shiqlar: ketma-ket bir xili chiqmasin
+
+
+async def qoshiq_tavsifi(s, f):
+    """Qo'shiqni bir marta tinglab, qisqa tavsifini saqlaydi. AI javob bermasa False."""
+    papka = tempfile.mkdtemp(prefix="tv_")
+    try:
+        try:
+            yol = await tg_yukla(s, f, papka, "q")
+        except M.MontajXato:
+            await B.tavsif_qoy(f, "")             # fayl ochilmadi — qayta-qayta urinmaymiz
+            return True
+        kichik = os.path.join(papka, "k.mp3")
+        await M.ishga(["-t", "240", "-i", yol, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", kichik], timeout=180)
+        with open(kichik, "rb") as fl:
+            b64 = base64.b64encode(fl.read()).decode()
+        j, _ = await gemini_json(s, list(dict.fromkeys(["gemini-3.8-flash", "gemini-3.6-flash", GEMINI_MODEL])),
+                                 [{"inline_data": {"mime_type": "audio/mp3", "data": b64}}, {"text": TAVSIF_PROMPT}], 120, "low")
+        if not j:
+            return False
+        await B.tavsif_qoy(f, "; ".join(f"{k}: {str(j[k])[:160]}" for k in ("kimga", "kimdan", "munosabat", "kayfiyat", "mazmun") if j.get(k)))
+        return True
+    finally:
+        shutil.rmtree(papka, ignore_errors=True)
+
+
+async def tavsif_aylanma(s):
+    """Bazadagi qo'shiqlar montaj yo'q paytda bittalab tinglab chiqiladi (har biri faqat bir marta)."""
+    await asyncio.sleep(120)
+    while GEMINI_KEY:
+        kut = 300
+        try:
+            bor = await B.tavsiflar()
+            yoq = next((x["f"] for x in await B.qoshiq_royxat(2000) if x["f"] not in bor), None)
+            if yoq and not NAVBAT.locked():
+                kut = 25 if await qoshiq_tavsifi(s, yoq) else 1800      # limit tugagan bo'lsa — yarim soatdan keyin
+            elif yoq:
+                kut = 60
+        except Exception:
+            log.exception("Qo'shiq tavsifi")
+        await asyncio.sleep(kut)
+
+
+async def mos_qoshiq(s, uid, royxat, bolim, matn):
+    """Bo'limdagi qo'shiqlardan tabrik va she'r mazmuniga eng mosini tanlaydi -> (qo'shiq, sabab)."""
+    royxat = list({B.normal(f"{x.get('ijrochi') or ''} {x.get('nom') or ''}") or x["f"]: x for x in royxat}.values())
+    eski = OXIRGI_Q.setdefault(uid, [])
+    yaqinda = set(eski[-(len(royxat) // 2):]) if len(royxat) > 1 else set()
+    nomzod = [x for x in royxat if x["f"] not in yaqinda] or royxat
+    random.shuffle(nomzod)
+    x, sabab = nomzod[0], ""
+    if len(nomzod) > 1 and matn and GEMINI_KEY:
+        try:
+            tv = await B.tavsiflar()
+        except Exception:
+            tv = {}
+        nomzod = nomzod[:60]
+        qator = "\n".join(f"{i + 1}. {' — '.join(y for y in (q.get('ijrochi'), q.get('nom')) if y)[:90]} | {tv.get(q['f']) or '-'}" for i, q in enumerate(nomzod))
+        j, _ = await gemini_json(s, TAHLIL_MODELLAR, [{"text": TANLASH_PROMPT.format(matn=matn[:15000], bolim=bolim, royxat=qator)}], 90, "low")
+        try:
+            n = int((j or {}).get("raqam")) - 1
+            if 0 <= n < len(nomzod):
+                x, sabab = nomzod[n], str(j.get("sabab", ""))[:200]
+        except (TypeError, ValueError):
+            pass
+    eski.append(x["f"]); del eski[:-60]
+    return x, sabab
+
+
 # ---------------- Qo'shiqlar: qidirish, havola, yuklash, toifa ----------------
 async def json_user(request):
     try:
@@ -1930,7 +2016,7 @@ async def api_ai_montaj(request):
         shutil.rmtree(papka, ignore_errors=True)
         return web.json_response({"ok": True, "navbat": 0, "ish": eski_ish})
 
-    async def qoshiq_fn(toifa):
+    async def qoshiq_fn(toifa, tahlil=None):
         """AI aniqlagan toifadagi qo'shiq; u yerda bo'lmasa — «Tug'ilgan kun»; u ham bo'sh bo'lsa — toifasiz qo'shiq yoki Jamendo."""
         if rejim == "yoq":
             return None, ""
@@ -1938,32 +2024,33 @@ async def api_ai_montaj(request):
             if tanlangan.get("j"):
                 return await jamendo_yukla(s, jamendo_ochir(tanlangan["j"]), papka)
             return await tg_yukla(s, tanlangan["f"], papka, "qoshiq"), tanlangan.get("nom") or "Tanlangan qo'shiq"
-        # Tartib: har bir toifa uchun avval foydalanuvchining o'z qo'shiqlari, keyin umumiy baza.
+        # Tartib: har bir toifa uchun avval foydalanuvchining o'z qo'shiqlari, keyin umumiy baza (bot egasida ikkalasi birga).
         # Boshqa odamga atalgan qo'shiq (masalan, o'g'ilga «Ona uchun») hech qachon qo'yilmaydi.
         royxat, bolim = [], ""
         # eski (kim tomonidan ekani ajratilmagan) qo'shiqlar ham o'sha odamga atalgan — «Tug'ilgan kun»dan oldin ko'riladi
         for t in ([toifa] if toifa else []) + ([toifa.split("_")[0]] if "_" in toifa else ["dost"] if toifa == "dugona" else []) + ([] if toifa == "tugilgan" else ["tugilgan"]):
             ozim = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar if x.get("c") == t]
-            if ozim:
-                random.shuffle(ozim)
+            if ozim and not admin(user["id"]):
                 royxat, bolim = ozim, t
                 break
             try:
-                royxat = await B.toifadan(t, 1)
+                bazada = await B.toifadan(t, 200)
+                fl = {x["f"] for x in bazada}
+                royxat = bazada + [x for x in ozim if x["f"] not in fl]
             except Exception:
                 log.exception("Baza")
+                royxat = ozim
             if royxat:
                 bolim = t
                 break
         if not royxat:
             royxat = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar if x.get("c") in (None, "", "boshqa")]
-            random.shuffle(royxat)
-        log.info("Avto qo'shiq: toifa=%s, bo'lim=%s, tanlandi=%s", toifa or "-", bolim or "-", (royxat[0].get("nom") if royxat else "yo'q"))
         if royxat:
-            x = royxat[0]
-            nom = " — ".join(y for y in (x.get("ijrochi"), x.get("nom")) if y) or "Qo'shiq"
             bn = dict((k, t) for t, k in TOIFA_TUGMALAR).get(bolim) or KIMGA_NOMI.get(bolim)
-            return await tg_yukla(s, x["f"], papka, "qoshiq"), nom + (f" («{bn}» bo'limidan)" if bn else "")
+            x, sabab = await mos_qoshiq(s, user["id"], royxat, bn or "toifasiz", (tahlil or {}).get("matn"))
+            log.info("Avto qo'shiq: toifa=%s, bo'lim=%s (%d ta), tanlandi=%s, sabab=%s", toifa or "-", bolim or "-", len(royxat), x.get("nom"), sabab)
+            nom = " — ".join(y for y in (x.get("ijrochi"), x.get("nom")) if y) or "Qo'shiq"
+            return await tg_yukla(s, x["f"], papka, "qoshiq"), nom + (f" («{bn}» bo'limidan, {len(royxat)} tadan)" if bn else "") + (f"\n   Sababi: {sabab}" if sabab else "")
         return await jamendo_qoshiq(s, papka)
 
     def jarayon(foiz, matn):
@@ -2799,6 +2886,8 @@ async def zaxira_aylanma(s):
 
 async def baza_holati():
     fon, qosh = len(await B.fon_royxat()), await B.soni()
+    tv = await B.tavsiflar()
+    eshitdi = sum(1 for x in await B.qoshiq_royxat(2000) if x["f"] in tv)
     if B.postgresmi():
         joy = "✅ Postgres (DATABASE_URL) — doimiy"
     elif ZAX["tayyor"] and not ZAX["xato"]:
@@ -2806,7 +2895,7 @@ async def baza_holati():
         joy += "\n⏳ Oxirgi o'zgarish hozir saqlanmoqda" if ZAX["son"] != B.OZGARISH else ""
     else:
         joy = f"❌ Saqlanmayapti: {ZAX['xato'] or 'nomaʼlum sabab'}"
-    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta\n🎼 Fon musiqalar: {fon} ta\n\nSaqlanish joyi: {joy}"
+    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta (AI tinglab chiqqani: {eshitdi} ta)\n🎼 Fon musiqalar: {fon} ta\n\nSaqlanish joyi: {joy}"
             + (f"\n\n⚠️ DATABASE_URL ulanmadi: {B.DB_XATO}" if B.DB_XATO else ""))
 
 
@@ -2817,6 +2906,7 @@ async def boshlash(app):
         await asyncio.wait_for(zaxira_tikla(app["s"]), 60)
     except Exception:
         log.exception("Zaxiradan tiklash")
+    app["tavsif"] = asyncio.get_running_loop().create_task(tavsif_aylanma(app["s"]))
     app["zaxira"] = asyncio.get_running_loop().create_task(zaxira_aylanma(app["s"]))
     app["tozala"] = asyncio.get_running_loop().create_task(katta_tozala(app))
     # Telegram sozlamalari fonda bajariladi — port darhol ochiladi va Render deployni tugatadi
@@ -2854,6 +2944,7 @@ async def _telegram_sozla(s):
 
 async def tugatish(app):
     app["zaxira"].cancel()
+    app["tavsif"].cancel()
     try:
         await zaxira_yubor(app["s"])              # o'chishdan oldin oxirgi o'zgarishlar ham saqlansin
     except Exception:

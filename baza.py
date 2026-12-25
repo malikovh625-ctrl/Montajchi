@@ -59,6 +59,7 @@ async def boshlash():
                     davom INT NOT NULL DEFAULT 0, yuklagan BIGINT, vaqt TIMESTAMPTZ DEFAULT now());
                 CREATE INDEX IF NOT EXISTS mj_qoshiqlar_toifa ON mj_qoshiqlar(toifa);
                 CREATE TABLE IF NOT EXISTS mj_sher_yashirin(kalit TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS mj_tavsif(file_id TEXT PRIMARY KEY, t TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS mj_olmos(uid BIGINT PRIMARY KEY, balans INT NOT NULL DEFAULT 0);
                 ALTER TABLE mj_olmos ADD COLUMN IF NOT EXISTS bepul_a INT NOT NULL DEFAULT 2;
                 ALTER TABLE mj_olmos ADD COLUMN IF NOT EXISTS bepul_v INT NOT NULL DEFAULT 1;
@@ -107,7 +108,7 @@ def postgresmi():
 async def zaxira_ol():
     """Vaqtinchalik fayldagi butun baza (Postgres bo'lmaganda) — bitta lug'at."""
     return {"v": 1, "vaqt": time.time(), "qoshiqlar": _json or [], "fonlar": _fon or [], "olmos": _ol_yukla(),
-            "sher": await sher_yashirin()}
+            "sher": await sher_yashirin(), "tavsif": _tv_yukla()}
 
 
 async def zaxira_tikla(d, qoshib=False):
@@ -128,6 +129,8 @@ async def zaxira_tikla(d, qoshib=False):
     o["tolovlar"] = [t for t in ol.get("tolovlar") or [] if t["id"] not in idlar] + o["tolovlar"]
     if d.get("sher"):
         await sher_yashir(d["sher"])
+    for f, m in (d.get("tavsif") or {}).items():
+        _tv_yukla().setdefault(f, m)
     _json_yoz(); _fon_yoz(); _ol_yoz()
     return True
 
@@ -165,6 +168,8 @@ async def _pg_tikla(d, ol):
                 await c.execute("SELECT setval(pg_get_serial_sequence('mj_tolovlar','id'), (SELECT max(id) FROM mj_tolovlar))")
             for k in d.get("sher") or []:
                 await c.execute("INSERT INTO mj_sher_yashirin(kalit) VALUES($1) ON CONFLICT DO NOTHING", k)
+            for f, m in (d.get("tavsif") or {}).items():
+                await c.execute("INSERT INTO mj_tavsif(file_id, t) VALUES($1,$2) ON CONFLICT DO NOTHING", f, m)
     return True
 
 
@@ -215,6 +220,44 @@ async def toifa_qoy(file_id, toifa):
 
 def _yoz(r):
     return {"f": r["f"], "nom": r["n"], "ijrochi": r["i"], "toifa": r["t"], "d": r["d"]}
+
+
+# ---------- Qo'shiqlar tavsifi: AI har bir qo'shiqni bir marta tinglab, nima haqida ekanini yozib qo'yadi ----------
+TAVSIF_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tavsif.json")
+_tv = None
+
+
+def _tv_yukla():
+    global _tv
+    if _tv is None:
+        try:
+            with open(TAVSIF_FAYL) as f:
+                _tv = json.load(f)
+        except Exception:
+            _tv = {}
+    return _tv
+
+
+async def tavsif_qoy(file_id, matn):
+    if _pool:
+        async with _pool.acquire() as c:
+            await c.execute("INSERT INTO mj_tavsif(file_id, t) VALUES($1,$2) ON CONFLICT(file_id) DO UPDATE SET t=EXCLUDED.t", file_id, matn)
+        return
+    _tv_yukla()[file_id] = matn
+    try:
+        with open(TAVSIF_FAYL, "w") as f:
+            json.dump(_tv, f, ensure_ascii=False)
+    except Exception:
+        log.exception("Tavsif yozilmadi")
+    _ozgardi()
+
+
+async def tavsiflar():
+    """{file_id: tavsif}"""
+    if _pool:
+        async with _pool.acquire() as c:
+            return {r["file_id"]: r["t"] for r in await c.fetch("SELECT file_id, t FROM mj_tavsif")}
+    return dict(_tv_yukla())
 
 
 async def toifadan(toifa, son=1):
