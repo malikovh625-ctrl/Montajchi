@@ -15,7 +15,7 @@ DB_URL = os.environ.get("DATABASE_URL", "").strip()
 JSON_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qoshiqlar.json")
 # «ona_ogil» — onaga, o'g'li tomonidan (kimga_kimdan)
 TOIFALAR = ["tugilgan", "ona_ogil", "ona_qiz", "dada_ogil", "dada_qiz", "ogil", "qiz", "aka_singil", "aka_uka", "opa_uka", "opa_singil",
-            "uka_aka", "uka_opa", "singil_aka", "singil_opa", "amma", "xola", "amaki", "ayol", "erkak", "dost",
+            "uka_aka", "uka_opa", "singil_aka", "singil_opa", "amma", "xola", "amaki", "ayol", "erkak", "dost", "dugona",
             "ona", "dada", "aka", "opa", "uka", "singil", "farzand",      # eski toifalar: kim tomonidan ekani ajratilmagan qo'shiqlar
             "boshqa"]
 

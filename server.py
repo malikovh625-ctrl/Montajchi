@@ -497,7 +497,7 @@ TOIFA_TUGMALAR = [("Tug'ilgan kun", "tugilgan"),
                   ("Amaki, tog'a", "amaki"),
                   ("Turmush o'rtoq (ayol)", "ayol"),
                   ("Turmush o'rtoq (erkak)", "erkak"),
-                  ("Do'st", "dost")]
+                  ("Do'st", "dost"), ("Dugona", "dugona")]
 
 
 async def tugma_bosildi(s, cq):
@@ -957,9 +957,9 @@ How to decide:
    (male) or "kelin", "malika", "oppoq qiz", "gulim", "go'zal" (female), and from the poem.
 Ids for "kimga": ona (mother), dada (father), ogil (son), qiz (daughter), farzand (child, only when son/daughter truly cannot be determined),
  aka (elder brother), uka (younger brother), opa (elder sister), singil (younger sister), ayol (wife, said by husband), erkak (husband, said by wife),
- amma (father's sister), xola (mother's sister), amaki (paternal or maternal uncle), dost (friend),
+ amma (father's sister), xola (mother's sister), amaki (paternal or maternal uncle), dost (friend), dugona (a woman's female friend: both sides are women, "dugonam", "dugonasi nomidan"),
  tugilgan (anyone else: grandparent, colleague, teacher, in-law, niece, several different people, or unknown).
-Ids for "kimdan": ona, dada, ota_ona, ogil (son), qiz (daughter), farzand (child, only when the sex truly cannot be determined), er, xotin, aka, opa, uka, singil, jiyan, dost, boshqa."""
+Ids for "kimdan": ona, dada, ota_ona, ogil (son), qiz (daughter), farzand (child, only when the sex truly cannot be determined), er, xotin, aka, opa, uka, singil, jiyan, dost, dugona, boshqa."""
 PROMPT = PROMPT.replace("@KIM@", KIM_QOIDA)
 
 KIM_PROMPT = """Listen to this Uzbek greeting and read its transcript (automatic, may contain mistakes; trust what you hear).
@@ -1007,7 +1007,8 @@ KIMGA_SOZLAR = {   # (lotin/kirill, normallashtirilgan) murojaat so'zlari -> toi
     "uka": ["ukajon", "ukam", "ukamga", "ukaxon", "ukajonim"],
     "opa": ["opajon", "opam", "opamga", "opaxon", "opajonim", "opaginam"],
     "singil": ["singlim", "singlimga", "singiljon", "singiljonim", "singlijonim"],
-    "dost": ["do stim", "dostim", "do'stim", "jo ram", "joram", "dugonam", "dugonajon", "o rtog im", "ortogim"],
+    "dost": ["do stim", "dostim", "do'stim", "jo ram", "joram", "o rtog im", "ortogim"],
+    "dugona": ["dugonam", "dugonamga", "dugonajon", "dugonajonim", "dugonaginam"],
     "amma": ["ammajon", "ammam", "ammajonim"],
     "xola": ["xolajon", "xolam", "xolaginam", "xolajonim"],
     "amaki": ["amakijon", "amakim", "tog ajon", "togajon", "tog am", "togam"],
@@ -1020,19 +1021,19 @@ KIMGA_SOZLAR = {   # (lotin/kirill, normallashtirilgan) murojaat so'zlari -> toi
 # kim tabriklayotgani -> kim tabriklanayotgani bo'lishi mumkin
 KIMDAN_KIMGA = {"ona": ("ogil", "qiz", "farzand"), "dada": ("ogil", "qiz", "farzand"), "ota_ona": ("ogil", "qiz", "farzand"),
                 "farzand": ("ona", "dada"), "ogil": ("ona", "dada"), "qiz": ("ona", "dada"), "er": ("ayol",), "xotin": ("erkak",), "aka": ("uka", "singil"), "opa": ("uka", "singil"),
-                "uka": ("aka", "opa"), "singil": ("aka", "opa"), "jiyan": ("amma", "xola", "amaki"), "dost": ("dost",)}
+                "uka": ("aka", "opa"), "singil": ("aka", "opa"), "jiyan": ("amma", "xola", "amaki"), "dost": ("dost", "dugona"), "dugona": ("dugona",)}
 # bu toifalar tabriklovchiga qarab ikkiga bo'lingan: "ona" + "ogil" -> "ona_ogil"
 IKKILIK = {"ona": ("ogil", "qiz"), "dada": ("ogil", "qiz"), "aka": ("uka", "singil"), "opa": ("uka", "singil"),
            "uka": ("aka", "opa"), "singil": ("aka", "opa")}
 KIMGA_NOMI = {"tugilgan": "Tug'ilgan kun", "ona": "Onaga", "dada": "Dadaga", "ogil": "O'g'ilga", "qiz": "Qizga", "farzand": "Farzandga",
               "aka": "Akaga", "uka": "Ukaga", "opa": "Opaga", "singil": "Singilga", "amma": "Ammaga", "xola": "Xolaga", "amaki": "Amaki/tog'aga",
-              "ayol": "Turmush o'rtog'iga", "erkak": "Turmush o'rtog'iga", "dost": "Do'stga"}
+              "ayol": "Turmush o'rtog'iga", "erkak": "Turmush o'rtog'iga", "dost": "Do'stga", "dugona": "Dugonaga"}
 KIMDAN_NOMI = {"ogil": "o'g'li", "qiz": "qizi", "ona": "onasi", "dada": "dadasi", "ota_ona": "ota-onasi", "farzand": "farzandi", "er": "eri", "xotin": "rafiqasi", "aka": "akasi",
-               "opa": "opasi", "uka": "ukasi", "singil": "singlisi", "jiyan": "jiyani", "dost": "do'sti"}
+               "opa": "opasi", "uka": "ukasi", "singil": "singlisi", "jiyan": "jiyani", "dost": "do'sti", "dugona": "dugonasi"}
 KIMDAN_SOZ = {"ota_ona": "ota onasi|onasi va (da|o)|otasi va on|dadasi va on", "ona": "onasi|onajonisi|oyisi|ayasi|mamasi|volidasi",
               "dada": "dadasi|otasi|adasi|padari|papasi", "farzand": "farzandlari|farzandi|bolalari", "ogil": "ogli|ogillari", "qiz": "qizi|qizlari",
               "xotin": "rafiqasi|ayoli|xotini", "er": "eri|turmush ortogi", "aka": "akasi|akalari", "opa": "opasi|opalari",
-              "uka": "ukasi|ukalari", "singil": "singlisi|singillari", "jiyan": "jiyani|jiyanlari", "dost": "dosti|dostlari|dugonasi|dugonalari"}
+              "uka": "ukasi|ukalari", "singil": "singlisi|singillari", "jiyan": "jiyani|jiyanlari", "dost": "dosti|dostlari", "dugona": "dugonasi|dugonalari"}
 
 
 def kimdan_sozdan(matn):
@@ -1046,7 +1047,7 @@ def kimdan_sozdan(matn):
 
 def yaqin_kim(a, b):
     """Ikki manba bir-biriga zid emasmi: ona / ota-onasi, farzandi / o'g'li."""
-    return a == b or any(a in g and b in g for g in ({"ona", "dada", "ota_ona"}, {"farzand", "ogil", "qiz"})) and not {a, b} == {"ogil", "qiz"}
+    return a == b or any(a in g and b in g for g in ({"ona", "dada", "ota_ona"}, {"farzand", "ogil", "qiz"}, {"dost", "dugona"})) and not {a, b} == {"ogil", "qiz"}
 
 
 def qoshiq_toifasi(kimga, kimdan):
@@ -1078,7 +1079,7 @@ def kimga_sozdan(matn):
             if n:
                 hisob[toifa] = hisob.get(toifa, 0) + n * (1 if toifa == "tugilgan" else 2)
     if mumkin and not hisob:
-        return "farzand" if "farzand" in mumkin else mumkin[0] if len(mumkin) == 1 else ""
+        return "farzand" if "farzand" in mumkin else mumkin[0] if len(mumkin) == 1 or mumkin[0] == "dost" else ""
     return max(hisob, key=hisob.get) if hisob else ""
 
 
@@ -1729,7 +1730,7 @@ async def api_ai_montaj(request):
         # Boshqa odamga atalgan qo'shiq (masalan, o'g'ilga «Ona uchun») hech qachon qo'yilmaydi.
         royxat, bolim = [], ""
         # eski (kim tomonidan ekani ajratilmagan) qo'shiqlar ham o'sha odamga atalgan — «Tug'ilgan kun»dan oldin ko'riladi
-        for t in ([toifa] if toifa else []) + ([toifa.split("_")[0]] if "_" in toifa else []) + ([] if toifa == "tugilgan" else ["tugilgan"]):
+        for t in ([toifa] if toifa else []) + ([toifa.split("_")[0]] if "_" in toifa else ["dost"] if toifa == "dugona" else []) + ([] if toifa == "tugilgan" else ["tugilgan"]):
             ozim = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar if x.get("c") == t]
             if ozim:
                 random.shuffle(ozim)
