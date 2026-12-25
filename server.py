@@ -386,6 +386,10 @@ async def webhook(request):
     elif chat and shaxsiy and matn.split("@")[0].lower() in ("/id", "/myid"):
         await tg(request.app["s"], "sendMessage", chat_id=chat, parse_mode="HTML",
                  text=f"🆔 Sizning Telegram ID: <code>{uid}</code>" + ("\n👑 Siz bot egasisiz." if admin(uid) else ""))
+    elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() == "/tafsilot":
+        t = TAFSILOT.get(uid) or "Bot yangilangandan beri montaj qilmagansiz. Avval bitta montaj qiling, keyin /tafsilot deb yozing."
+        for i in range(0, min(len(t), 12000), 4000):
+            await tg(request.app["s"], "sendMessage", chat_id=chat, text=t[i:i + 4000])
     elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() in ("/baza", "/zaxira"):
         await tg(request.app["s"], "sendMessage", chat_id=chat, text=await baza_holati())
     elif chat and shaxsiy and (matn.startswith(("/video", "/rasm")) or matn == "🎞 Video montaj"):
@@ -520,6 +524,7 @@ def qoshiq_nomi(obj):
 
 
 # ---------- Bot egasi birdan ko'p musiqa yuborsa: hammasiga BITTA xabar va bitta tugma ----------
+TAFSILOT = {}   # bot egasi -> oxirgi montajining to'liq hisoboti (/tafsilot)
 YIGIN = {}      # chat -> {"l": [msg], "t": task}
 TOPLAM = {}     # id -> [obj]
 
@@ -1095,6 +1100,25 @@ A first estimate was line {taxmin}; it may be wrong by a few lines.
 Answer JSON only: {{"tortlik": ["<4 lines of the first quatrain>"], "qofiya": "<scheme, e.g. 2-4>",
   "satr": <line number where the poem's first word is, or null if there is no poem here>, "boshi": "<first 3-5 words of the poem, copied from the transcript>"}}"""
 
+SHER_IZLA_PROMPT = """You are an expert in Uzbek folk and written verse. In this recording a presenter reads a greeting; almost always its LAST part is a
+POEM (she'r) recited to the congratulated person. A previous quick analysis failed to locate it. Your ONLY task: find its first word.
+
+Automatic transcript: [line number] (start time in seconds) text. A line break is only a pause in speech, NOT a verse line; spelling may be wrong.
+{matn}
+
+Work like this:
+1. Listen to the whole recording. Mark where intonation changes from free speech to measured, rhythmic recitation with even pauses.
+2. For every such place write the words out again as verse lines of equal length (7-8, 9-10, 11, sometimes 14-16 syllables), ignoring transcript line breaks.
+3. For each group of four lines compare the endings: 2-4, 1-4, 1-2-4, 1-3 with 2-4, 1-2 with 3-4. A repeated last word (radif) counts when the word before it rhymes.
+   Near rhymes and mis-spelled words count: judge by sound.
+4. Among all places choose the one where length and rhyme fit best over at least one full quatrain, then go BACK line by line while the lines still
+   belong to the poem, to reach its very first line. A sentence announcing the poem is not part of it.
+Rhythm-and-rhyme arithmetic on the transcript suggested these possible lines (may be wrong or empty): {nomzod}
+Only lines from {boshi} on can contain the poem.
+Answer JSON only: {{"nomzodlar": [{{"satr": <line>, "tortlik": ["<4 verse lines>"], "qofiya": "<scheme>", "ball": <0-100>}}],
+  "satr": <line number of the poem's first word in the best candidate, or null if nobody recites verse anywhere>,
+  "boshi": "<first 3-5 words of the poem, copied from the transcript>", "ehtimol": <0-100>}}"""
+
 BOLAK_PROMPT = """These are {n} consecutive fragments of ONE recorded Uzbek greeting, each preceded by its number.
 Write down exactly what is said in each fragment in Uzbek Latin script. Do not translate, summarise or move words between fragments.
 If a fragment has no speech, give an empty string.
@@ -1219,7 +1243,9 @@ async def gemini_post(s, model, body, timeout):
 
 async def gemini_json(s, modellar, parts, timeout=240, chuqur="high"):
     """Modellarni kuchlisidan boshlab sinaydi -> (json, model) yoki (None, "")."""
-    for model in modellar:
+    for n, model in enumerate(list(modellar) * 2):
+        if n == len(modellar):                     # hammasi band/limitda bo'lsa — biroz kutib yana bir aylanish
+            await asyncio.sleep(20)
         gc = {"responseMimeType": "application/json"}
         if "2.5" not in model:
             gc["thinkingConfig"] = {"thinkingLevel": chuqur}
@@ -1402,6 +1428,49 @@ def qoida_sher(sozlar, satr, boshidan):
     return None
 
 
+def vazn_sher(sozlar, boshidan=0, talab=5):
+    """Matndan she'rni vazn va qofiya bo'yicha izlaydi: transkript satrlariga qaramay, so'zlarni bir xil bo'g'inli misralarga
+    bo'lib ko'radi, ketma-ket ikki to'rtlikning qofiyasi va misra oxiridagi pauzalarni baholaydi. -> [(ball, so'z raqami)] (kuchlisi oldinda)"""
+    n = len(sozlar)
+    soz = [B.normal(x[0]).replace(" ", "") for x in sozlar]
+    bg = [bogin(x) for x in soz]
+    pz = [sozlar[i + 1][1] - sozlar[i][2] if i + 1 < n else 1.0 for i in range(n)]
+
+    def misralar(i, m):
+        natija, oxir = [], []
+        for _ in range(8):
+            jami, joy, k = 0, [], i
+            while k < n and jami <= m + 2:
+                jami += bg[k]
+                if m - 2 <= jami <= m + 2:
+                    joy.append((min(pz[k], 0.6) - 0.05 * abs(jami - m), k))
+                k += 1
+            if not joy:
+                return None
+            k = max(joy)[1]
+            natija.append(" ".join(soz[i:k + 1])); oxir.append(pz[k]); i = k + 1
+        return natija, oxir
+
+    def qof(q):
+        a, b, c, d = q
+        x = qofiyadosh
+        return max(3 * x(b, d) + x(a, c) + x(a, b), 2 * (x(a, b) and x(c, d)) + x(b, c), 2 * x(a, d))
+    natija = {}
+    for i in range(max(0, boshidan), n):
+        if i and pz[i - 1] < 0.12 and sozlar[i - 1][0][-1:] not in ".!?,;:":
+            continue                               # misra odatda pauzadan keyin boshlanadi
+        for m in (7, 8, 9, 10, 11, 12, 14, 15):
+            r = misralar(i, m)
+            if not r:
+                continue
+            q1, q2 = qof(r[0][:4]), qof(r[0][4:])
+            if not q1 or not q2:
+                continue
+            ball = q1 + q2 + sum(p >= 0.12 for p in r[1]) / 4
+            natija[i] = max(natija.get(i, 0), ball)
+    return sorted(((b, i) for i, b in natija.items() if b >= talab), key=lambda x: (-x[0], x[1]))
+
+
 def gemini_chegara_fn(s):
     if not GEMINI_KEY:
         return None
@@ -1445,31 +1514,65 @@ def gemini_chegara_fn(s):
         quyi = sozlar[tab][1] if tab is not None else sozlar[0][1]
 
         def mos(i):
-            return i and quyi + 2.5 <= sozlar[i][1] < dur - 5
+            return i and quyi <= sozlar[i][1] < dur - 4
+
+        def satri(i):
+            return next(k + 1 for k, r in enumerate(satr) if i in r)
+
+        async def sher_izla(nega):
+            """Butun yozuvni faqat she'r uchun qayta tinglatish."""
+            holat(29, "She'r qismi izlanmoqda")
+            js, m2 = await gemini_json(s, TAHLIL_MODELLAR, [
+                {"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+                {"text": SHER_IZLA_PROMPT.format(matn=matn, boshi=satri(tab) if tab is not None else 1,
+                                                 nomzod=", ".join(str(satri(i)) for _, i in vazn[:4]) or "-")}])
+            i = None
+            if js and js.get("satr") and (soniya(js.get("ehtimol"), 50) or 0) >= 35:
+                i = soz_top(sozlar, satr, js["satr"], str(js.get("boshi", "")))
+            izlar.append(f"{nega} → qayta izlandi: " + (f"{sozlar[i][1]:.0f}-soniya, ishonch {js.get('ehtimol')}%" if i is not None else
+                                                          "topilmadi" if js else "AI javob bermadi"))
+            return i if mos(i) else None
+        izlar = []                                     # bot egasi /tafsilot bilan ko'radigan izoh
+        vazn = [x for x in vazn_sher(sozlar, tab or 0) if mos(x[1])]
         sher = next((i for i in sorted(x for x in sherlar if x) if mos(i)), None)
-        if sher is None and j and not any(sherlar):
-            sher = qoida_sher(sozlar, satr, tab or 0)          # AI she'r topmadi, qofiya esa bor — qayta tinglatamiz
-            sher = sher if mos(sher) else None
-            gumon = sher is not None
-        else:
-            gumon = False
+        izlandi = False
+        if j:
+            izlar.append("1-tahlil: " + (f"she'r {sozlar[sher][1]:.0f}-soniyada" if sher is not None else "she'r topilmadi"))
+            if sher is None:
+                izlandi, sher = True, await sher_izla("1-tahlilda yo'q")
+        if sher is None and vazn and vazn[0][0] >= 7:      # AI topmadi/javob bermadi, vazn va qofiya esa aniq she'rni ko'rsatyapti
+            kuchli = vazn[0][0]
+            sher = min(i for b0, i in vazn if b0 >= kuchli - 2)
+            izlar.append(f"vazn va qofiya bo'yicha topildi: {sozlar[sher][1]:.0f}-soniya")
         if sher is not None and j:
-            holat(30, "She'r boshlangan joy aniqlanmoqda")
-            a, o = max(0.0, sozlar[sher][1] - 25), min(dur, sozlar[sher][1] + 25)
-            shu = [k for k, r in enumerate(satr) if sozlar[r[0]][1] >= a - 0.1 and sozlar[r[-1]][2] <= o + 0.1]
-            js, _ = await gemini_json(s, TAHLIL_MODELLAR, [
-                {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, a, o)).decode()}},
-                {"text": SHER_PROMPT.format(a=a, o=o, taxmin=next(k + 1 for k, r in enumerate(satr) if sher in r), matn="\n".join(
-                    f"[{k + 1}] ({sozlar[satr[k][0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in satr[k]) for k in shu))}])
-            if js and js.get("satr"):
-                yangi = soz_top(sozlar, satr, js["satr"], str(js.get("boshi", "")))
-                if mos(yangi) and a <= sozlar[yangi][1] <= o:
-                    log.info("She'r boshi: %.1f -> %.1f, qofiya %s", sozlar[sher][1], sozlar[yangi][1], js.get("qofiya"))
-                    sher = yangi
-            elif gumon:
-                sher = None
+            for _ in range(2):
+                holat(31, "She'r boshlangan joy aniqlanmoqda")
+                a, o = max(0.0, sozlar[sher][1] - 30), min(dur, sozlar[sher][1] + 30)
+                shu = [k for k, r in enumerate(satr) if sozlar[r[0]][1] >= a - 0.1 and sozlar[r[-1]][2] <= o + 0.1]
+                js, _m = await gemini_json(s, TAHLIL_MODELLAR, [
+                    {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, a, o)).decode()}},
+                    {"text": SHER_PROMPT.format(a=a, o=o, taxmin=satri(sher), matn="\n".join(
+                        f"[{k + 1}] ({sozlar[satr[k][0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in satr[k]) for k in shu))}])
+                if js and js.get("satr"):
+                    yangi = soz_top(sozlar, satr, js["satr"], str(js.get("boshi", "")))
+                    if mos(yangi) and a <= sozlar[yangi][1] <= o:
+                        izlar.append(f"aniq boshlanishi: {sozlar[yangi][1]:.1f}-soniya, qofiya {js.get('qofiya')}")
+                        chetda = sozlar[yangi][1] - a < 6 and a > quyi      # parcha boshida — she'r undan ham oldin boshlangan bo'lishi mumkin
+                        sher = yangi
+                        if chetda:
+                            continue
+                elif js and not izlandi:                   # bu joyda she'r yo'q ekan — butun yozuvdan qayta izlaymiz
+                    izlandi, boshqa = True, await sher_izla("ko'rsatilgan joyda she'r emas")
+                    if boshqa is not None:
+                        sher = boshqa
+                        continue
+                break
         if sher is not None:
-            qismlar.append({"tur": "sher", "bosh": M.almashish(pcm, sozlar[sher - 1][2], sozlar[sher][1])})
+            if sozlar[sher][1] - quyi < 2.5:               # tabrikning o'zi she'r bilan boshlangan
+                qismlar[-1]["tur"] = "sher"
+            else:
+                qismlar.append({"tur": "sher", "bosh": M.almashish(pcm, sozlar[sher - 1][2], sozlar[sher][1])})
+        izlar.append("Boshi: «" + " ".join(x[0] for x in sozlar[sher:sher + 10]) + "…»" if sher is not None else "She'r topilmadi, 3-musiqa qo'yilmadi")
         log.info("AI (%s) qismlar=%s topshirish=%r sherlar=%s", model or "qoida", [(q["tur"], round(q["bosh"], 2)) for q in qismlar],
                  (j or {}).get("topshirish"), (j or {}).get("sherlar"))
         # --- kimdan va kimga: qo'shiq toifasi shunga qarab tanlanadi ---
@@ -1494,7 +1597,7 @@ def gemini_chegara_fn(s):
         izoh = str((j or {}).get("izoh", ""))[:300]
         if kimdan in KIMDAN_NOMI:
             izoh = (izoh + "\n" if izoh else "") + "Tabriklovchi: " + KIMDAN_NOMI[kimdan]
-        return {"qismlar": qismlar, "izoh": izoh, "toifa": qoshiq_toifasi(kimga, kimdan), "nutq_oxiri": sozlar[-1][2]}
+        return {"qismlar": qismlar, "izoh": izoh, "toifa": qoshiq_toifasi(kimga, kimdan), "sher_izoh": izlar, "matn": matn, "model": model, "nutq_oxiri": sozlar[-1][2]}
     return fn
 
 
@@ -1792,6 +1895,8 @@ async def api_ai_montaj(request):
             fonlar += [{"f": x["f"], "n": x["n"], "k": x.get("k") or ""} for x in await B.fon_royxat() if x["f"] not in bor]
         except Exception:
             log.exception("Umumiy fonlar")
+        # bitta musiqa ikki marta yuklangan bo'lsa (nomi bir xil) — bittasi qoladi, aks holda almashgani eshitilmaydi
+        fonlar = list({B.normal(x.get("n") or "") or x["f"]: x for x in reversed(fonlar)}.values())
         if not fonlar:
             raise web.HTTPBadRequest(text="Hali fon musiqa yo'q. «Sozlamalar → Fon musiqalar» bo'limiga kamida 1 ta fon musiqa yuklang.")
     except Exception as e:
@@ -1804,6 +1909,8 @@ async def api_ai_montaj(request):
     birinchi = random.choice(kayf or fonlar)
     qolgan = [x for x in tasir if x is not birinchi] or [x for x in fonlar if x is not birinchi] or [birinchi]
     random.shuffle(qolgan)
+    if len(qolgan) < 2:                       # ta'sirli musiqa yetmasa — boshqa kayfiyatlilaridan to'ldiramiz
+        qolgan += random.sample(k2 := [x for x in fonlar if x is not birinchi and x not in qolgan], min(len(k2), 2 - len(qolgan)))
     tanlov = [birinchi] + qolgan[:2]          # tanishuv + tabrik + she'r uchun alohida musiqa
     rejim = p.get("qoshiq_rejim") or ("avto" if p.get("qoshiq", True) else "yoq")
     tanlangan = p.get("tanlangan") if isinstance(p.get("tanlangan"), dict) else None
@@ -1896,6 +2003,11 @@ async def api_ai_montaj(request):
         hisobot += ("\n🧠 " + info["izoh"]) if info["usul"] == "ai" and info["izoh"] else \
                    {"ai": "", "xato": "\n⚠️ Sun'iy intellekt hozir javob bermadi, shuning uchun butun tabrikka bitta musiqa qo'yildi"}.get(
                        info["usul"], "\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi")
+        if len({t["f"] for t in tanlov}) < 3:
+            hisobot += f"\n⚠️ Botda atigi {len(fonlar)} xil fon musiqa bor. Uch qismda uch xil musiqa uchun kamida 3 ta kerak."
+        if admin(user["id"]):
+            TAFSILOT[user["id"]] = hisobot + "\n\n📜 She'r:\n" + "\n".join("• " + x for x in info.get("sher_izoh") or ["tahlil bo'lmadi"]) + (
+                f"\n\n🤖 {info.get('model') or 'AI javob bermadi'}\n\n📝 AI eshitgan matn (soniyasi bilan):\n{info.get('matn') or '-'}")
         log.info("%s", hisobot)                # qismlar va qo'shiq tafsiloti faqat Render logida
         caption = TAYYOR_MATN
         nom = p.get("nom") or (fayllar[0][1] if fayllar else "") or "Tabrik montaj"

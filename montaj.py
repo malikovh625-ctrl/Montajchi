@@ -322,9 +322,17 @@ def almashish(pcm, oldingi_oxiri, soz_boshi):
     return max(0.0, min(soz_boshi, (i + int(jim[-1])) * 0.02 - 0.15) if len(jim) > 8 else (i + int(np.argmin(e))) * 0.02)
 
 
-# Namuna (tayyor tabriknoma) bo'yicha: fon musiqa butun tabrik davomida bir tekis, ovozdan ~15 dB past,
+async def balandlik(path, filtr):
+    """O'rtacha balandlik (LUFS) va eng baland nuqta (dBFS) -> (I, cho'qqi) yoki (None, None)."""
+    _, err = await ishga(["-i", path, "-vn", "-af", filtr + ",ebur128=peak=true:framelog=quiet", "-f", "null", "-"], timeout=300)
+    x = err[err.rfind("Summary:"):] if "Summary:" in err else ""
+    i, c = re.search(r"I:\s+(-?[\d.]+) LUFS", x), re.search(r"Peak:\s+(-?[\d.]+) dBFS", x)
+    return (float(i[1]), float(c[1])) if i and c and float(i[1]) > -60 else (None, None)
+
+
+# Fon musiqa butun tabrik davomida bir tekis, ovozdan ~17 dB past («orta»),
 # gapirilganda ham, pauzada ham o'zgarmaydi (pasayib-ko'tarilmaydi).
-SOZ_FON = {"past": 0.13, "orta": 0.19, "baland": 0.27}
+SOZ_FON = {"past": 0.095, "orta": 0.14, "baland": 0.2}
 
 
 async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=240, jarayon=None, sozlama=None, boshlangich=None):
@@ -420,7 +428,13 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
 
     fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
     tozalash = "afftdn=nf=-28:nr=12," if soz.get("tozala") else ""
-    fg = [f"[0:a]{fmt},highpass=f=70,{tozalash}loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100,"
+    # Ovoz sifati o'zgarmaydi: kesish, siqish, avtomatik tekislash yo'q — butun yozuvga bitta o'zgarmas balandlik beriladi,
+    # musiqa va qo'shiq esa ovozga moslanadi
+    j(47, "Ovoz balandligi o'lchanmoqda")
+    I, choqqi = await balandlik(ovoz, fmt)
+    kuch = max(-20.0, min(-16 - I, -1.5 - choqqi, 24.0)) if I is not None else 0.0
+    moslik = max(0.4, min(1.3, 10 ** ((I + kuch + 16) / 20))) if I is not None else 1.0
+    fg = [f"[0:a]{fmt},{tozalash}volume={kuch:.2f}dB,"
           f"adelay={int(L * 1000)}:all=1,apad=pad_dur={TAIL},asetpts=N/SR/TB[ov]",
           "[ov]anull[ov1]"]
     for i, (a, b) in enumerate(qismlar):
@@ -434,22 +448,23 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
                   f"afade=t=in:st=0:d={0.8 if i else 1.5}:curve=qsin,"
                   f"afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo:.3f}:curve=qsin,"
                   f"adelay={int(bosh * 1000)}:all=1,asetpts=N/SR/TB[m{i}]")
-    # Musiqa balandligi: namunadagidek butun davomida bir tekis (ovozdan ~15 dB past)
-    G = SOZ_FON.get(soz.get("fon"), SOZ_FON["orta"])
+    # Musiqa balandligi: butun davomida bir tekis
+    G = round(SOZ_FON.get(soz.get("fon"), SOZ_FON["orta"]) * moslik, 4)
     fg.append("".join(f"[m{i}]" for i in range(N)) + f"amix=inputs={N}:duration=longest:normalize=0,volume={G}[fond]")
     fg.append(f"[ov1][fond]amix=inputs=2:duration=longest:normalize=0,atrim=0:{oxir:.3f}[nutq]")
     if qoshiq:
-        fg.append(f"[{N + 1}:a]{fmt},loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100,atrim=0:{q_dur:.3f},"
+        fg.append(f"[{N + 1}:a]{fmt},loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100,volume={moslik:.3f},atrim=0:{q_dur:.3f},"
                   f"asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, q_dur - 3):.3f}:d=3,"
                   # oxirgi so'zlar eshitilib turishi uchun qo'shiq pastroq kirib, ovoz tugagach to'liq kuchiga chiqadi
                   f"volume='if(lt(t,{USTIDAN}),0.4,min(1,0.4+(t-{USTIDAN})*0.75))':eval=frame,"
                   f"adelay={int(q_bosh * 1000)}:all=1,asetpts=N/SR/TB[qo]")
-        fg.append("[nutq][qo]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[out]")
+        fg.append("[nutq][qo]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89:level=disabled[out]")
     else:
-        fg.append("[nutq]alimiter=limit=0.95[out]")
+        fg.append("[nutq]alimiter=limit=0.89:level=disabled[out]")
     out = os.path.join(papka, "tabrik_montaj.mp3")
-    args += ["-filter_complex", ";".join(fg), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "192k", out]
     jami = q_bosh + q_dur if qoshiq else oxir
+    sifat = "256k" if jami + b_dur < 590 else "192k"      # fayl 20 MB dan oshmasin — kattasini bot keyin o'qiy olmaydi
+    args += ["-filter_complex", ";".join(fg), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", sifat, out]
     j(50, "Musiqalar ovozga qo'shilmoqda")
     kod, err = await ishga_jarayon(args, jami, lambda p: j(50 + int(p * 45), "Musiqalar ovozga qo'shilmoqda"))
     if kod != 0 or not os.path.exists(out):
@@ -461,7 +476,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         b_mp3, royxat, birga = (os.path.join(papka, x) for x in ("bosh_q.mp3", "bosh_r.txt", "tabrik_birga.mp3"))
         fo = min(1.5, b_dur / 3)
         kod, err = await ishga(["-i", boshlangich, "-vn", "-af", f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100,afade=t=out:st={b_dur - fo:.3f}:d={fo:.3f}",
-                                "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", "-map_metadata", "-1", b_mp3], timeout=600)
+                                "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", sifat, "-map_metadata", "-1", b_mp3], timeout=600)
         if kod == 0:
             with open(royxat, "w") as f:
                 f.write("file 'bosh_q.mp3'\nfile 'tabrik_montaj.mp3'\n")
@@ -474,7 +489,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     info_q = [{"tur": turlar[i] if i < len(turlar) else "tabrik", "bosh": B + a, "oxir": B + min(b, dur + L), "mus": tanlov[i]}
               for i, (a, b) in enumerate(qismlar)]
     return out, {"L": L, "qismlar": info_q, "dur": dur, "usul": usul, "izoh": izoh, "qoshiq": bool(qoshiq),
-                 "toifa": toifa, "q_nom": q_nom}
+                 "toifa": toifa, "q_nom": q_nom, **{k: (t or {}).get(k) for k in ("sher_izoh", "matn", "model")}}
 
 
 async def jimlikni_kes(kirish, chiqish, max_sek=420):
