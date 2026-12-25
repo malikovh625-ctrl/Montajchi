@@ -2189,7 +2189,7 @@ $('#olm-modal-x').onclick = () => $('#olm-modal').style.display = 'none';
 $('#olm-modal-ol').onclick = () => { $('#olm-modal').style.display = 'none'; ota.olmos = joriy; ochish('olmos'); };
 function tolovOch(i) {
   tlPaket = i; tlFayl = null; const p = OLM.paketlar[i];
-  $('#t-paket').innerHTML = `<span class="olm-p-i">💎</span><div><b>${p.olmos} olmos${p.bonus ? ` + ${p.bonus} bonus` : ''}</b><small>Jami ${p.jami} olmos</small></div><span class="olm-p-n">${p.som}</span>`;
+  $('#t-paket').innerHTML = `<span class="olm-p-i">💎</span><div><b>${p.olmos} olmos${p.bonus ? ` + ${p.bonus} bonus` : ''}</b><small>${p.bonus ? `Jami ${p.jami} olmos` : 'Olmos paketi'}</small></div><span class="olm-p-n">${p.som}</span>`;
   $('#t-raqam').textContent = OLM.karta; $('#t-egasi').textContent = OLM.egasi + ' ✅';
   $('#t-forma').style.display = 'block'; $('#t-holat').style.display = 'none';
   $('#t-rasm').style.display = 'none'; $('#t-yukla-m').innerHTML = "📸 Chek rasmini yuklash<small>To'lovdan keyingi skrinshot yoki chek rasmi</small>";
@@ -2206,7 +2206,7 @@ $('#t-yubor').onclick = async () => {
   if (!tlFayl || tlPaket == null) return ogoh('tolov', 'Avval chek rasmini yuklang.');
   if (!tg || !tg.initData) return ogoh('tolov', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
   const b = $('#t-yubor'); b.disabled = true; b.textContent = '📤 Yuborilmoqda…';
-  const fd = new FormData(); fd.append('initData', tg.initData); fd.append('paket', tlPaket); fd.append('narx', OLM.paketlar[tlPaket].narx);
+  const fd = new FormData(); fd.append('initData', tg.initData); fd.append('paket', tlPaket); fd.append('narx', OLM.paketlar[tlPaket].narx); fd.append('jami', OLM.paketlar[tlPaket].jami);
   fd.append('chek', await rasmKichrayt(tlFayl), 'chek.jpg');
   fetch('/api/tolov', { method: 'POST', body: fd }).then(r => r.json()).then(d => {
     if (!d.ok) { b.disabled = false; b.textContent = '📤 Yuborish'; return ogoh('tolov', '❌ ' + (d.xato || 'Yuborilmadi')); }
