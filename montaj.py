@@ -746,9 +746,9 @@ def video_taxmin(n_rasm, A):
     tartib, D = slayd_jadval(n_rasm, A, 0.45, d_min=2.6, d_max=7.5, max_slot=150)
     n = len(tartib)
     aud = 160
-    kbps = min(2800, 160 + 53 * n / (A / 60)) + aud
+    kbps = 1450 + aud                  # animatsiyali fon va effektlar bilan o'rtacha (o'lchangan)
     mb = A * kbps / 8 / 1024
-    return {"slayd": n, "D": D, "past": mb * 0.75, "yuqori": mb * 1.3,
+    return {"slayd": n, "D": D, "past": mb * 0.75, "yuqori": mb * 1.1,
             "eng_katta": A * (2800 + aud) / 8 / 1024 * 1.03, "aud": aud}
 
 
@@ -760,9 +760,9 @@ def siqish_bitreyt(A, max_mb=500):
 
 
 AN_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "animatsiya.py")
-FONLAR = ["siren", "pushtisiren", "dala", "yogoch", "oltinnur", "pushtigul"]      # bezaklar.zip ichidagi rasmli fonlar
+FONLAR = ["siren", "pushtisiren", "dala", "yogoch", "oltinnur", "pushtigul", "sakura", "olma"]      # bezaklar.zip ichidagi rasmli fonlar
 MAVZU_NOMI = {"siren": "💜 Oq siren", "pushtisiren": "💜 Pushti siren", "dala": "🌸 Dala guli", "yogoch": "🌷 Bahor guli",
-              "oltinnur": "✨ Oltin nur", "pushtigul": "🌹 Pushti atirgul",
+              "oltinnur": "✨ Oltin nur", "pushtigul": "🌹 Pushti atirgul", "sakura": "🌸 Sakura", "olma": "🌼 Olma guli",
               "oltin": "✨ Oltin kecha", "pushti": "🌸 Pushti bayram", "tun": "🌙 Tungi osmon", "moviy": "💎 Moviy orzu",
               "qizil": "🌹 Qizil gul", "yashil": "🌿 Yashil bahor"}
 
@@ -782,7 +782,9 @@ async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="olt
     tartib, D = slayd_jadval(len(rasmlar), A, O, d_min=2.6, d_max=7.5, max_slot=150)
     if len(tartib) == 1:
         D = A
-    v_kbps = v_kbps or 2800            # to'liq sifat (siqilgan holatda — 512 MB ga sig'adigan bitreyt)
+    if not v_kbps:                     # to'liq sifat; ~5.5 daqiqagacha — chatga to'g'ridan-to'g'ri (50 MB) sig'adigan qilib
+        v_kbps = int(48 * 8192 / A - 165)
+        v_kbps = min(2800, v_kbps) if v_kbps >= 1000 else 2800
     out = os.path.join(papka, "slaydshou.mp4")
     try:
         # alohida jarayon, eng past ustuvorlik: video qancha uzun bo'lmasin, bot va audio montajlar undan oldin xizmat oladi
