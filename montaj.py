@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 import sys
 
 
@@ -355,6 +356,39 @@ def wav_bolak(pcm, a, o):
     return f.getvalue()
 
 
+def yolak_qosh(manba, jami, sifat, out, jarayon=None):
+    """Tayyor yo'laklarni [(pcm fayl, boshlanish soniyasi, balandlik)] 2 soniyadan bo'laklab qo'shadi va MP3 qiladi.
+    Xotira tabrik uzunligiga bog'liq emas (ffmpeg'ning amix filtri uzun montajda yuzlab MB yig'ib qo'yardi)."""
+    import numpy as np
+    SR, B = 44100, 88200
+    n = int(round(jami * SR))
+    ochiq = [(open(f, "rb"), int(round(t * SR)), bal, os.path.getsize(f) // 4) for f, t, bal in manba]
+    p = subprocess.Popen([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-",
+                          "-af", "alimiter=limit=0.89:level=disabled", "-c:a", "libmp3lame", "-b:a", sifat, out],
+                         stdin=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=past(5))
+    try:
+        for a in range(0, n, B):
+            m = min(B, n - a)
+            x = np.zeros((m, 2), np.float32)
+            for f, bosh, bal, uzun in ochiq:
+                i, k = max(a, bosh), min(a + m, bosh + uzun)
+                if k > i:
+                    f.seek((i - bosh) * 4)
+                    x[i - a:k - a] += np.frombuffer(f.read((k - i) * 4), np.int16).reshape(-1, 2).astype(np.float32) * (bal / 32768)
+            p.stdin.write(x.tobytes())
+            if jarayon and (a // B) % 15 == 0:
+                jarayon(a / n)
+        p.stdin.close()
+    except BrokenPipeError:
+        pass
+    finally:
+        for f in ochiq:
+            f[0].close()
+    err = p.stderr.read().decode("utf-8", "ignore")
+    if p.wait() != 0:
+        raise RuntimeError(err[-200:])
+
+
 def gap_boshlari(pcm):
     """Kamida 0.25 s jimlikdan keyin nutq boshlangan lahzalar (soniya)."""
     import numpy as np
@@ -510,14 +544,10 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
             sokin[k] = await musiqa_kirishi(tozalar[k])
         except Exception:
             log.exception("Musiqa kirishi")
-    args = ["-i", ovoz]
-    for k in tanlov:
-        args += ["-stream_loop", "-1", "-i", tozalar[k]]
     q_dur = 0.0
     if qoshiq:
         qoshiq = await jimlikni_kes(qoshiq, os.path.join(papka, "toza_q.m4a"), max_sek=qoshiq_max)
         q_dur = (await malumot(qoshiq))["dur"] or qoshiq_max
-        args += ["-i", qoshiq]
     b_dur = 0.0
     if boshlangich:
         boshlangich = await jimlikni_kes(boshlangich, os.path.join(papka, "toza_b.m4a"))
@@ -533,9 +563,9 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     I, choqqi = await balandlik(ovoz, fmt)
     kuch = max(-20.0, min(-16 - I, -1.5 - choqqi, 24.0)) if I is not None else 0.0
     moslik = max(0.4, min(1.3, 10 ** ((I + kuch + 16) / 20))) if I is not None else 1.0
-    fg = [f"[0:a]{fmt},{tozalash}volume={kuch:.2f}dB,"
-          f"adelay={int(L * 1000)}:all=1,apad=pad_dur={TAIL},asetpts=N/SR/TB[ov]",
-          "[ov]anull[ov1]"]
+    # Har bir yo'lak alohida, birin-ketin tayyorlanadi va diskda turadi: [(ffmpeg kirishi, filtr, boshlanishi, balandligi)]
+    yolaklar = [(["-i", ovoz], f"{fmt},{tozalash}volume={kuch:.2f}dB", L, 1.0)]
+    G = round(SOZ_FON.get(soz.get("fon"), SOZ_FON["orta"]) * moslik, 4)       # musiqa balandligi: butun davomida bir tekis
     for i, (a, b) in enumerate(qismlar):
         # keyingi musiqa aynan chegarada (oldingi qismning oxirgi so'zidan keyin) kiradi, oldingisi shu payt so'nadi
         oxirgi = i == N - 1
@@ -543,35 +573,37 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         m0 = sokin.get(tanlov[i], 0.0) if i else 0.0
         uzun = (b + (0 if oxirgi else X)) - bosh
         fo = (min(uzun, oxir - q_bosh) if qoshiq else 2.5) if oxirgi else X     # qo'shiq kirganda fon so'nadi
-        fg.append(f"[{i + 1}:a]{fmt},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,"
-                  f"atrim={m0:.3f}:{m0 + uzun:.3f},asetpts=PTS-STARTPTS,"
-                  f"afade=t=in:st=0:d={0.3 if i else 1.5}:curve=qsin,"
-                  f"afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo:.3f}:curve=qsin,"
-                  f"adelay={int(bosh * 1000)}:all=1,asetpts=N/SR/TB[m{i}]")
-    # Musiqa balandligi: butun davomida bir tekis
-    G = round(SOZ_FON.get(soz.get("fon"), SOZ_FON["orta"]) * moslik, 4)
-    fg.append("".join(f"[m{i}]" for i in range(N)) + f"amix=inputs={N}:duration=longest:normalize=0,volume={G}[fond]")
-    fg.append(f"[ov1][fond]amix=inputs=2:duration=longest:normalize=0,atrim=0:{oxir:.3f}[nutq]")
+        yolaklar.append((["-stream_loop", "-1", "-i", tozalar[tanlov[i]]],
+                         f"{fmt},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,atrim={m0:.3f}:{m0 + uzun:.3f},asetpts=PTS-STARTPTS,"
+                         f"afade=t=in:st=0:d={0.3 if i else 1.5}:curve=qsin,afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo:.3f}:curve=qsin", bosh, G))
     if qoshiq:
-        fg.append(f"[{N + 1}:a]{fmt},loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100,volume={moslik:.3f},atrim=0:{q_dur:.3f},"
-                  f"asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, q_dur - 3):.3f}:d=3,"
-                  # oxirgi so'zlar eshitilib turishi uchun qo'shiq pastroq kirib, ovoz tugagach to'liq kuchiga chiqadi
-                  f"volume='if(lt(t,{USTIDAN}),0.4,min(1,0.4+(t-{USTIDAN})*0.75))':eval=frame,"
-                  f"adelay={int(q_bosh * 1000)}:all=1,asetpts=N/SR/TB[qo]")
-        fg.append("[nutq][qo]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89:level=disabled[out]")
-    else:
-        fg.append("[nutq]alimiter=limit=0.89:level=disabled[out]")
+        # oxirgi so'zlar eshitilib turishi uchun qo'shiq pastroq kirib, ovoz tugagach to'liq kuchiga chiqadi
+        yolaklar.append((["-i", qoshiq], f"{fmt},loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100,volume={moslik:.3f},atrim=0:{q_dur:.3f},"
+                         f"asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, q_dur - 3):.3f}:d=3,"
+                         f"volume='if(lt(t,{USTIDAN}),0.4,min(1,0.4+(t-{USTIDAN})*0.75))':eval=frame", q_bosh, 1.0))
     out = os.path.join(papka, "tabrik_montaj.mp3")
     jami = q_bosh + q_dur if qoshiq else oxir
     sifat = "256k" if jami + b_dur < 590 else "192k"      # fayl 20 MB dan oshmasin — kattasini bot keyin o'qiy olmaydi
-    args += ["-filter_complex", ";".join(fg), "-map", "[out]", "-c:a", "libmp3lame", "-b:a", sifat, out]
     j(50, "Musiqalar ovozga qo'shilmoqda")
     if OGIR.locked():
         j(49, "Boshqa montaj tugashi kutilmoqda")
     async with OGIR:
-        kod, err = await ishga_jarayon(args, jami, lambda p: j(50 + int(p * 45), "Musiqalar ovozga qo'shilmoqda"))
-    if kod != 0 or not os.path.exists(out):
-        raise MontajXato("Montaj bajarilmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
+        manba = []
+        for i, (kirish_, filtr, boshi, bal) in enumerate(yolaklar):
+            j(50 + int(28 * i / len(yolaklar)), "Musiqalar ovozga qo'shilmoqda")
+            xom = os.path.join(papka, f"yolak{i}.pcm")
+            kod, err = await ishga(kirish_ + ["-vn", "-af", filtr, "-ar", "44100", "-ac", "2", "-f", "s16le", xom])
+            if kod != 0 or not os.path.exists(xom):
+                raise MontajXato("Montaj bajarilmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
+            manba.append((xom, boshi, bal))
+        try:
+            await asyncio.to_thread(yolak_qosh, manba, jami, sifat, out, lambda p: j(78 + int(p * 17), "Musiqalar ovozga qo'shilmoqda"))
+        except Exception as e:
+            log.exception("Aralashtirish")
+            raise MontajXato("Montaj bajarilmadi. " + str(e)[-200:])
+        finally:
+            for x in manba:
+                os.remove(x[0])
     B = 0.0                                # tabrik montaji boshlanadigan vaqt
     if boshlangich:
         # xotira tejash uchun alohida o'tishda: musiqa ohista tugaydi, montaj qayta siqilmasdan ortidan ulanadi

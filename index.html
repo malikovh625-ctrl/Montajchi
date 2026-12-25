@@ -949,7 +949,7 @@
     <div class="jr-foiz" id="jr-foiz">0%</div>
     <div class="jarayon"><i id="jr-bar"></i></div>
     <p class="izoh" id="jr-matn" style="display:none"></p>
-    <p class="izoh jr-vaqt" style="text-align:center;margin:8px 0 0">⏳ Audio fayl montaji 5 daqiqadan 10 daqiqagacha vaqt ichida tayyor bo'ladi</p>
+    <p class="izoh jr-vaqt" id="jr-vaqt" style="text-align:center;margin:8px 0 0">⏳ Audio fayl montaji 5 daqiqadan 10 daqiqagacha vaqt ichida tayyor bo'ladi</p>
     <div id="jr-tayyor" style="display:none">
       <button class="asosiy" id="jr-tinglash">▶ Tinglash</button>
       <button class="ikkinchi" id="jr-royxat">📦 Tayyor montajlar</button>
@@ -1060,7 +1060,7 @@
     <div class="jr-foiz" id="ssjr-foiz">0%</div>
     <div class="jarayon"><i id="ssjr-bar"></i></div>
     <p class="izoh" id="ssjr-bosqich" style="text-align:center;margin:8px 0 0"></p>
-    <p class="izoh jr-vaqt" style="text-align:center;margin:8px 0 0">⏳ Video montaj 10 daqiqadan 15 daqiqagacha vaqt ichida tayyor bo'ladi</p>
+    <p class="izoh jr-vaqt" id="ssjr-vaqt" style="text-align:center;margin:8px 0 0">⏳ Video montaj 10 daqiqadan 15 daqiqagacha vaqt ichida tayyor bo'ladi</p>
     <div id="ssjr-tayyor" style="display:none">
       <button class="asosiy" id="ssjr-kor">▶ Videoni ko'rish</button>
       <button class="ikkinchi" id="ssjr-royxat">📦 Tayyor videolar</button>
@@ -1545,6 +1545,11 @@ function rasmlarniOl(x) {           // o'zgartirish uchun saqlangan rasmlar (fil
     });
   });
 }
+// navbat bo'lsa — qolgan vaqt, bo'lmasa odatdagi matn
+function navbatVaqti(id, vt) {
+  const e = document.getElementById(id); if (!e.dataset.asl) e.dataset.asl = e.textContent;
+  e.textContent = vt ? '⏳ ' + vt : e.dataset.asl;
+}
 function tyQosh(x) { if (tayyorlar.some(y => y.i === x.i)) return; tayyorlar.unshift(x); tySaqla(x); tySon(); setTimeout(tekshir, 4000); }
 function tyOchir(i) {
   const x = tayyorlar.find(y => y.i === i);
@@ -1576,7 +1581,7 @@ function tekshir() {
           tySaqla(x); ozg = true; ssRasmTozala(x.i);
           if (joriy === 'tayyor') { $('#tayyor-matn').textContent = '✅ Montaj tayyor! Uni chatda yoki «Tayyor montajlar»da tinglashingiz mumkin.'; tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } }
         else if (r.holat === 'xato') { Object.assign(x, { h: 'xato', c: r.xato }); tySaqla(x); ozg = true; }
-        else if (r.foiz != null && (r.foiz !== x.foiz || r.bosqich !== x.bq)) { x.foiz = r.foiz; x.bq = r.bosqich || ''; ozg = true; }
+        else if (r.foiz != null && (r.foiz !== x.foiz || r.bosqich !== x.bq || (r.vt || '') !== (x.vt || ''))) { x.foiz = r.foiz; x.vt = r.vt || ''; x.bq = r.bosqich || ''; ozg = true; }
         else if (r.holat === 'nomalum') { Object.assign(x, { h: 'xato', c: "Natija topilmadi — server qayta ishga tushgan. Chatga kelmagan bo'lsa, qaytadan tayyorlang." }); tySaqla(x); ozg = true; }
       });
       if (ozg) { tySon(); if (joriy === 'tayyorlar') tyChiz(); }
@@ -1704,7 +1709,7 @@ function videoKarta(x) {
     const p = document.createElement('div'); p.className = 'jarayon vk-bar'; p.innerHTML = `<i style="width:${x.foiz || 2}%"></i>`;
     wrap.appendChild(p);
     const v = document.createElement('p'); v.className = 'izoh vk-vaqt';
-    v.textContent = x.av ? "Audio + video montaj 15 daqiqadan 20 daqiqagacha vaqt ichida tayyor bo'ladi" : "Video montaj 10 daqiqadan 15 daqiqagacha vaqt ichida tayyor bo'ladi";
+    v.textContent = x.vt ? x.vt : x.av ? "Audio + video montaj 15 daqiqadan 20 daqiqagacha vaqt ichida tayyor bo'ladi" : "Video montaj 10 daqiqadan 15 daqiqagacha vaqt ichida tayyor bo'ladi";
     wrap.appendChild(v);
   }
   const tug = document.createElement('div'); tug.className = 'vk-tug';
@@ -2321,6 +2326,7 @@ function ssKuzat() {
   fetch('/api/holat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: tg.initData, ishlar: [ssIsh] }) })
     .then(r => r.json()).then(d => {
       const r = d.ok && d.ishlar[ssIsh]; if (!r) return;
+      navbatVaqti('ssjr-vaqt', r.vt);
       if (r.holat === 'tayyor' || r.holat === 'nomalum') { const i = ssIsh; ssIsh = null; ssJr(100, true); if (r.holat === 'tayyor') ssRasmTozala(i); tekshir(); ssOxirgi = i;
         tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); return; }
       if (r.holat === 'xato') { ssIsh = null; $('#ss-jarayon').style.display = 'none'; $('#ss-boshla').style.display = 'block'; ogoh('slaydshou', '❌ ' + (r.xato || 'Xato')); tekshir(); return; }
@@ -2774,6 +2780,7 @@ function jarayonKuzat() {
       const r = d.ok && d.ishlar[joriyIsh]; if (!r) return;
       if (r.holat === 'tayyor') { jrKorsat(100, "✅ Tabrik tayyor! U chatga ham yuborildi.", true); tekshir(); joriyIsh = null; tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); return; }
       if (r.holat === 'xato') { $('#jarayon').style.display = 'none'; ogoh('aiMontaj', '❌ ' + (r.xato || 'Xato')); tekshir(); joriyIsh = null; boshlangan = ''; return; }
+      navbatVaqti('jr-vaqt', r.vt);
       if (r.holat === 'nomalum') { jrKorsat(100, '📩 Tayyor montaj chatga yuborildi', true); joriyIsh = null; return; }
       jrKorsat(Math.max(8, r.foiz || 8), r.bosqich || (r.holat === 'navbat' ? 'Navbatda…' : 'Ishlanmoqda…'));
     }).catch(() => {}).finally(() => { if (joriyIsh) jrTimer = setTimeout(jarayonKuzat, 2000); });

@@ -579,15 +579,65 @@ async def rasm_boshla(s, chat, uid):
 VAQT = {"audio": "⏳ Audio fayl montaji 5 daqiqadan 10 daqiqagacha vaqt ichida tayyor bo'ladi.",
         "video": "⏳ Video montaj 10 daqiqadan 15 daqiqagacha vaqt ichida tayyor bo'ladi.",
         "ikki": "⏳ Audio + video montaj 15 daqiqadan 20 daqiqagacha vaqt ichida tayyor bo'ladi."}
+VAQT_ORALIQ = {"audio": (5, 10), "video": (10, 15), "ikki": (15, 20)}      # daqiqa, navbat bo'lmaganda
 FON_ISHLAR = set()
+ORTA = {"audio": 150.0, "video": 240.0}      # bitta ish yo'lakni o'rtacha qancha band qiladi (soniya) — haqiqiy ishlardan o'rganib boradi
 
 
-def buyurtma_xabari(app, uid, tur, navbat=0):
+def orta_organ(rec):
+    t = time.time() - rec.pop("_t0", time.time())
+    if rec.get("yolak") in ORTA and t > 20:
+        ORTA[rec["yolak"]] = 0.8 * ORTA[rec["yolak"]] + 0.2 * min(t, 1800)
+
+
+def navbat_kut(tur, n=None, ish=None):
+    """Navbatda qancha kutiladi -> (soniya, oldinda nechta ish). n — navbatdagi o'rni; None — hali buyurtma berilmagan."""
+    y = "video" if tur == "video" else "audio"
+    q = NAVBAT[y]
+    if n is None:
+        n = len(q.kut) + 1 if sum(q.faol.values()) >= q.joy else 0
+    kut, oldinda = n / q.joy * ORTA[y], n - 1 + q.joy if n else 0
+    if tur == "ikki":                              # audio qismidan keyin video navbati ham bor
+        v = NAVBAT["video"]
+        vn = len(v.kut) + sum(v.faol.values()) + sum(1 for i, x in ISHLAR.items() if i != ish and x.get("montaj") == "av" and x.get("yolak") == "audio"
+                                                     and x["holat"] in ("navbat", "ishlanmoqda"))
+        kut += max(0.0, vn / v.joy * ORTA["video"] - kut - ORTA["audio"])
+        oldinda = max(oldinda, vn)
+    return kut, oldinda
+
+
+def vaqt_matn(tur, n=None, ish=None):
+    """«Qancha vaqtda tayyor bo'ladi»: navbat bo'lmasa — odatdagi matn, ko'p buyurtma bo'lsa — navbatga qarab hisoblangani."""
+    kut, oldinda = navbat_kut(tur, n, ish)
+    if kut < 90 or not oldinda:
+        return VAQT[tur]
+    a, b = VAQT_ORALIQ[tur]
+    a = max(a, 5 * round((a + kut / 60 * 0.8) / 5))
+    b = max(a + 5, 5 * round((b + kut / 60 * 1.2) / 5))
+    if ish in ISHLAR:
+        ISHLAR[ish]["vq"] = [a, b, time.time()]
+    nom = {"audio": "Audio fayl montaji", "video": "Video montaj", "ikki": "Audio + video montaj"}[tur]
+    return f"⏳ Hozir buyurtmalar ko'p: oldingizda {oldinda} ta ish bor. {nom} taxminan {a} daqiqadan {b} daqiqagacha vaqt ichida tayyor bo'ladi."
+
+
+def qolgan_vaqt(rec):
+    """Ilovada ko'rinadigan qolgan vaqt (navbatda turgan ishlar uchun)."""
+    if not rec.get("vq"):
+        return ""
+    a, b, t = rec["vq"]
+    d = (time.time() - t) / 60
+    if b - d < 2:
+        return "Ozgina qoldi, montajingiz tez orada tayyor bo'ladi"
+    return f"Buyurtmalar ko'p: yana taxminan {max(1, round(a - d))} daqiqadan {round(b - d)} daqiqagacha"
+
+
+def buyurtma_xabari(app, uid, tur, navbat=0, ish=None):
     """Ilovadan buyurtma berilganda chatga «qabul qilindi» xabari (javobni kutib turmaymiz)."""
+    vaqt = vaqt_matn(tur, navbat or 0, ish)
+
     async def yubor():
         try:
-            await tg(app["s"], "sendMessage", chat_id=uid, text="✅ Buyurtmangiz qabul qilindi!\n\n" + VAQT[tur]
-                     + (f"\nNavbatda: oldingizda {navbat} ta ish." if navbat else "") + "\nTayyor bo'lgach, shu chatga yuboriladi.")
+            await tg(app["s"], "sendMessage", chat_id=uid, text="✅ Buyurtmangiz qabul qilindi!\n\n" + vaqt + "\nTayyor bo'lgach, shu chatga yuboriladi.")
         except Exception:
             log.exception("Buyurtma xabari")
     t = asyncio.get_running_loop().create_task(yubor())
@@ -637,8 +687,7 @@ async def av_tugadi(app, chat, user):
     BOT_RASM.pop(uid, None)
     ISHLAR[j["ish"]]["bot"] = os.path.splitext(r["av"]["nom"])[0][:40]      # ilovadagi video bo'limida ko'rinishi uchun
     await tg(s, "sendMessage", chat_id=chat, text=f"✅ {len(rasmlar)} ta rasm qabul qilindi!", reply_markup={"remove_keyboard": True})
-    await tg(s, "sendMessage", chat_id=chat, text="✅ Buyurtmangiz qabul qilindi!\n\n" + VAQT["ikki"] + "\nTayyor video shu chatga keladi."
-             + (f"\nNavbatda: oldingizda {j['navbat']} ta ish." if j.get("navbat") else ""),
+    await tg(s, "sendMessage", chat_id=chat, text="✅ Buyurtmangiz qabul qilindi!\n\n" + vaqt_matn("ikki", j.get("navbat") or 0, j["ish"]) + "\nTayyor video shu chatga keladi.",
              reply_markup={"inline_keyboard": [[{"text": "📊 Jarayonni ko'rish", "web_app": {"url": URL + "/?ekran=tayyorvideo"}}]]})
 
 
@@ -667,7 +716,7 @@ async def rasm_tugadi(s, chat, uid):
     BOT_RASM[uid] = {"faol": False, "rasmlar": rasmlar, "vaqt": time.time()}
     await tg(s, "sendMessage", chat_id=chat, text=f"✅ {len(rasmlar)} ta rasm qabul qilindi!", reply_markup={"remove_keyboard": True})
     await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
-             text="🎞 Endi «Video yasash» bo'limini oching — rasmlar o'sha yerda turibdi. Audio tanlab, «Video tayyorlash»ni bosing.\n\n" + VAQT["video"],
+             text="🎞 Endi «Video yasash» bo'limini oching — rasmlar o'sha yerda turibdi. Audio tanlab, «Video tayyorlash»ni bosing.\n\n" + vaqt_matn("video"),
              reply_markup={"inline_keyboard": [[{"text": "🎬 Video yasashni ochish", "web_app": {"url": URL + "/?ekran=slaydshou"}}]]})
 
 
@@ -932,10 +981,12 @@ def navbatga(app, user_id, ish_fn, papka, ish, yolak):
 
 async def yolak_almash(user_id, rec, yangi):
     """Audio qismi tugadi — audio joyini boshqalarga bo'shatib, video navbatiga turamiz."""
+    orta_organ(rec)
     NAVBAT[rec["yolak"]].tugadi(user_id)
     rec["yolak"] = None
     f, _ = NAVBAT[yangi].qosh(user_id, rec)
     await f
+    rec["_t0"] = time.time()
     rec.update(yolak=yangi, bosqich="Video chizilmoqda")
 
 
@@ -945,6 +996,7 @@ async def navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f):
     rec = ISHLAR.get(ish, {})
     try:
         await navbat_f
+        rec["_t0"] = time.time()
         rec["bosqich"] = ""
         rec["holat"] = "ishlanmoqda"
         rec.setdefault("foiz", 2)
@@ -1017,6 +1069,8 @@ async def navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f):
         await olmos_qaytar(s, user_id, rec)
     finally:
         if rec.get("yolak"):
+            if rec.get("holat") == "tayyor":
+                orta_organ(rec)
             NAVBAT[rec["yolak"]].tugadi(user_id)
         if not rec.get("_topshir"):                # topshirilayotgan ishning fayllari hali kerak
             shutil.rmtree(papka, ignore_errors=True)
@@ -1076,11 +1130,11 @@ async def fayl_keldi(s, msg, yigilgan=False):
         klaviatura = klaviatura + [[{"text": "🎼 Fon musiqa sifatida saqlash", "callback_data": "fon"}],
                       [{"text": "🎤 Qo'shiq sifatida saqlash", "callback_data": "qosh"}]]
     await tg(s, "sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"], parse_mode="HTML",
-             text=(f"🎵 <b>{nom[:40]}</b> qabul qilindi!\n\n{VAQT['audio']}\n{VAQT['ikki']}\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi\n\n"
+             text=(f"🎵 <b>{nom[:40]}</b> qabul qilindi!\n\n{vaqt_matn('audio')}\n{vaqt_matn('ikki')}\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi\n\n"
                    "Yoki botga saqlang (hamma foydalanuvchilar uchun):\n"
                    "🎼 <b>Fon musiqa</b> — tabrik ostida chaladi\n🎤 <b>Qo'shiq</b> — tabrik oxiriga qo'yiladi"
                    if qoshiqmi else
-                   f"🎙 <b>{nom[:40]}</b> qabul qilindi!\n\n{VAQT['audio']}\n{VAQT['ikki']}\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi.\n"
+                   f"🎙 <b>{nom[:40]}</b> qabul qilindi!\n\n{vaqt_matn('audio')}\n{vaqt_matn('ikki')}\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi.\n"
                    "🎬 <b>Audio + video montaj</b> — rasmlaringiz bilan bitta tayyor video bo'ladi.\n\n"
                    "Boshlash uchun tugmani bosing 👇"),
              reply_markup={"inline_keyboard": klaviatura})
@@ -2750,7 +2804,7 @@ async def api_ai_montaj(request):
         return xato_javob(e)
     j = await ai_ish(request.app, user, p, papka, fayllar, rasmlar)
     if j.get("ok") and not j.get("eski"):
-        buyurtma_xabari(request.app, user["id"], "ikki" if j.get("video") else "audio", j.get("navbat"))
+        buyurtma_xabari(request.app, user["id"], "ikki" if j.get("video") else "audio", j.get("navbat"), j["ish"])
     return web.json_response(j)
 
 
@@ -3175,7 +3229,7 @@ async def ss_ish(app, user, p, papka, audio, rasmlar, davom=None):
     TAKROR[kalit] = (ish, time.time())
     davom_yoz(ish, "ss", user, p, [("audio", audio)] * bool(audio) + [("rasm", x) for x in rasmlar])
     navbat = navbatga(app, user["id"], ish_fn, papka, ish, ISHLAR[ish]["tur_ol"])
-    buyurtma_xabari(app, user["id"], "video", navbat)
+    buyurtma_xabari(app, user["id"], "video", navbat, ish)
     return {"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi}
 
 
@@ -3243,7 +3297,7 @@ async def api_holat(request):
         if not r or r["uid"] != user["id"]:
             javob[ish] = {"holat": "nomalum"}
             continue
-        x = {"holat": r["holat"], "foiz": r.get("foiz", 0), "bosqich": r.get("bosqich", "")}
+        x = {"holat": r["holat"], "foiz": r.get("foiz", 0), "bosqich": r.get("bosqich", ""), "vt": qolgan_vaqt(r)}
         if r["holat"] == "tayyor":
             x.update(f=r.get("f", ""), turi=r.get("turi"), izoh=r.get("izoh", ""),
                      s=imzo(r["f"]) if r.get("f") else "", manba=r.get("manba"), mb=r.get("mb"), dur=r.get("dur", ""), mid=r.get("mid", []))

@@ -6,6 +6,7 @@ Kadrlar Python'da (numpy + OpenCV) chiziladi va to'g'ridan-to'g'ri ffmpeg'ga uza
 Tezlik: animatsiya davriy — rasmlar takrorlansa, bir aylana faqat bir marta chiziladi va qayta kodlamasdan takrorlanadi.
 Alohida, past ustuvorlikdagi jarayonda ishlaydi (python animatsiya.py ish.json) — bot boshqalarga javob berishda davom etadi.
 """
+import ctypes
 import json
 import math
 import os
@@ -83,8 +84,7 @@ class Ramkalar:
                 bx, by = by, [[w - q, w - p] for p, q in reversed(bx)]
             ys, xs = np.where(m > 127)
             ich = (int(xs.min()), int(ys.min()), m.shape[1] - int(xs.max()) - 1, m.shape[0] - int(ys.max()) - 1)
-            if len(self.kesh) > 3:
-                self.kesh.clear()
+            self.kesh.clear()                                        # xotira tejaladi: bir vaqtda bitta ramka
             self.kesh[nom, yotiq] = r, m, bx, by, ich
         return self.kesh[nom, yotiq]
 
@@ -472,6 +472,7 @@ class Effekt:
 
     def barglar(self, nomlar, son, olcham, tezlik, kuch, xira=False, N=20):
         r, turlar = self.r, []
+        N = 14 if xira else N
         for _ in range(3 if xira else 7):                            # bir necha tur barg, har biri aylanib tushishining N ta holati
             o, a0, bur, fz = int(r.uniform(*olcham) * self.m), r.uniform(0, 360), r.choice([-1, 1]) * 360, r.uniform(0, 6.28)
             im, l = self.rasm(r.choice(nomlar)), []
@@ -808,6 +809,14 @@ class Slayd:
         aylantir(img, self.k, W * _aral(x, 0.5, e), H * _aral(y, self.CY, e), g * (1 - e), _aral(s, 1, e), 1 if op else min(1, p * 2.2))
 
 
+def xotira_bosh():
+    """Bo'shagan xotirani tizimga qaytaradi — kichik serverda (512 MB) yonma-yon ishlayotgan audio montajlarga joy qoladi."""
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+
 class Sahna:
     """10-15 soniyalik bo'lak: o'z foni va o'z effekti bilan."""
 
@@ -835,7 +844,7 @@ def _kodlovchi(ffmpeg, W, H, fps, v_kbps, chiqish, kesim):
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p",
            "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset", PRESET, "-crf", "24",
            "-maxrate", f"{v_kbps}k", "-bufsize", f"{v_kbps * 2}k", "-pix_fmt", "yuv420p", "-g", str(fps * 4),
-           "-flags", "+cgop", "-threads", "1", "-x264-params", "rc-lookahead=10:mbtree=1:weightp=1"]
+           "-flags", "+cgop", "-threads", "1", "-x264-params", "rc-lookahead=5:mbtree=1:weightp=1"]
     if kesim:
         cmd += ["-force_key_frames", ",".join(f"{(k - 0.25) / fps:.4f}" for k in kesim), "-f", "segment", "-segment_frames",
                 ",".join(map(str, kesim)), "-segment_format", "mp4", "-reset_timestamps", "1"]
@@ -968,6 +977,8 @@ def _render_yangi(rasm_yollari, audio, chiqish, A, W, H, mavzu, fps, v_kbps, ffm
                 if x not in ((i - 1) % ns, i):
                     del sk[x]
             sk[i] = Sahna(rasmli_fon(s_fon[i], W, H), s_ef[i] if effektli else None, W, H, 101 + i)
+            Effekt._asos.clear()
+            xotira_bosh()
         return sk[i]
 
     def sahna_vaqt(k, t):
@@ -985,12 +996,16 @@ def _render_yangi(rasm_yollari, audio, chiqish, A, W, H, mavzu, fps, v_kbps, ffm
             if im is None:
                 raise ValueError(f"Rasm o'qilmadi: {rasm_yollari[tartib[k]]}")
             h0, w0 = im.shape[:2]
-            kk = min(1.0, 1600 / max(h0, w0))
+            kk = min(1.0, 1280 / max(h0, w0))
             if kk < 1:
                 im = cv2.resize(im, (int(w0 * kk), int(h0 * kk)), interpolation=cv2.INTER_AREA)
             uslub = yangi[q // 2 % 6] if q % 2 == 0 else eski[q // 2 % 6]
             uzun = D0 if k < n - 1 else A - k * qadam
-            kesh[k] = Slayd(im, ramkalar.karta(im, box_w, box_h, r_tartib[q % len(r_tartib)]), k * qadam, uzun, uslub, W, H)
+            kart = ramkalar.karta(im, box_w, box_h, r_tartib[q % len(r_tartib)])
+            ramkalar.kesh.clear()
+            kesh[k] = Slayd(im, kart, k * qadam, uzun, uslub, W, H)
+            del im, kart
+            xotira_bosh()
         return kesh[k]
 
     def kadr(f):
