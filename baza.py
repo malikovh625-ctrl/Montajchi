@@ -59,6 +59,7 @@ async def boshlash():
                     davom INT NOT NULL DEFAULT 0, yuklagan BIGINT, vaqt TIMESTAMPTZ DEFAULT now());
                 CREATE INDEX IF NOT EXISTS mj_qoshiqlar_toifa ON mj_qoshiqlar(toifa);
                 CREATE TABLE IF NOT EXISTS mj_sher_yashirin(kalit TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS mj_profil(uid BIGINT PRIMARY KEY, j TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS mj_tavsif(file_id TEXT PRIMARY KEY, t TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS mj_olmos(uid BIGINT PRIMARY KEY, balans INT NOT NULL DEFAULT 0);
                 ALTER TABLE mj_olmos ADD COLUMN IF NOT EXISTS bepul_a INT NOT NULL DEFAULT 2;
@@ -108,7 +109,7 @@ def postgresmi():
 async def zaxira_ol():
     """Vaqtinchalik fayldagi butun baza (Postgres bo'lmaganda) — bitta lug'at."""
     return {"v": 1, "vaqt": time.time(), "qoshiqlar": _json or [], "fonlar": _fon or [], "olmos": _ol_yukla(),
-            "sher": await sher_yashirin(), "tavsif": _tv_yukla()}
+            "sher": await sher_yashirin(), "tavsif": _tv_yukla(), "profil": _pr_yukla()}
 
 
 async def zaxira_tikla(d, qoshib=False):
@@ -131,6 +132,8 @@ async def zaxira_tikla(d, qoshib=False):
         await sher_yashir(d["sher"])
     for f, m in (d.get("tavsif") or {}).items():
         _tv_yukla().setdefault(f, m)
+    for u, x in (d.get("profil") or {}).items():
+        _pr_yukla().setdefault(u, x)
     _json_yoz(); _fon_yoz(); _ol_yoz()
     return True
 
@@ -170,6 +173,8 @@ async def _pg_tikla(d, ol):
                 await c.execute("INSERT INTO mj_sher_yashirin(kalit) VALUES($1) ON CONFLICT DO NOTHING", k)
             for f, m in (d.get("tavsif") or {}).items():
                 await c.execute("INSERT INTO mj_tavsif(file_id, t) VALUES($1,$2) ON CONFLICT DO NOTHING", f, m)
+            for u, x in (d.get("profil") or {}).items():
+                await c.execute("INSERT INTO mj_profil(uid, j) VALUES($1,$2) ON CONFLICT DO NOTHING", int(u), json.dumps(x, ensure_ascii=False))
     return True
 
 
@@ -250,6 +255,50 @@ async def tavsif_qoy(file_id, matn):
     except Exception:
         log.exception("Tavsif yozilmadi")
     _ozgardi()
+
+
+# ---------- Foydalanuvchi sozlamalari (avto matn, musiqalari) — bot chatidan montaj qilganda kerak ----------
+PROFIL_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profil.json")
+_pr = None
+
+
+def _pr_yukla():
+    global _pr
+    if _pr is None:
+        try:
+            with open(PROFIL_FAYL) as f:
+                _pr = json.load(f)
+        except Exception:
+            _pr = {}
+    return _pr
+
+
+async def profil_qoy(uid, d):
+    if _pool:
+        async with _pool.acquire() as c:
+            await c.execute("INSERT INTO mj_profil(uid, j) VALUES($1,$2) ON CONFLICT(uid) DO UPDATE SET j=EXCLUDED.j", int(uid), json.dumps(d, ensure_ascii=False))
+        return
+    if _pr_yukla().get(str(uid)) == d:
+        return
+    _pr[str(uid)] = d
+    try:
+        with open(PROFIL_FAYL, "w") as f:
+            json.dump(_pr, f, ensure_ascii=False)
+    except Exception:
+        log.exception("Profil yozilmadi")
+    _ozgardi()
+
+
+async def profil_ol(uid):
+    try:
+        if _pool:
+            async with _pool.acquire() as c:
+                x = await c.fetchval("SELECT j FROM mj_profil WHERE uid=$1", int(uid))
+            return json.loads(x) if x else {}
+        return dict(_pr_yukla().get(str(uid)) or {})
+    except Exception:
+        log.exception("Profil o'qilmadi")
+        return {}
 
 
 async def tavsiflar():

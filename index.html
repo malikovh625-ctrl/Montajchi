@@ -913,6 +913,9 @@
     <div class="ov-q" id="ov-q"><label class="fayl"><input type="file" accept="audio/*,video/*" id="ovoz-input"><b id="ovoz-matn">📁 Audio yuklash</b></label><button class="ov-qalam" id="tn-b" style="display:none" aria-label="Nomini o'zgartirish">✏️</button></div>
     <div class="tn-q" id="tn-q" style="display:none"><input type="text" class="bz-inp" id="tn-inp" maxlength="40" placeholder="Tabrik nomini yozing" autocomplete="off"><button id="tn-ok" aria-label="Saqlash">✓</button></div>
     <div id="ovoz-oldindan"></div>
+    <label class="fayl" id="av-fayl" style="margin-top:12px"><input type="file" accept="image/*" multiple id="av-input"><b id="av-matn">🖼 Rasmlar yuklash</b></label>
+    <div class="rasmlar" id="av-rasmlar"></div>
+    <p class="izoh" id="av-izoh" style="margin:8px 0 0">Rasm qo'shsangiz, audio montaj va rasmlardan bitta tayyor video yasaladi</p>
     <button class="tahrir-tug" id="tahrir-och" style="display:none"><span>✂️</span><b>Audioni tahrirlash<small>Montajdan oldin keraksiz joyini kesing yoki boshqa audio ulang</small></b><i>›</i></button>
     <p class="izoh" id="ovoz-izoh">«Assalomu alaykum»dan boshlab tanishuv, tabrik so'zlari va she'r bo'lgan yozuvni yuklang</p>
   </div>
@@ -1251,12 +1254,12 @@ function kichikKarta(x) {
 }
 // 📤 tayyor faylni bot chatiga (yangi nomi bilan) yuborish
 function botgaYubor(x, b, bitdi) {      // bitdi berilsa — she'r qo'yildi: chatdagi eski nusxa o'rniga yangisi yuboriladi
-  const vid = turiOl(x) === 'video', nom = toza(x.n), dur = vid ? ((x.c || '').match(/⏱\s*([\d:]+)/) || [])[1] : davom(x);
+  const vid = turiOl(x) === 'video', nom = toza(x.n), dur = davom(x);
   const yoz = m => { const n = b.lastChild; if (n && n.nodeType === 3) n.textContent = m; else b.textContent = m; };
   b.disabled = true; yoz('Yuborilmoqda…');
   return fetch('/api/qayta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, eski: bitdi ? (x.mid || []) : [], turi: vid ? 'video' : (x.turi || 'audio'),
-      izoh: (!vid && izohYasa(sherTop(x.sk))) || (vid ? '🎬 ' : '🎧 ') + nom + (dur ? ' · ⏱ ' + dur : ''), katta: x.katta || '', nom,
+      izoh: izohYasa(sherTop(x.sk)) || (vid ? VIDEO_MATN : '🎧 ' + nom + (dur ? ' · ⏱ ' + dur : '')), katta: x.katta || '', nom,
       bezak: vid ? null : { matn: soz.matn || '', ijrochi: soz.ijrochi || '', muqova: soz.muqova || null } }) })
     .then(r => r.json()).then(d => { yoz(d.ok ? (bitdi || 'Yuborildi ✔') : 'Bo\'lmadi'); b.disabled = false;
       if (d.ok && d.mid) { x.mid = (bitdi ? [] : x.mid || []).concat(d.mid).slice(-8); tySaqla(x); }
@@ -1271,7 +1274,7 @@ let musTab = 'fon', musT = '';      // musT — ochilgan toifa
 const musEkranmi = () => joriy === 'musiqalarim' || joriy === 'musRoyxat';
 const CS = tg && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9') ? tg.CloudStorage : null;
 function lsOl() { try { return JSON.parse(localStorage.getItem('mj_kutubxona') || '[]'); } catch (e) { return []; } }
-function lsYoz() { try { localStorage.setItem('mj_kutubxona', JSON.stringify(kutubxona)); } catch (e) {} }
+function lsYoz() { if (typeof sozServer === 'function' && kutubxonaTayyor) sozServer(); try { localStorage.setItem('mj_kutubxona', JSON.stringify(kutubxona)); } catch (e) {} }
 let kutubxonaTayyor = false, kutubxonaKut = [];
 function kutubxonaBitdi() { kutubxonaTayyor = true; kutubxonaKut.splice(0).forEach(fn => fn()); }
 function kutubxonaYukla() {
@@ -1298,7 +1301,9 @@ function umumiyYukla(urinish = 0) {     // sahifa har ochilganda yangilanadi: ch
   if (!tg || !tg.initData) { umumiyTayyor = true; return Promise.resolve(); }
   umumiyVaqt = Date.now();
   return fetch('/api/umumiy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: tg.initData }) })
-    .then(r => r.json()).then(d => { if (!d.ok) throw 0; umumiy = d; })
+    .then(r => r.json()).then(d => { if (!d.ok) throw 0; umumiy = d; if (d.profil === false) setTimeout(() => { try { localStorage.removeItem('mj_soz_srv'); } catch (e) {} sozServer(); }, 3000);
+      if (d.bot_ishlar && d.bot_ishlar.length) setTimeout(() => {       // chatdan boshlangan audio + video montaj
+      d.bot_ishlar.forEach(b => tyQosh({ i: b.i, a: 'slaydshou', turi: 'video', n: b.n || 'Tabrik video', v: b.v, h: 'kut' })); if (joriy === 'tayyorlar') tyChiz(); tekshir(); }, 1500); })
     .catch(() => urinish < 2 ? new Promise(r => setTimeout(r, 2000)).then(() => umumiyYukla(urinish + 1)) : 0)
     .then(() => { umumiyTayyor = true; musSon(); if (musEkranmi()) musChiz(); if (joriy === 'sherlar') shToifaChiz(); if (joriy === 'sherRoyxat') shChiz(); if (joriy === 'aiMontaj') aiChiz(); });
 }
@@ -1567,7 +1572,7 @@ function tekshir() {
           tySaqla(x); ozg = true; ssRasmTozala(x.i);
           if (joriy === 'tayyor') { $('#tayyor-matn').textContent = '✅ Montaj tayyor! Uni chatda yoki «Tayyor montajlar»da tinglashingiz mumkin.'; tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success'); } }
         else if (r.holat === 'xato') { Object.assign(x, { h: 'xato', c: r.xato }); tySaqla(x); ozg = true; }
-        else if (r.foiz != null && r.foiz !== x.foiz) { x.foiz = r.foiz; ozg = true; }
+        else if (r.foiz != null && (r.foiz !== x.foiz || r.bosqich !== x.bq)) { x.foiz = r.foiz; x.bq = r.bosqich || ''; ozg = true; }
         else if (r.holat === 'nomalum') { Object.assign(x, { h: 'xato', c: "Natija topilmadi — server qayta ishga tushgan. Chatga kelmagan bo'lsa, qaytadan tayyorlang." }); tySaqla(x); ozg = true; }
       });
       if (ozg) { tySon(); if (joriy === 'tayyorlar') tyChiz(); }
@@ -1678,15 +1683,16 @@ function nomlash(w, x, sel) {
   ok.onclick = saqla; inp.onkeydown = e => { if (e.key === 'Enter') saqla(); if (e.key === 'Escape') tyChiz(); };
 }
 // 🎬 Tayyor videolar: ixcham kartochka — nom, davomiylik, foiz, «Botdan yuborish» va «O'chirish»
+const VIDEO_MATN = '🎬 Videongiz tayyor!\n\nTayyorladi:\n@Montaj_qiluvchi_bot';
 function videoKarta(x) {
   const el = document.createElement('div'); el.className = 'vk';
   const nom = (x.n || 'Video').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/_/g, ' ');
-  const dur = ((x.c || '').match(/⏱\s*([\d:]+)/) || [])[1];
+  const dur = x.dur || ((x.c || '').match(/⏱\s*([\d:]+)/) || [])[1];
   const sana = new Date(x.v);
   const holat = { tayyor: ['vk-ok', '✅ Tayyor'], kut: ['vk-kut', `<span class="aylana"></span>${x.foiz ? x.foiz + '%' : 'Navbatda'}`],
     xato: ['vk-xato', '❌ Xato'], chat: ['vk-chat', '📩 Chatda'] }[x.h] || ['vk-chat', ''];
   el.innerHTML = `<div class="vk-ikon">🎬</div>
-    <div class="vk-mat"><b></b><small>${x.h === 'kut' ? 'Tayyorlanmoqda…' : (dur ? '⏱ ' + dur : sana.toLocaleDateString('uz'))}</small></div>
+    <div class="vk-mat"><b></b><small>${x.h === 'kut' ? (x.bq || 'Tayyorlanmoqda…').replace(/[<>&]/g, '') : (dur ? '⏱ ' + dur : sana.toLocaleDateString('uz'))}</small></div>
     <span class="vk-h ${holat[0]}">${holat[1]}</span>`;
   el.querySelector('b').textContent = nom;
   const wrap = document.createElement('div'); wrap.className = 'vk-wrap'; wrap.appendChild(el);
@@ -1700,7 +1706,7 @@ function videoKarta(x) {
     y.onclick = () => {
       y.disabled = true; y.textContent = '⏳ Yuborilmoqda…';
       fetch('/api/qayta', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, turi: 'video', izoh: '🎬 ' + nom + (dur ? ' · ⏱ ' + dur : ''), katta: x.katta || '', nom }) })
+        body: JSON.stringify({ initData: tg.initData, f: x.f, s: x.s, turi: 'video', izoh: izohYasa(sherTop(x.sk)) || VIDEO_MATN, katta: x.katta || '', nom }) })
         .then(r => r.json()).then(d => { y.textContent = d.ok ? '✔ Botga yuborildi' : '❌ Yuborilmadi'; y.disabled = false;
           if (d.ok && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success'); })
         .catch(() => { y.textContent = '❌ Internet yo\'q'; y.disabled = false; });
@@ -2146,7 +2152,7 @@ function olmosChiz() {
   const bp = OLM.bepul || { audio: 0, video: 0 };
   $('#p-bepul').style.display = OLM.bepul && (bp.audio || bp.video) ? 'block' : 'none';
   $('#p-bepul').innerHTML = `🎁 Bepul bonus: <b>${bp.audio}</b> ta audio · <b>${bp.video}</b> ta video montaj`;
-  $('#ai-boshla').textContent = '🤖 Montajni boshlash' + (bp.audio ? '' : ' · 💎 ' + OLM.narx.audio);
+  aiTugma();
   if (!$('#ss-boshla').disabled) $('#ss-boshla').textContent = ssTugmaStd();
   const j = $('#o-paketlar'); if (!j) return; j.innerHTML = '';
   (OLM.paketlar.length ? OLM.paketlar : []).forEach((p, i) => {
@@ -2159,12 +2165,17 @@ function olmosChiz() {
 }
 function olmosBormi(tur) {
   if (OLM.admin || OLM.balans == null) return true;          // noma'lum bo'lsa — server tekshiradi
+  if (tur === 'ikki') {
+    const k = ['audio', 'video'].reduce((a, t) => a + (OLM.bepul && OLM.bepul[t] > 0 ? 0 : OLM.narx[t]), 0);
+    if (OLM.balans >= k) return true;
+    olmosYetmadi(tur, k); return false;
+  }
   if (OLM.bepul && OLM.bepul[tur] > 0) return true;
   if (OLM.balans >= OLM.narx[tur]) return true;
   olmosYetmadi(tur); return false;
 }
-function olmosYetmadi(tur) {
-  $('#olm-modal-m').innerHTML = `${tur === 'audio' ? '🎙 Audio montaj' : '🎬 Video montaj'} uchun <b>${OLM.narx[tur]} ta</b> olmos kerak.<br>Hisobingizda: <b>${OLM.balans || 0} ta</b>.`;
+function olmosYetmadi(tur, kerak) {
+  $('#olm-modal-m').innerHTML = `${tur === 'ikki' ? '🎬 Audio + video montaj' : tur === 'audio' ? '🎙 Audio montaj' : '🎬 Video montaj'} uchun <b>${kerak || OLM.narx[tur]} ta</b> olmos kerak.<br>Hisobingizda: <b>${OLM.balans || 0} ta</b>.`;
   $('#olm-modal').style.display = 'flex';
 }
 $('#olm-modal-x').onclick = () => $('#olm-modal').style.display = 'none';
@@ -2217,6 +2228,7 @@ function tolovKutish(id) {
 $('#t-ok').onclick = () => ochish('bosh');
 olmosYukla();
 ssRasmTikla();
+if (qpBosh.get('ekran') === 'tayyorvideo') setTimeout(() => { tyFiltr = 'video'; ota.tayyorlar = 'videoMenyu'; ochish('tayyorlar'); }, 50);
 if (qpBosh.get('ekran') === 'slaydshou') setTimeout(() => { ota.slaydshou = 'videoMenyu'; ochish('slaydshou'); ssChiz(); }, 50);
 function ssChiz() {
   if (!ssIsh && !$('#ssjr-tayyor').offsetParent) { $('#ss-jarayon').style.display = 'none'; $('#ss-boshla').style.display = 'block'; }
@@ -2387,6 +2399,8 @@ async function ssBoshla() {
     rasmTartib.push({ y: y++ });
   }
   ssParams.rasm_tartib = rasmTartib;
+  const manbaAudio = ssAudio && tayyorlar.find(t => t.i === ssAudio.i);
+  ssParams.sozlama = { matn: izohYasa(sherTop(manbaAudio && manbaAudio.sk)) };       // sozlamalardagi avto matn
   const nom = ssAudio ? ssAudio.name : ssAudioFayl.name;
   ssParams.nom = nom;
   fd.append('params', JSON.stringify(ssParams));
@@ -2450,6 +2464,31 @@ $('#tn-b').onclick = () => { $('#ov-q').style.display = 'none'; $('#tn-q').style
 $('#tn-ok').onclick = tnSaqla;
 $('#tn-inp').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#tn-inp').blur(); } };
 $('#tn-inp').onblur = () => { if ($('#tn-q').style.display !== 'none') tnSaqla(); };
+// 🖼 audio + video: rasm qo'shilsa, tayyor audio montaj ustiga video ham yasaladi va bitta video yuboriladi
+let avRasmlar = [];
+function avChiz() {
+  const n = avRasmlar.length, j = $('#av-rasmlar'); j.innerHTML = '';
+  $('#av-fayl').classList.toggle('tanlangan', !!n);
+  $('#av-matn').textContent = n ? `✔\u00a0${n} ta rasm · yana qo'shish` : '🖼 Rasmlar yuklash';
+  $('#av-izoh').textContent = n ? "Tayyor bo'lganda bitta video yuboriladi: audio montaj + rasmlaringiz" : "Rasm qo'shsangiz, audio montaj va rasmlardan bitta tayyor video yasaladi";
+  avRasmlar.forEach((x, i) => {
+    const d = document.createElement('div'); d.innerHTML = `<img src="${x.url}"><i>${i + 1}</i><button>✕</button>`;
+    d.querySelector('button').onclick = () => { URL.revokeObjectURL(x.url); avRasmlar.splice(i, 1); avChiz(); };
+    j.appendChild(d);
+  });
+  aiTugma();
+}
+function aiTugma() {           // bepul montaj bo'lsa narx yozilmaydi
+  const bp = OLM.bepul || { audio: 0, video: 0 }, av = avRasmlar.length > 0;
+  const narx = (bp.audio ? 0 : OLM.narx.audio) + (av && !bp.video ? OLM.narx.video : 0);
+  if (!$('#ai-boshla').disabled) $('#ai-boshla').textContent = (av ? '🎬 Audio + video montaj' : '🤖 Montajni boshlash') + (narx && !OLM.admin ? ' · 💎 ' + narx : '');
+}
+$('#av-input').onchange = () => {
+  const fl = [...$('#av-input').files]; $('#av-input').value = ''; ogoh('aiMontaj', '');
+  const joy = 60 - avRasmlar.length;
+  if (fl.length > joy) ogoh('aiMontaj', "Ko'pi bilan 60 ta rasm qo'shiladi. Bundan ko'p bo'lsa, audioni botga yuborib, «Audio + video montaj» tugmasini bosing.");
+  avRasmlar = avRasmlar.concat(fl.slice(0, Math.max(0, joy)).map(f => ({ f, url: URL.createObjectURL(f) }))); avChiz();
+};
 function aiChiz() {
   ovozKorsat(); tnChiz();
   if (!joriyIsh) $('#jarayon').style.display = 'none';
@@ -2543,7 +2582,22 @@ function qidirNormal(m) {
 let soz = { fon: 'orta', qoshiq_max: '240', tozala: '0', matn: '', ijrochi: '', muqova: null, kuplet: '0', bosh: null };
 try { soz = Object.assign(soz, JSON.parse(localStorage.getItem('mj_soz') || '{}')); } catch (e) {}
 function sozChiz() { chipQoy('sozlamalar', 'kuplet', String(soz.kuplet || '0')); bzChiz(); bmChiz(); musSon(); }
-function sozSaqla() { try { localStorage.setItem('mj_soz', JSON.stringify(soz)); } catch (e) {} if (CS) CS.setItem('sozlama', JSON.stringify(soz)); }
+// avto matn va musiqalar serverda ham turadi: bot chatidan qilingan montaj ham shu sozlamalar bilan chiqadi
+let sozTimer = null;
+function sozServer() {
+  clearTimeout(sozTimer);
+  if (!tg || !tg.initData) return;
+  sozTimer = setTimeout(() => {
+    const d = { soz: { fon: soz.fon, qoshiq_max: +soz.qoshiq_max, tozala: soz.tozala === '1', matn: izohYasa(null), bosh: soz.bosh || null, ijrochi: soz.ijrochi || '', muqova: soz.muqova || null },
+      fonlar: kutubxona.filter(x => x.t === 'fon').map(x => ({ f: x.f, n: x.n, k: x.m || '' })), qoshiqlar: kutubxona.filter(x => x.t === 'qoshiq').map(x => ({ f: x.f, n: x.n, c: x.c || '' })) };
+    const j = JSON.stringify(d);
+    try { if (localStorage.getItem('mj_soz_srv') === j) return; } catch (e) {}
+    fetch('/api/sozlama', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ initData: tg.initData }, d)) })
+      .then(r => r.json()).then(q => { if (q.ok) try { localStorage.setItem('mj_soz_srv', j); } catch (e) {} }).catch(() => {});
+  }, 2500);
+}
+kutubxonaTayyor ? sozServer() : kutubxonaKut.push(sozServer);
+function sozSaqla() { sozServer(); try { localStorage.setItem('mj_soz', JSON.stringify(soz)); } catch (e) {} if (CS) CS.setItem('sozlama', JSON.stringify(soz)); }
 // 🎬 Boshlang'ich musiqa — bitta
 function bmOgoh(m) { const o = $('#bm-ogoh'); o.textContent = m || ''; o.style.display = m ? 'block' : 'none'; }
 function bmChiz() {
@@ -2636,11 +2690,11 @@ $('#bz-saqla').onclick = () => {
   $('#bz-saqla').textContent = '✔ Saqlandi';
   if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
 };
-if (CS) CS.getItem('sozlama', (e, v) => { if (!e && v) { try { soz = Object.assign(soz, JSON.parse(v)); } catch (x) {} sozChiz(); } });
+if (CS) CS.getItem('sozlama', (e, v) => { if (!e && v) { try { soz = Object.assign(soz, JSON.parse(v)); } catch (x) {} sozChiz(); sozServer(); } });
 sozChiz();
 
 // --- montajni boshlash va jarayon ---
-$('#ai-boshla').onclick = () => {
+$('#ai-boshla').onclick = async () => {
   ogoh('aiMontaj', '');
   if (!ovoz && !ovozTg) return ogoh('aiMontaj', "Avval «Audio yuklash» orqali tabrik ovozini yuklang.");
   if (boshlangan && boshlangan === ovozKalit()) {       // bitta ovozdan bexosdan ikkita montaj chiqmasin
@@ -2652,7 +2706,8 @@ $('#ai-boshla').onclick = () => {
   if ((qoshiqRejim === 'tanlash' || qoshiqRejim === 'yuklash') && !tanlanganQoshiq)
     return ogoh('aiMontaj', qoshiqRejim === 'tanlash' ? "Qo'shiqni izlab, ro'yxatdan birini tanlang." : "Qo'shiq havolasini yuklang yoki fayldan tanlang.");
   if (!tg || !tg.initData) return ogoh('aiMontaj', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
-  if (!olmosBormi('audio')) return;
+  const avlar = avRasmlar.slice(), videoli = avlar.length > 0;
+  if (!olmosBormi(videoli ? 'ikki' : 'audio')) return;
   const qoshiqlar = kutubxona.filter(x => x.t === 'qoshiq').map(x => ({ f: x.f, n: x.n, c: x.c || '' }));
   const params = { nom: tabNom ? tabNom + '.mp3' : (ovoz ? ovoz.name : ovozTg.name) || '', fonlar, qoshiqlar, qoshiq_rejim: qoshiqRejim, tanlangan: tanlanganQoshiq,
                    sozlama: { fon: soz.fon, qoshiq_max: +soz.qoshiq_max, tozala: soz.tozala === '1', matn: izohYasa(stSher && stSher.sh), bosh: soz.bosh || null, ijrochi: soz.ijrochi || '', muqova: soz.muqova || null } };
@@ -2664,11 +2719,25 @@ $('#ai-boshla').onclick = () => {
   const nom = tabNom || (ovoz ? ovoz.name : ovozTg.name), kalit = ovozKalit();
   jrKorsat(0, ovoz ? 'Ovoz yuklanmoqda…' : 'Navbatga qo\'yilmoqda…', false);
   $('#ai-boshla').disabled = true;
+  for (let i = 0; i < avlar.length; i++) {
+    jrKorsat(Math.round(i / avlar.length * 4), `Rasmlar tayyorlanmoqda… ${i + 1}/${avlar.length}`);
+    fd.append('rasm', await rasmKichrayt(avlar[i].f), `rasm${i}.jpg`);
+  }
   const x = new XMLHttpRequest(); x.open('POST', '/api/ai_montaj');
   x.upload.onprogress = e => { if (e.lengthComputable) jrKorsat(Math.round(e.loaded / e.total * 8), `Ovoz yuklanmoqda… ${Math.round(e.loaded / e.total * 100)}%`); };
   x.onload = () => {
-    $('#ai-boshla').disabled = false;
+    $('#ai-boshla').disabled = false; aiTugma();
     let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
+    if (x.status === 200 && d.ok && videoli) {          // jarayon video bo'limida ko'rinadi
+      tarix.unshift({ a: 'slaydshou', t: 'video', n: nom.slice(0, 28), v: Date.now() }); saqla();
+      tyQosh({ i: d.ish, a: 'slaydshou', turi: 'video', n: nom.slice(0, 40), v: Date.now(), h: 'kut', sk });
+      if (d.balans != null) OLM.balans = d.balans;
+      olmosYukla(); avlar.forEach(y => URL.revokeObjectURL(y.url)); avRasmlar = avRasmlar.filter(y => !avlar.includes(y)); avChiz();
+      $('#jarayon').style.display = 'none';
+      tyFiltr = 'video'; ota.tayyorlar = 'aiMontaj'; ochish('tayyorlar'); setTimeout(tekshir, 1500);
+      tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
+      return;
+    }
     if (x.status === 200 && d.ok) {
       tarix.unshift({ a: 'aiMontaj', t: 'audio', n: nom.slice(0, 28), v: Date.now() }); saqla();
       tyQosh({ i: d.ish, a: 'aiMontaj', n: nom.slice(0, 40), v: Date.now(), h: 'kut', sk });
@@ -2677,10 +2746,10 @@ $('#ai-boshla').onclick = () => {
       olmosYukla();                                     // bepul montajlar soni ham yangilansin
       joriyIsh = d.ish; jrKorsat(8, d.navbat > 0 ? `Navbatda ${d.navbat} ta ish bor…` : 'Montaj boshlandi'); jarayonKuzat();
       tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
-    } else if (d.kod === 'olmos') { $('#jarayon').style.display = 'none'; OLM.balans = d.balans; olmosYukla(); olmosYetmadi('audio'); }
+    } else if (d.kod === 'olmos') { $('#jarayon').style.display = 'none'; OLM.balans = d.balans; olmosYukla(); olmosYetmadi(videoli ? 'ikki' : 'audio', d.kerak); }
     else { $('#jarayon').style.display = 'none'; ogoh('aiMontaj', '❌ ' + (d.xato || "Server javob bermadi. Qayta urinib ko'ring.")); }
   };
-  x.onerror = () => { $('#ai-boshla').disabled = false; $('#jarayon').style.display = 'none'; ogoh('aiMontaj', "❌ Internet aloqasi uzildi. Qayta urinib ko'ring."); };
+  x.onerror = () => { $('#ai-boshla').disabled = false; aiTugma(); $('#jarayon').style.display = 'none'; ogoh('aiMontaj', "❌ Internet aloqasi uzildi. Qayta urinib ko'ring."); };
   x.send(fd);
 };
 let joriyIsh = null, jrTimer = null;

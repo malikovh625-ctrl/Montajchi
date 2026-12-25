@@ -174,10 +174,30 @@ async def olmos_yech(uid, tur):
     return narx, qoldi
 
 
-def olmos_yetmadi(tur, balans):
-    return web.json_response({"ok": False, "kod": "olmos", "kerak": NARX[tur], "balans": balans,
-                              "xato": f"💎 Olmos yetarli emas: {'audio montaj' if tur == 'audio' else 'video'} uchun "
-                                      f"{NARX[tur]} ta kerak, hisobingizda {balans} ta."})
+async def olmos_yech_ikki(uid):
+    """Audio + video birga: ikkalasi ham yechiladi yoki hech biri. -> ([(tur, yechildi)] yoki None, qoldi, kerak)"""
+    bp = await B.bepul(uid)
+    kerak = sum(NARX[t] for t in ("audio", "video") if not bp[t])
+    a, _ = await olmos_yech(uid, "audio")
+    if a is None:
+        return None, await B.balans(uid), kerak
+    v, qoldi = await olmos_yech(uid, "video")
+    if v is None:
+        if a == "bepul":
+            await B.bepul_ishlat(uid, "audio", -1)
+        elif a:
+            await B.balans_qosh(uid, a)
+        return None, await B.balans(uid), kerak
+    return [("audio", a), ("video", v)], qoldi, kerak
+
+
+def olmos_yetmadi(tur, balans, kerak=None):
+    kerak = kerak or NARX[tur]
+    nom = {"audio": "audio montaj", "video": "video", "ikki": "audio + video montaj"}[tur]
+    return {"ok": False, "kod": "olmos", "kerak": kerak, "balans": balans,
+            "xato": f"💎 Olmos yetarli emas: {nom} uchun {kerak} ta kerak, hisobingizda {balans} ta."}
+
+
 VIDEO_MAX_DAQ = 40          # video uchun audio uzunligi chegarasi (daqiqa) — undan uzunini server ulgurmaydi
 
 # 🎞 Bot orqali video montaj uchun rasm yig'ish: uid -> {"faol": bool, "rasmlar": [file_id], "vaqt": t}
@@ -288,7 +308,7 @@ async def havoladan_yubor(s, uid, fayl):
         return await tg(s, "sendMessage", chat_id=uid, text="Bu havola eskirgan: fayl serverdan o'chgan. Videoni qayta tayyorlang.")
     m = await tg(s, "sendMessage", chat_id=uid, text=f"⏳ Video yuborilmoqda ({os.path.getsize(yol) / 1048576:.0f} MB)…")
     turi = "video" if fayl.endswith(".mp4") else "audio"
-    ok = await mt_yubor(uid, yol, turi, TAYYOR_MATN.replace("Tabrik montaji", "Video") if turi == "video" else TAYYOR_MATN, "Montajchi")
+    ok = await mt_yubor(uid, yol, turi, ((await B.profil_ol(uid)).get("matn") or VIDEO_MATN) if turi == "video" else TAYYOR_MATN, "Montajchi")
     mid = (m.get("result") or {}).get("message_id")
     if ok and mid:
         await tg(s, "deleteMessage", chat_id=uid, message_id=mid)
@@ -482,7 +502,16 @@ async def webhook(request):
         await tg(request.app["s"], "sendMessage", chat_id=chat, text=await baza_holati())
     elif chat and shaxsiy and (matn.startswith(("/video", "/rasm")) or matn == "🎞 Video montaj"):
         await rasm_boshla(request.app["s"], chat, uid)
-    elif chat and shaxsiy and matn.split("@")[0].lower() in ("/yuborildi", "/yoborildi", "/tayyor", "/tugadi"):
+    elif chat and shaxsiy and matn == BEKOR and BOT_RASM.get(uid, {}).get("av"):
+        BOT_RASM.pop(uid, None)
+        await tg(request.app["s"], "sendMessage", chat_id=chat, text="Bekor qilindi.", reply_markup={"remove_keyboard": True})
+    elif chat and shaxsiy and BOT_RASM.get(uid, {}).get("av") and (
+            matn == YUBORILDI or matn.split("@")[0].lower() in ("/yuborildi", "/yoborildi", "/tayyor", "/tugadi")):
+        asyncio.get_running_loop().create_task(av_tugadi(request.app, chat, msg["from"]))
+    elif chat and shaxsiy and matn == YUBORILDI:
+        await tg(request.app["s"], "sendMessage", chat_id=chat, reply_markup={"remove_keyboard": True},
+                 text="Montaj allaqachon boshlangan bo'lsa, tayyor video shu chatga keladi. Yangisini boshlash uchun audioni qayta yuboring.")
+    elif chat and shaxsiy and (matn.split("@")[0].lower() in ("/yuborildi", "/yoborildi", "/tayyor", "/tugadi")):
         await rasm_tugadi(request.app["s"], chat, uid)
     elif chat and shaxsiy and BOT_RASM.get(uid, {}).get("faol") and (
             msg.get("photo") or str((msg.get("document") or {}).get("mime_type", "")).startswith("image/")):
@@ -496,7 +525,9 @@ async def webhook(request):
         cq = upd["callback_query"]
         dt, ss = cq.get("data") or "", request.app["s"]
         cchat = (cq.get("message") or {}).get("chat", {}).get("id")
-        if dt == "vm":
+        if dt == "av":
+            await av_boshla(ss, cq)
+        elif dt == "vm":
             await tg(ss, "answerCallbackQuery", callback_query_id=cq["id"])
             await rasm_boshla(ss, cchat, cq["from"]["id"])
         elif dt == "ol":
@@ -531,6 +562,53 @@ async def rasm_boshla(s, chat, uid):
              reply_markup={"keyboard": [[{"text": "/yuborildi"}]], "resize_keyboard": True, "one_time_keyboard": True})
 
 
+YUBORILDI, BEKOR = "✅ Yuborildi", "❌ Bekor qilish"
+
+
+async def av_boshla(s, cq):
+    """«Audio + video montaj» tugmasi: audio eslab qolinadi, endi rasmlar kutiladi."""
+    msg, uid = cq.get("message") or {}, cq["from"]["id"]
+    chat, asl = msg["chat"]["id"], msg.get("reply_to_message") or {}
+    obj = next((asl[k] for k in ("voice", "audio", "video", "video_note", "document") if asl.get(k)), None)
+    if not obj:
+        return await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="Audio topilmadi, uni qayta yuboring.", show_alert=True)
+    await tg(s, "answerCallbackQuery", callback_query_id=cq["id"])
+    BOT_RASM[uid] = {"faol": True, "rasmlar": [], "vaqt": time.time(),
+                     "av": {"f": obj["file_id"], "nom": (obj.get("file_name") or obj.get("title") or "Tabrik")[:60]}}
+    await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
+             text="🖼 <b>Endi rasmlarni yuboring</b>\n\nBir nechtasini birdan yuborishingiz mumkin. "
+                  f"Hammasini yuborib bo'lgach, pastdagi <b>{YUBORILDI}</b> tugmasini bosing — montaj boshlanadi.",
+             reply_markup={"keyboard": [[{"text": YUBORILDI}], [{"text": BEKOR}]], "resize_keyboard": True, "is_persistent": True})
+
+
+async def av_tugadi(app, chat, user):
+    """Rasmlar yuborib bo'lindi: ilovadagi sozlamalar (avto matn, musiqalar) bilan audio + video montaj boshlanadi."""
+    s, uid = app["s"], user["id"]
+    r = BOT_RASM.get(uid) or {}
+    if not r.get("av") or r.get("ishda"):               # ikki marta bosilsa ikkinchi ish ochilmasin
+        return
+    rasmlar = [x for x in r.get("rasmlar") or [] if x]
+    if not rasmlar:
+        r["faol"] = True
+        return await tg(s, "sendMessage", chat_id=chat, text=f"Hali rasm kelmadi. Rasmlarni yuboring, keyin «{YUBORILDI}» tugmasini bosing.")
+    r["ishda"] = True
+    pr = await B.profil_ol(uid)
+    p = {"ovoz_f": r["av"]["f"], "ovoz_s": imzo(r["av"]["f"]), "nom": r["av"]["nom"], "qoshiq_rejim": "avto",
+         "fonlar": pr.get("fonlar") or [], "qoshiqlar": pr.get("qoshiqlar") or [], "rasmlar": [{"f": f, "s": imzo(f)} for f in rasmlar],
+         "sozlama": {k: pr.get(k) for k in ("fon", "qoshiq_max", "tozala", "matn", "bosh", "ijrochi", "muqova")}}
+    j = await ai_ish(app, user, p, tempfile.mkdtemp(prefix="av_"))
+    if not j["ok"]:
+        r.update(faol=True, ishda=False)               # rasmlar saqlanib turadi: olmos olib, qayta bosish mumkin
+        return await tg(s, "sendMessage", chat_id=chat, text=j["xato"] + f"\n\nRasmlaringiz saqlanib turibdi: keyin «{YUBORILDI}» tugmasini qayta bosing.",
+                        reply_markup={"inline_keyboard": [[{"text": "💎 Olmos sotib olish", "callback_data": "ol"}]]} if j.get("kod") == "olmos" else None)
+    BOT_RASM.pop(uid, None)
+    ISHLAR[j["ish"]]["bot"] = os.path.splitext(r["av"]["nom"])[0][:40]      # ilovadagi video bo'limida ko'rinishi uchun
+    await tg(s, "sendMessage", chat_id=chat, text=f"✅ {len(rasmlar)} ta rasm qabul qilindi!", reply_markup={"remove_keyboard": True})
+    await tg(s, "sendMessage", chat_id=chat, text="⏳ Audio + video montaj tayyorlanmoqda. Tayyor video shu chatga keladi."
+             + (f"\nNavbatda: oldingizda {j['navbat']} ta ish." if j.get("navbat") else ""),
+             reply_markup={"inline_keyboard": [[{"text": "📊 Jarayonni ko'rish", "web_app": {"url": URL + "/?ekran=tayyorvideo"}}]]})
+
+
 async def rasm_keldi(s, chat, uid, msg):
     r = BOT_RASM[uid]
     if msg.get("photo"):
@@ -540,7 +618,7 @@ async def rasm_keldi(s, chat, uid, msg):
     if len(r["rasmlar"]) >= RASM_MAX:
         if len(r["rasmlar"]) == RASM_MAX:
             r["rasmlar"].append(None)   # ogohlantirish bir marta
-            await tg(s, "sendMessage", chat_id=chat, text=f"⚠️ Ko'pi bilan {RASM_MAX} ta rasm. /yuborildi ni bosing.")
+            await tg(s, "sendMessage", chat_id=chat, text=f"⚠️ Ko'pi bilan {RASM_MAX} ta rasm. {YUBORILDI if r.get('av') else '/yuborildi'} ni bosing.")
         return
     r["rasmlar"].append(fid)
     r["vaqt"] = time.time()
@@ -570,7 +648,7 @@ async def api_bot_rasmlar(request):
     if not user:
         return web.json_response({"ok": False})
     r = BOT_RASM.get(user["id"]) or {}
-    if r.get("faol"):
+    if r.get("faol") or r.get("av"):
         return web.json_response({"ok": True, "rasmlar": [], "kutilmoqda": True})
     rasmlar = [x for x in (r.get("rasmlar") or []) if x]
     BOT_RASM.pop(user["id"], None)
@@ -578,6 +656,7 @@ async def api_bot_rasmlar(request):
 
 
 TAYYOR_MATN = "🎵 Tabrik montaji tayyor!\n\nTayyorladi:\n@Montaj_qiluvchi_bot"       # tayyor audio montaj ostidagi yozuv
+VIDEO_MATN = "🎬 Videongiz tayyor!\n\nTayyorladi:\n@Montaj_qiluvchi_bot"              # avto matn qo'yilmagan bo'lsa — video ostidagi yozuv
 TOIFA_TUGMALAR = [("Tug'ilgan kun", "tugilgan"),
                   ("Onaga — o'g'lidan", "ona_ogil"),
                   ("Onaga — qizidan", "ona_qiz"),
@@ -794,25 +873,37 @@ def imzo(file_id):
 # ---------------- Navbat ----------------
 async def olmos_qaytar(s, user_id, rec):
     """Montaj bajarilmasa — yechilgan olmoslar qaytariladi."""
-    n = rec.pop("olmos", 0) or 0
-    if n == "bepul":
-        await B.bepul_ishlat(user_id, rec.get("tur_ol", "audio"), -1)
-        await tg(s, "sendMessage", chat_id=user_id, text="🎁 Bepul montajingiz qaytarildi — yana foydalanishingiz mumkin.")
-        return
-    if n:
+    olmos = 0
+    for tur, n in rec.pop("olmoslar", None) or [(rec.get("tur_ol", "audio"), rec.pop("olmos", 0) or 0)]:
         try:
-            b = await B.balans_qosh(user_id, n)
-            rec["qoldi"] = b
-            await tg(s, "sendMessage", chat_id=user_id, text=f"💎 {n} ta olmos hisobingizga qaytarildi. Hisobingizda: {b} olmos")
+            if n == "bepul":
+                await B.bepul_ishlat(user_id, tur, -1)
+                await tg(s, "sendMessage", chat_id=user_id, text=f"🎁 Bepul {'video' if tur == 'video' else 'audio'} montajingiz qaytarildi — yana foydalanishingiz mumkin.")
+            elif n:
+                rec["qoldi"] = await B.balans_qosh(user_id, n)
+                olmos += n
         except Exception:
             log.exception("Olmos qaytarilmadi")
+    rec["olmos"] = 0
+    if olmos:
+        await tg(s, "sendMessage", chat_id=user_id, text=f"💎 {olmos} ta olmos hisobingizga qaytarildi. Hisobingizda: {rec['qoldi']} olmos")
 
 
 def navbatga(app, user_id, ish_fn, papka, ish, yolak):
     """Ishni o'z navbatiga qo'yadi -> oldinda kutayotganlar soni."""
+    ISHLAR[ish]["yolak"] = yolak
     navbat_f, oldinda = NAVBAT[yolak].qosh(user_id, ISHLAR[ish])
     asyncio.get_running_loop().create_task(navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f))
     return oldinda
+
+
+async def yolak_almash(user_id, rec, yangi):
+    """Audio qismi tugadi — audio joyini boshqalarga bo'shatib, video navbatiga turamiz."""
+    NAVBAT[rec["yolak"]].tugadi(user_id)
+    rec["yolak"] = None
+    f, _ = NAVBAT[yangi].qosh(user_id, rec)
+    await f
+    rec.update(yolak=yangi, bosqich="Video chizilmoqda")
 
 
 async def navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f):
@@ -885,16 +976,19 @@ async def navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f):
         await tg(s, "sendMessage", chat_id=user_id, text="❌ Kutilmagan xato. Qaytadan urinib ko'ring.")
         await olmos_qaytar(s, user_id, rec)
     finally:
-        NAVBAT[yolak].tugadi(user_id)
+        if rec.get("yolak"):
+            NAVBAT[rec["yolak"]].tugadi(user_id)
         shutil.rmtree(papka, ignore_errors=True)
-        if rec.get("holat") == "tayyor" and rec.get("olmos") == "bepul":
-            q = await B.bepul(user_id)
-            await tg(s, "sendMessage", chat_id=user_id,
-                     text=f"🎁 Bepul montajdan foydalanildi. Qolgan bepul: {q['audio']} ta audio · {q['video']} ta video\n"
-                          f"💎 Hisobingizda: {rec.get('qoldi', 0)} olmos")
-        elif rec.get("holat") == "tayyor" and rec.get("olmos"):
-            await tg(s, "sendMessage", chat_id=user_id,
-                     text=f"💎 Montaj uchun {rec['olmos']} ta olmos yechildi. Hisobingizda: {rec.get('qoldi', 0)} olmos")
+        if rec.get("holat") == "tayyor":
+            yech = [n for _, n in rec.get("olmoslar") or [("", rec.get("olmos"))]]
+            sarf, qator = sum(n for n in yech if isinstance(n, int)), []
+            if "bepul" in yech:
+                q = await B.bepul(user_id)
+                qator.append(f"🎁 Bepul montajdan foydalanildi. Qolgan bepul: {q['audio']} ta audio · {q['video']} ta video")
+            if sarf:
+                qator.append(f"💎 Montaj uchun {sarf} ta olmos yechildi.")
+            if qator:
+                await tg(s, "sendMessage", chat_id=user_id, text="\n".join(qator) + f"\n💎 Hisobingizda: {rec.get('qoldi', 0)} olmos")
 
 
 # ---------------- Chatga yuborilgan fayl -> "Montaj qilish" tugmasi ----------------
@@ -929,12 +1023,13 @@ async def fayl_keldi(s, msg, yigilgan=False):
     url = f"{URL}/?ovoz={quote(f)}&s={imzo(f)}&n={quote(nom[:40])}"
     tugma = ({"text": "🤖 Montaj qilish", "web_app": {"url": url}} if msg["chat"].get("type") == "private"
              else {"text": "🤖 Montaj qilish", "url": url})
-    klaviatura = [[tugma]]
+    av_tugma = [{"text": "🎬 Audio + video montaj", "callback_data": "av"}]
+    klaviatura = [[tugma], av_tugma] if msg["chat"].get("type") == "private" else [[tugma]]
     qoshiqmi = bool(msg.get("audio")) or str(obj.get("mime_type", "")).startswith("audio/")
     egasi = admin((msg.get("from") or {}).get("id"))
     qoshiqmi = qoshiqmi and egasi and not msg.get("voice")   # musiqani faqat bot egasi qo'sha oladi
     if qoshiqmi:
-        klaviatura = [[tugma], [{"text": "🎼 Fon musiqa sifatida saqlash", "callback_data": "fon"}],
+        klaviatura = klaviatura + [[{"text": "🎼 Fon musiqa sifatida saqlash", "callback_data": "fon"}],
                       [{"text": "🎤 Qo'shiq sifatida saqlash", "callback_data": "qosh"}]]
     await tg(s, "sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"], parse_mode="HTML",
              text=(f"🎵 <b>{nom[:40]}</b> qabul qilindi!\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi\n\n"
@@ -942,6 +1037,7 @@ async def fayl_keldi(s, msg, yigilgan=False):
                    "🎼 <b>Fon musiqa</b> — tabrik ostida chaladi\n🎤 <b>Qo'shiq</b> — tabrik oxiriga qo'yiladi"
                    if qoshiqmi else
                    f"🎙 <b>{nom[:40]}</b> qabul qilindi!\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi.\n"
+                   "🎬 <b>Audio + video montaj</b> — rasmlaringiz bilan bitta tayyor video bo'ladi.\n\n"
                    "Boshlash uchun tugmani bosing 👇"),
              reply_markup={"inline_keyboard": klaviatura})
 
@@ -973,16 +1069,17 @@ async def oddiy_ish(amal, p, fayllar, papka):
     return out, turi, f"{NOMLAR[amal]} · Montajchi 🎬"
 
 
-async def formani_oqi(request, papka, max_fayl=6, max_mb=MAX_MB):
+async def formani_oqi(request, papka, max_fayl=6, max_mb=MAX_MB, rasmlar=None):
     """multipart: fayllar papkaga yoziladi -> (fayllar[(path, asl_nom)], maydonlar, user)"""
     fayllar, maydon = [], {}
     reader = await request.multipart()
     async for part in reader:
         if part.filename:
-            if len(fayllar) >= max_fayl:
-                raise web.HTTPBadRequest(text=f"Ko'pi bilan {max_fayl} ta fayl.")
+            rasmmi = rasmlar is not None and part.name == "rasm"
+            if len(rasmlar if rasmmi else fayllar) >= (60 if rasmmi else max_fayl):
+                raise web.HTTPBadRequest(text="Ko'pi bilan 60 ta rasm." if rasmmi else f"Ko'pi bilan {max_fayl} ta fayl.")
             ext = os.path.splitext(part.filename)[1][:6] or ".bin"
-            path = os.path.join(papka, f"in{len(fayllar)}{ext}")
+            path = os.path.join(papka, f"rasm{len(rasmlar):03d}.jpg" if rasmmi else f"in{len(fayllar)}{ext}")
             hajm = 0
             with open(path, "wb") as f:
                 while chunk := await part.read_chunk(1 << 16):
@@ -990,7 +1087,10 @@ async def formani_oqi(request, papka, max_fayl=6, max_mb=MAX_MB):
                     if hajm > max_mb * 1048576:
                         raise web.HTTPBadRequest(text=f"«{part.filename}» {max_mb} MB dan katta.")
                     f.write(chunk)
-            fayllar.append((path, part.filename))
+            if rasmmi:
+                rasmlar.append(path)
+            else:
+                fayllar.append((path, part.filename))
         else:
             maydon[part.name] = (await part.text())[:200000]
     user = tekshir_initdata(maydon.get("initData", ""))
@@ -2103,10 +2203,25 @@ async def jamendo_qoshiq(s, papka):
 
 
 async def api_ai_montaj(request):
-    papka = tempfile.mkdtemp(prefix="ai_")
+    papka, rasmlar = tempfile.mkdtemp(prefix="ai_"), []
     try:
-        fayllar, maydon, user = await formani_oqi(request, papka, max_fayl=1)
+        fayllar, maydon, user = await formani_oqi(request, papka, max_fayl=1, rasmlar=rasmlar)
         p = json.loads(maydon.get("params") or "{}")
+    except Exception as e:
+        shutil.rmtree(papka, ignore_errors=True)
+        return xato_javob(e)
+    return web.json_response(await ai_ish(request.app, user, p, papka, fayllar, rasmlar))
+
+
+async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
+    """Audio montaj ishini ochadi (ilovadan ham, bot chatidan ham). Rasm bo'lsa — montaj ustiga video ham yasaladi,
+    bitta tayyor video yuboriladi. rasmlar — yuklangan fayllar, p["rasmlar"] — botga yuborilganlar [{f, s}]. -> javob (dict)"""
+    def rad(xato):
+        shutil.rmtree(papka, ignore_errors=True)
+        return {"ok": False, "xato": xato}
+    rasm_tg = [x for x in p.get("rasmlar") or [] if imzo_togri(x)][:RASM_MAX]
+    videoli = bool(rasmlar or rasm_tg)
+    try:
         ovoz_tg = p.get("ovoz_f") if p.get("ovoz_f") and hmac.compare_digest(imzo(p["ovoz_f"]), p.get("ovoz_s", "")) else None
         if not fayllar and not ovoz_tg:
             raise web.HTTPBadRequest(text="Avval «Audio yuklash» orqali ovozni yuklang.")
@@ -2122,9 +2237,11 @@ async def api_ai_montaj(request):
         fonlar = list({B.normal(x.get("n") or "") or x["f"]: x for x in reversed(fonlar)}.values())
         if not fonlar:
             raise web.HTTPBadRequest(text="Hali fon musiqa yo'q. «Sozlamalar → Fon musiqalar» bo'limiga kamida 1 ta fon musiqa yuklang.")
-    except Exception as e:
-        shutil.rmtree(papka, ignore_errors=True)
-        return xato_javob(e)
+    except web.HTTPException as e:
+        return rad(e.text)
+    except Exception:
+        log.exception("AI montaj")
+        return rad("Yuklashda xato.")
 
     # 1-qism (tanishuv) — kayfiyat ulashadigan musiqa; 2- va 3-qism — ta'sirli musiqalar
     kayf = [x for x in fonlar if x.get("k") == "kayfiyatli"]
@@ -2139,19 +2256,17 @@ async def api_ai_montaj(request):
     tanlangan = p.get("tanlangan") if isinstance(p.get("tanlangan"), dict) else None
     # o'z kutubxonasidagi qo'shiq imzosiz keladi — file_id faqat shu botniki bo'lishi mumkin, xavfsiz
     if rejim in ("tanlash", "yuklash") and not (tanlangan and (tanlangan.get("f") or jamendo_ochir(tanlangan.get("j")))):
-        shutil.rmtree(papka, ignore_errors=True)
-        return web.json_response({"ok": False, "xato": "Qo'shiq tanlanmagan. Qo'shiqni tanlang yoki «Avto qo'shiq»ni belgilang."})
+        return rad("Qo'shiq tanlanmagan. Qo'shiqni tanlang yoki «Avto qo'shiq»ni belgilang.")
     sozlama = p.get("sozlama") if isinstance(p.get("sozlama"), dict) else {}
     bosh_m = sozlama.get("bosh") if isinstance(sozlama.get("bosh"), dict) else None
     if bosh_m and not imzo_togri(bosh_m):
-        shutil.rmtree(papka, ignore_errors=True)
-        return web.json_response({"ok": False, "xato": "Boshlang'ich musiqa topilmadi. Sozlamalarda uni o'chirib, qaytadan yuklang."})
-    s, ovoz0 = request.app["s"], (fayllar[0][0] if fayllar else None)
-    kalit = takror_kalit(user["id"], "ai" + (maydon.get("params") or ""), [f[0] for f in fayllar])
+        return rad("Boshlang'ich musiqa topilmadi. Sozlamalarda uni o'chirib, qaytadan yuklang.")
+    s, ovoz0 = app["s"], (fayllar[0][0] if fayllar else None)
+    kalit = takror_kalit(user["id"], "ai" + json.dumps(p, sort_keys=True), [f[0] for f in fayllar] + list(rasmlar))
     eski_ish = takror_bormi(kalit)
     if eski_ish:
         shutil.rmtree(papka, ignore_errors=True)
-        return web.json_response({"ok": True, "navbat": 0, "ish": eski_ish})
+        return {"ok": True, "navbat": 0, "ish": eski_ish}
 
     async def qoshiq_fn(toifa, tahlil=None):
         """AI aniqlagan toifadagi qo'shiq; u yerda bo'lmasa — «Tug'ilgan kun»; u ham bo'sh bo'lsa — toifasiz qo'shiq yoki Jamendo."""
@@ -2192,12 +2307,12 @@ async def api_ai_montaj(request):
 
     def jarayon(foiz, matn):
         if ish in ISHLAR:
-            ISHLAR[ish].update(foiz=int(foiz), bosqich=matn)
+            ISHLAR[ish].update(foiz=int(foiz * 0.45 if videoli else foiz), bosqich=matn)
 
     async def ish_fn():
         ovoz = ovoz0 or await tg_yukla(s, ovoz_tg, papka, "ovoz")
         # «O'zgartirish» uchun asl ovozni saqlab qo'yamiz
-        mb = {"f": ovoz_tg, "s": imzo(ovoz_tg)} if ovoz_tg else await manba_saqla(s, user["id"], ovoz, (fayllar[0][1] if fayllar else "ovoz.m4a"))
+        mb = None if videoli else {"f": ovoz_tg, "s": imzo(ovoz_tg)} if ovoz_tg else await manba_saqla(s, user["id"], ovoz, (fayllar[0][1] if fayllar else "ovoz.m4a"))
         if mb and ish in ISHLAR:
             ISHLAR[ish]["manba"] = {"ovoz": mb}
         jarayon(4, "Fon musiqalar yuklanmoqda")
@@ -2236,20 +2351,65 @@ async def api_ai_montaj(request):
         caption = TAYYOR_MATN
         nom = p.get("nom") or (fayllar[0][1] if fayllar else "") or "Tabrik montaj"
         bz = bezak_sozlama(sozlama)
+        if videoli:
+            return await rasm_video(out, nom, bz)
         out, bz_tg = await bezak_qoll(s, out, papka, nom, bz)
         if bz["matn"]:
             caption = bz["matn"]          # avto matn va/yoki tanlangan she'r fayl bilan birga boradi
         return out, "audio", caption, bz_tg
 
-    yechildi, qoldi = await olmos_yech(user["id"], "audio")
+    async def rasm_video(audio, nom, bz):
+        """Tayyor audio montaj + rasmlar -> bitta video. Video navbatida bajariladi."""
+        rec = ISHLAR[ish]
+        A = (await M.malumot(audio))["dur"]
+        if A > VIDEO_MAX_DAQ * 60:
+            raise M.MontajXato(f"Montaj {M.vaqt_yoz(A)} chiqdi. Video uchun {VIDEO_MAX_DAQ} daqiqadan oshmasligi kerak.")
+        qulf = asyncio.Semaphore(5)
+
+        async def ol(i, x):
+            async with qulf:
+                return await tg_yukla(s, x["f"], papka, f"trasm{i:03d}")
+        yollar = list(rasmlar) + list(await asyncio.gather(*(ol(i, x) for i, x in enumerate(rasm_tg))))
+        await yolak_almash(user["id"], rec, "video")
+
+        async def manba():
+            """«O'zgartirish» uchun: tayyor audio va rasmlar — video chizilayotgan paytda saqlanadi."""
+            mb_audio = await manba_saqla(s, user["id"], audio, "audio.mp3")
+            q3 = asyncio.Semaphore(3)
+
+            async def bir(i, y):
+                async with q3:
+                    return await manba_saqla(s, user["id"], y, f"rasm{i + 1}.jpg", hujjat=True)
+            mb_r = [r for r in await asyncio.gather(*(bir(i, y) for i, y in enumerate(rasmlar))) if r] + [{"f": x["f"], "s": x["s"]} for x in rasm_tg]
+            if mb_audio:
+                rec["manba"] = {"audio": mb_audio, "rasmlar": mb_r, "nisbat": "9:16", "uslub": "kartochka", "mavzu": mavzu}
+        mavzu = random.choice(["oltin", "pushti", "tun", "moviy", "qizil", "yashil"])
+        manba_ishi = asyncio.create_task(manba())
+        try:
+            v_kbps = M.siqish_bitreyt(A, VIDEO_MAX_MB - 12) if M.video_taxmin(len(yollar), A)["eng_katta"] > VIDEO_MAX_MB else None
+            video, info = await M.kartochkali_slaydshou(yollar, audio, papka, "9:16", mavzu, v_kbps=v_kbps,
+                                                        jarayon=lambda u: rec.update(foiz=int(46 + 52 * u), bosqich="Video chizilmoqda"))
+        finally:
+            try:
+                await manba_ishi
+            except Exception:
+                log.exception("Manba saqlanmadi")
+        rec["dur"] = M.vaqt_yoz(A)
+        return nomli_nusxa(video, nom), "video", bz["matn"] or VIDEO_MATN
+
+    if videoli:
+        yechildi, qoldi, kerak = await olmos_yech_ikki(user["id"])
+    else:
+        yechildi, qoldi = await olmos_yech(user["id"], "audio")
+        kerak = NARX["audio"]
     if yechildi is None:
         shutil.rmtree(papka, ignore_errors=True)
-        return olmos_yetmadi("audio", qoldi)
+        return olmos_yetmadi("ikki" if videoli else "audio", qoldi, kerak)
     ish = yangi_ish(user["id"])
-    ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="audio")
+    ISHLAR[ish].update(qoldi=qoldi, tur_ol="audio", **({"olmoslar": yechildi} if videoli else {"olmos": yechildi}))
     TAKROR[kalit] = (ish, time.time())
-    navbat = navbatga(request.app, user["id"], ish_fn, papka, ish, ISHLAR[ish]["tur_ol"])
-    return web.json_response({"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi})
+    navbat = navbatga(app, user["id"], ish_fn, papka, ish, "audio")
+    return {"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi, "video": videoli}
 
 
 # ---------------- Rasmlardan video (slaydshou) ----------------
@@ -2386,8 +2546,9 @@ async def api_slaydshou(request):
                                                       jarayon=lambda p: jarayon(8 + p * 90, "Video chizilmoqda"), v_kbps=v_kbps)
             qosh = info.get("mavzu", "")
         out = nomli_nusxa(out, p.get("nom") or "Tabrik video")
-        return out, "video", (f"🎬 Slaydshou video tayyor!\n🖼 {len(rasmlar_)} ta rasm · {info['slayd']} ta slayd · "
-                              f"⏱ {M.vaqt_yoz(info['dur'])} · {nisbat} · {qosh}" + ("\n🗜 Siqilgan holatda (512 MB gacha)" if siqish else ""))
+        if ish in ISHLAR:
+            ISHLAR[ish]["dur"] = M.vaqt_yoz(info["dur"])
+        return out, "video", bezak_sozlama(p.get("sozlama"))["matn"] or VIDEO_MATN
 
     kalit = takror_kalit(user["id"], "ss" + (maydon.get("params") or ""), ([audio] if audio else []) + rasmlar)
     eski_ish = takror_bormi(kalit)
@@ -2397,7 +2558,7 @@ async def api_slaydshou(request):
     yechildi, qoldi = await olmos_yech(user["id"], "video")
     if yechildi is None:
         shutil.rmtree(papka, ignore_errors=True)
-        return olmos_yetmadi("video", qoldi)
+        return web.json_response(olmos_yetmadi("video", qoldi))
     ish = yangi_ish(user["id"])
     ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="video")
     TAKROR[kalit] = (ish, time.time())
@@ -2705,6 +2866,25 @@ async def chek_keldi(s, chat, msg):
         await B.tolov_xabar(tid, {"user": [chat, kut["result"]["message_id"]]})
 
 
+async def api_sozlama(request):
+    """Ilovadagi sozlamalar (avto matn, musiqalar) — bot chatidan boshlangan montajda ham ishlatiladi."""
+    d, user = await json_user(request)
+    if not user:
+        return web.json_response({"ok": False})
+    x = d.get("soz") if isinstance(d.get("soz"), dict) else {}
+    pr = {"matn": str(x.get("matn") or "")[:5000], "ijrochi": str(x.get("ijrochi") or "")[:60], "fon": str(x.get("fon") or "orta")[:10],
+          "qoshiq_max": int(soniya(x.get("qoshiq_max"), 240) or 240), "tozala": bool(x.get("tozala")),
+          "bosh": x["bosh"] if imzo_togri(x.get("bosh")) else None, "muqova": x["muqova"] if imzo_togri(x.get("muqova")) else None,
+          "fonlar": [{"f": str(y["f"]), "n": str(y.get("n") or "")[:60], "k": str(y.get("k") or "")} for y in (d.get("fonlar") or [])[:60] if isinstance(y, dict) and y.get("f")],
+          "qoshiqlar": [{"f": str(y["f"]), "n": str(y.get("n") or "")[:60], "c": str(y.get("c") or "")} for y in (d.get("qoshiqlar") or [])[:150] if isinstance(y, dict) and y.get("f")]}
+    try:
+        await B.profil_qoy(user["id"], pr)
+    except Exception:
+        log.exception("Sozlama saqlanmadi")
+        return web.json_response({"ok": False})
+    return web.json_response({"ok": True})
+
+
 async def api_umumiy(request):
     """Botning umumiy musiqalari (bot egasi yuklagan) + foydalanuvchi bot egasimi."""
     try:
@@ -2726,6 +2906,9 @@ async def api_umumiy(request):
         log.exception("Yashirin she'rlar")
         sherlar_y = []
     return web.json_response({"ok": True, "admin": admin(user["id"]), "admin_bor": bool(ADMIN_IDS), "sherlar_y": sherlar_y,
+                              "profil": bool(await B.profil_ol(user["id"])),
+                              "bot_ishlar": [{"i": k, "n": v.pop("bot"), "v": int(v["vaqt"] * 1000)} for k, v in ISHLAR.items()
+                                             if v["uid"] == user["id"] and v.get("bot")],
                               "fonlar": fonlar, "qoshiqlar": qoshiqlar})
 
 
@@ -3130,6 +3313,7 @@ def main():
     app.router.add_post("/api/sher_ochir", api_sher_ochir)
     app.router.add_post("/api/imzola", api_imzola)
     app.router.add_post("/api/umumiy", api_umumiy)
+    app.router.add_post("/api/sozlama", api_sozlama)
     app.router.add_post("/api/olmos", api_olmos)
     app.router.add_post("/api/tolov", api_tolov)
     app.router.add_post("/api/umumiy/ozgartir", api_umumiy_ozgartir)

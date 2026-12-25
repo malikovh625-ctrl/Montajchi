@@ -691,7 +691,7 @@ def video_taxmin(n_rasm, A):
     """Video hajmini oldindan hisoblash (MB): taxminiy oraliq va eng yomon holat (bitreyt chegarasida)."""
     tartib, D = slayd_jadval(n_rasm, A, 0.45, d_min=2.6, d_max=7.5, max_slot=150)
     n = len(tartib)
-    aud = 160 if A <= 240 else (128 if A <= 480 else 96)
+    aud = 160
     kbps = min(2800, 160 + 53 * n / (A / 60)) + aud
     mb = A * kbps / 8 / 1024
     return {"slayd": n, "D": D, "past": mb * 0.75, "yuqori": mb * 1.3,
@@ -700,7 +700,7 @@ def video_taxmin(n_rasm, A):
 
 def siqish_bitreyt(A, max_mb=500):
     """Video max_mb dan oshmasligi uchun video bitreyti (kbps); juda uzun audioda None."""
-    aud = 160 if A <= 240 else (128 if A <= 480 else 96)
+    aud = 160
     v = int(max_mb * 8 * 1024 / max(A, 1) * 0.96 - aud)
     return min(2800, v) if v >= 250 else None
 

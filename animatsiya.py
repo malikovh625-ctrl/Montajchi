@@ -348,7 +348,7 @@ def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=
         f.writelines(f"file '{fayl[reja[k]]}'\nduration {uzunlik[k] / fps:.6f}\n" for k in range(n))
     x = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", royxat, "-i", audio,
                         "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", f"afade=t=out:st={max(0, A - 1.8):.3f}:d=1.8",
-                        "-c:a", "aac", "-b:a", f"{160 if A <= 240 else (128 if A <= 480 else 96)}k", "-t", f"{A:.3f}",
+                        "-c:a", "aac", "-b:a", "160k", "-t", f"{A:.3f}",
                         "-movflags", "+faststart", chiqish], stderr=subprocess.PIPE)
     if x.returncode != 0:
         raise RuntimeError(x.stderr.decode("utf-8", "ignore")[-400:])
