@@ -562,6 +562,25 @@ async def rasm_boshla(s, chat, uid):
              reply_markup={"keyboard": [[{"text": "/yuborildi"}]], "resize_keyboard": True, "one_time_keyboard": True})
 
 
+VAQT = {"audio": "⏳ Audio fayl montaji 5 daqiqadan 10 daqiqagacha vaqt ichida tayyor bo'ladi.",
+        "video": "⏳ Video montaj 10 daqiqadan 15 daqiqagacha vaqt ichida tayyor bo'ladi.",
+        "ikki": "⏳ Audio + video montaj 15 daqiqadan 20 daqiqagacha vaqt ichida tayyor bo'ladi."}
+FON_ISHLAR = set()
+
+
+def buyurtma_xabari(app, uid, tur, navbat=0):
+    """Ilovadan buyurtma berilganda chatga «qabul qilindi» xabari (javobni kutib turmaymiz)."""
+    async def yubor():
+        try:
+            await tg(app["s"], "sendMessage", chat_id=uid, text="✅ Buyurtmangiz qabul qilindi!\n\n" + VAQT[tur]
+                     + (f"\nNavbatda: oldingizda {navbat} ta ish." if navbat else "") + "\nTayyor bo'lgach, shu chatga yuboriladi.")
+        except Exception:
+            log.exception("Buyurtma xabari")
+    t = asyncio.get_running_loop().create_task(yubor())
+    FON_ISHLAR.add(t)
+    t.add_done_callback(FON_ISHLAR.discard)
+
+
 YUBORILDI, BEKOR = "✅ Yuborildi", "❌ Bekor qilish"
 
 
@@ -604,7 +623,7 @@ async def av_tugadi(app, chat, user):
     BOT_RASM.pop(uid, None)
     ISHLAR[j["ish"]]["bot"] = os.path.splitext(r["av"]["nom"])[0][:40]      # ilovadagi video bo'limida ko'rinishi uchun
     await tg(s, "sendMessage", chat_id=chat, text=f"✅ {len(rasmlar)} ta rasm qabul qilindi!", reply_markup={"remove_keyboard": True})
-    await tg(s, "sendMessage", chat_id=chat, text="⏳ Audio + video montaj tayyorlanmoqda. Tayyor video shu chatga keladi."
+    await tg(s, "sendMessage", chat_id=chat, text="✅ Buyurtmangiz qabul qilindi!\n\n" + VAQT["ikki"] + "\nTayyor video shu chatga keladi."
              + (f"\nNavbatda: oldingizda {j['navbat']} ta ish." if j.get("navbat") else ""),
              reply_markup={"inline_keyboard": [[{"text": "📊 Jarayonni ko'rish", "web_app": {"url": URL + "/?ekran=tayyorvideo"}}]]})
 
@@ -634,7 +653,7 @@ async def rasm_tugadi(s, chat, uid):
     BOT_RASM[uid] = {"faol": False, "rasmlar": rasmlar, "vaqt": time.time()}
     await tg(s, "sendMessage", chat_id=chat, text=f"✅ {len(rasmlar)} ta rasm qabul qilindi!", reply_markup={"remove_keyboard": True})
     await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
-             text="🎞 Endi «Video yasash» bo'limini oching — rasmlar o'sha yerda turibdi. Audio tanlab, «Video tayyorlash»ni bosing.",
+             text="🎞 Endi «Video yasash» bo'limini oching — rasmlar o'sha yerda turibdi. Audio tanlab, «Video tayyorlash»ni bosing.\n\n" + VAQT["video"],
              reply_markup={"inline_keyboard": [[{"text": "🎬 Video yasashni ochish", "web_app": {"url": URL + "/?ekran=slaydshou"}}]]})
 
 
@@ -1032,11 +1051,11 @@ async def fayl_keldi(s, msg, yigilgan=False):
         klaviatura = klaviatura + [[{"text": "🎼 Fon musiqa sifatida saqlash", "callback_data": "fon"}],
                       [{"text": "🎤 Qo'shiq sifatida saqlash", "callback_data": "qosh"}]]
     await tg(s, "sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"], parse_mode="HTML",
-             text=(f"🎵 <b>{nom[:40]}</b> qabul qilindi!\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi\n\n"
+             text=(f"🎵 <b>{nom[:40]}</b> qabul qilindi!\n\n{VAQT['audio']}\n{VAQT['ikki']}\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi\n\n"
                    "Yoki botga saqlang (hamma foydalanuvchilar uchun):\n"
                    "🎼 <b>Fon musiqa</b> — tabrik ostida chaladi\n🎤 <b>Qo'shiq</b> — tabrik oxiriga qo'yiladi"
                    if qoshiqmi else
-                   f"🎙 <b>{nom[:40]}</b> qabul qilindi!\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi.\n"
+                   f"🎙 <b>{nom[:40]}</b> qabul qilindi!\n\n{VAQT['audio']}\n{VAQT['ikki']}\n\n🤖 <b>Montaj qilish</b> — tabrik sifatida montaj qilinadi.\n"
                    "🎬 <b>Audio + video montaj</b> — rasmlaringiz bilan bitta tayyor video bo'ladi.\n\n"
                    "Boshlash uchun tugmani bosing 👇"),
              reply_markup={"inline_keyboard": klaviatura})
@@ -2324,7 +2343,10 @@ async def api_ai_montaj(request):
     except Exception as e:
         shutil.rmtree(papka, ignore_errors=True)
         return xato_javob(e)
-    return web.json_response(await ai_ish(request.app, user, p, papka, fayllar, rasmlar))
+    j = await ai_ish(request.app, user, p, papka, fayllar, rasmlar)
+    if j.get("ok") and not j.get("eski"):
+        buyurtma_xabari(request.app, user["id"], "ikki" if j.get("video") else "audio", j.get("navbat"))
+    return web.json_response(j)
 
 
 async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
@@ -2380,7 +2402,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
     eski_ish = takror_bormi(kalit)
     if eski_ish:
         shutil.rmtree(papka, ignore_errors=True)
-        return {"ok": True, "navbat": 0, "ish": eski_ish}
+        return {"ok": True, "navbat": 0, "ish": eski_ish, "eski": True, "video": videoli}
 
     async def qoshiq_fn(toifa, tahlil=None):
         """AI aniqlagan toifadagi qo'shiq; u yerda bo'lmasa — «Tug'ilgan kun»; u ham bo'sh bo'lsa — toifasiz qo'shiq yoki Jamendo."""
@@ -2690,6 +2712,7 @@ async def api_slaydshou(request):
     ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="video")
     TAKROR[kalit] = (ish, time.time())
     navbat = navbatga(request.app, user["id"], ish_fn, papka, ish, ISHLAR[ish]["tur_ol"])
+    buyurtma_xabari(request.app, user["id"], "video", navbat)
     return web.json_response({"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi})
 
 
