@@ -926,7 +926,7 @@ def navbatga(app, user_id, ish_fn, papka, ish, yolak):
     """Ishni o'z navbatiga qo'yadi -> oldinda kutayotganlar soni."""
     ISHLAR[ish]["yolak"] = yolak
     navbat_f, oldinda = NAVBAT[yolak].qosh(user_id, ISHLAR[ish])
-    asyncio.get_running_loop().create_task(navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f))
+    ISHLAR[ish]["_ish"] = asyncio.get_running_loop().create_task(navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f))
     return oldinda
 
 
@@ -949,6 +949,8 @@ async def navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f):
         rec["holat"] = "ishlanmoqda"
         rec.setdefault("foiz", 2)
         natija = await ish_fn()
+        if rec.get("_topshir"):                    # yangi versiyaga topshirildi — natijani o'sha yuboradi
+            return
         out, turi, toliq = natija[:3]
         caption, qoldiq = izoh_bol(toliq)          # sig'magan qismi audio ortidan alohida xabar bo'lib boradi
         bz = natija[3] if len(natija) > 3 else None
@@ -994,16 +996,21 @@ async def navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f):
                 rec.update(holat="tayyor", f="", turi=turi, izoh=toliq, foiz=100)
                 return
         mid = []
+        rec["_yuborilmoqda"] = True
         fid = await tg_fayl(s, user_id, out, turi, caption, bz, mid)
         if not fid:
             raise M.MontajXato("Faylni yuborib bo'lmadi.")
         rec["mid"] = mid + await qoldiq_yubor(s, user_id, qoldiq)
         rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=toliq, foiz=100)
     except M.MontajXato as e:
+        if rec.get("_topshir"):
+            return
         rec.update(holat="xato", xato=str(e))
         await olmos_qaytar(s, user_id, rec)
         await tg(s, "sendMessage", chat_id=user_id, text=f"❌ {e}")
     except Exception:
+        if rec.get("_topshir"):
+            return
         log.exception("Ishda xato")
         rec.update(holat="xato", xato="Kutilmagan xato")
         await tg(s, "sendMessage", chat_id=user_id, text="❌ Kutilmagan xato. Qaytadan urinib ko'ring.")
@@ -1011,7 +1018,8 @@ async def navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f):
     finally:
         if rec.get("yolak"):
             NAVBAT[rec["yolak"]].tugadi(user_id)
-        shutil.rmtree(papka, ignore_errors=True)
+        if not rec.get("_topshir"):                # topshirilayotgan ishning fayllari hali kerak
+            shutil.rmtree(papka, ignore_errors=True)
         if rec.get("holat") == "tayyor" and rec.get("montaj"):
             stat_qosh(user_id, rec["montaj"])
             await sarf_saqla()
@@ -2746,12 +2754,14 @@ async def api_ai_montaj(request):
     return web.json_response(j)
 
 
-async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
+async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
     """Audio montaj ishini ochadi (ilovadan ham, bot chatidan ham). Rasm bo'lsa — montaj ustiga video ham yasaladi,
     bitta tayyor video yuboriladi. rasmlar — yuklangan fayllar, p["rasmlar"] — botga yuborilganlar [{f, s}]. -> javob (dict)"""
     def rad(xato):
         shutil.rmtree(papka, ignore_errors=True)
         return {"ok": False, "xato": xato}
+    if TUGAYAPTI["h"]:
+        return rad(TUGAYAPTI_MATN)
     rasm_tg = [x for x in p.get("rasmlar") or [] if imzo_togri(x)][:RASM_MAX]
     videoli = bool(rasmlar or rasm_tg)
     try:
@@ -2799,10 +2809,11 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
         return rad("Boshlang'ich musiqa topilmadi. Sozlamalarda uni o'chirib, qaytadan yuklang.")
     s, ovoz0 = app["s"], (fayllar[0][0] if fayllar else None)
     kalit = takror_kalit(user["id"], "ai" + json.dumps(p, sort_keys=True), [f[0] for f in fayllar] + list(rasmlar))
-    eski_ish = takror_bormi(kalit)
+    eski_ish = None if davom else takror_bormi(kalit)
     if eski_ish:
         shutil.rmtree(papka, ignore_errors=True)
         return {"ok": True, "navbat": 0, "ish": eski_ish, "eski": True, "video": videoli}
+    manba_f = [("ovoz", *f[:2]) for f in fayllar[:1]] + [("rasm", x) for x in rasmlar]
 
     async def qoshiq_fn(toifa, tahlil=None):
         """AI aniqlagan toifadagi qo'shiq; u yerda bo'lmasa — «Tug'ilgan kun»; u ham bo'sh bo'lsa — toifasiz qo'shiq yoki Jamendo."""
@@ -2845,7 +2856,20 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
         if ish in ISHLAR:
             ISHLAR[ish].update(foiz=int(foiz * 0.45 if videoli else foiz), bosqich=matn)
 
+    chegara_asl, chegara = gemini_chegara_fn(s), None
+    if chegara_asl:
+        async def chegara(*a):
+            """AI tahlili bir marta qilinadi: bot yangilanib, ish davom ettirilsa — tayyor javob ishlatiladi."""
+            t = (davom or {}).get("tahlil") or await chegara_asl(*a)
+            if ish in ISHLAR:
+                ISHLAR[ish]["_tahlil"] = t
+            return t
+
     async def ish_fn():
+        nom = p.get("nom") or (fayllar[0][1] if fayllar else "") or "Tabrik montaj"
+        if davom and davom.get("audio") and videoli:       # audio qismi yangilanishdan oldin tayyor bo'lgan — faqat video qoldi
+            ISHLAR[ish]["_audio"] = davom["audio"]
+            return await rasm_video(davom["audio"], nom, bezak_sozlama(sozlama))
         ovoz = ovoz0 or await tg_yukla(s, ovoz_tg, papka, "ovoz")
         # «O'zgartirish» uchun asl ovozni saqlab qo'yamiz
         mb = None if videoli else {"f": ovoz_tg, "s": imzo(ovoz_tg)} if ovoz_tg else await manba_saqla(s, user["id"], ovoz, (fayllar[0][1] if fayllar else "ovoz.m4a"))
@@ -2861,7 +2885,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
                 raise M.MontajXato("Boshlang'ich musiqani olib bo'lmadi. Sozlamalarda uni o'chirib, qaytadan yuklang.")
         AI_XATO.set([])
         jarayon(10, "Ovoz tayyorlanmoqda")
-        out, info = await M.ai_tabrik(ovoz, paths, qoshiq_fn, papka, gemini_chegara_fn(s), jarayon=jarayon,
+        out, info = await M.ai_tabrik(ovoz, paths, qoshiq_fn, papka, chegara, jarayon=jarayon,
                                       sozlama={"fon": sozlama.get("fon"), "qoshiq_max": int(sozlama.get("qoshiq_max") or 240),
                                                "tozala": bool(sozlama.get("tozala"))}, boshlangich=bosh_yol)
         if info["usul"] == "ai" and info.get("model"):
@@ -2898,9 +2922,9 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
                 f"\n\n🤖 {info.get('model') or 'AI javob bermadi'}\n\n📝 AI eshitgan matn (soniyasi bilan):\n{info.get('matn') or '-'}")
         log.info("%s", hisobot)                # qismlar va qo'shiq tafsiloti faqat Render logida
         caption = TAYYOR_MATN
-        nom = p.get("nom") or (fayllar[0][1] if fayllar else "") or "Tabrik montaj"
         bz = bezak_sozlama(sozlama)
         if videoli:
+            ISHLAR[ish]["_audio"] = out
             return await rasm_video(out, nom, bz)
         out, bz_tg = await bezak_qoll(s, out, papka, nom, bz)
         if bz["matn"]:
@@ -2946,6 +2970,11 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
         rec["dur"] = M.vaqt_yoz(A)
         return nomli_nusxa(video, nom), "video", bz["matn"] or VIDEO_MATN
 
+    if davom:
+        ish = davom["ish"]
+        davom_yoz(ish, "ai", user, p, manba_f)
+        navbatga(app, user["id"], ish_fn, papka, ish, "audio")
+        return {"ok": True, "ish": ish}
     if videoli:
         yechildi, qoldi, kerak = await olmos_yech_ikki(user["id"])
     else:
@@ -2957,6 +2986,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
     ish = yangi_ish(user["id"])
     ISHLAR[ish].update(qoldi=qoldi, tur_ol="audio", montaj="av" if videoli else "a", **({"olmoslar": yechildi} if videoli else {"olmos": yechildi}))
     TAKROR[kalit] = (ish, time.time())
+    davom_yoz(ish, "ai", user, p, manba_f)
     navbat = navbatga(app, user["id"], ish_fn, papka, ish, "audio")
     return {"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi, "video": videoli}
 
@@ -3008,21 +3038,35 @@ async def api_slaydshou(request):
         if not user:
             raise web.HTTPUnauthorized(text="Ilovani Telegram bot ichidan oching.")
         p = json.loads(maydon.get("params") or "{}")
-        audio_tg = p.get("audio_f") if p.get("audio_f") and hmac.compare_digest(imzo(p["audio_f"]), p.get("audio_s", "")) else None
-        # rasm tartibi: {"y": i} — yangi yuklangan, {"f","s"} — oldingi montajdan (Telegram'da saqlangan)
-        tartib = [x for x in (p.get("rasm_tartib") or []) if isinstance(x, dict)][:RASM_MAX]
-        if not tartib:
-            tartib = [{"y": i} for i in range(len(rasmlar))]
-        tartib = [x for x in tartib if ("y" in x and 0 <= int(x["y"]) < len(rasmlar)) or imzo_togri(x)]
-        if not tartib:
-            raise web.HTTPBadRequest(text="Kamida 1 ta rasm yuklang.")
-        if not audio and not audio_tg:
-            raise web.HTTPBadRequest(text="Audio tanlang yoki yuklang.")
     except Exception as e:
         shutil.rmtree(papka, ignore_errors=True)
         return xato_javob(e)
+    try:
+        return web.json_response(await ss_ish(request.app, user, p, papka, audio, rasmlar))
+    except Exception:
+        log.exception("Video ishi")
+        shutil.rmtree(papka, ignore_errors=True)
+        return web.json_response({"ok": False, "xato": "Yuklashda xato. Qaytadan urinib ko'ring."})
 
-    s, nisbat = request.app["s"], p.get("nisbat", "9:16")
+
+async def ss_ish(app, user, p, papka, audio, rasmlar, davom=None):
+    """Video montaj ishini ochadi -> javob (dict). davom — yangilanishdan oldin boshlangan ishni davom ettirish."""
+    def rad_(xato):
+        shutil.rmtree(papka, ignore_errors=True)
+        return {"ok": False, "xato": xato}
+    if TUGAYAPTI["h"]:
+        return rad_(TUGAYAPTI_MATN)
+    audio_tg = p.get("audio_f") if p.get("audio_f") and hmac.compare_digest(imzo(p["audio_f"]), p.get("audio_s", "")) else None
+    # rasm tartibi: {"y": i} — yangi yuklangan, {"f","s"} — oldingi montajdan (Telegram'da saqlangan)
+    tartib = [x for x in (p.get("rasm_tartib") or []) if isinstance(x, dict)][:RASM_MAX]
+    if not tartib:
+        tartib = [{"y": i} for i in range(len(rasmlar))]
+    tartib = [x for x in tartib if ("y" in x and 0 <= int(x["y"]) < len(rasmlar)) or imzo_togri(x)]
+    if not tartib:
+        return rad_("Kamida 1 ta rasm yuklang.")
+    if not audio and not audio_tg:
+        return rad_("Audio tanlang yoki yuklang.")
+    s, nisbat = app["s"], p.get("nisbat", "9:16")
     # ✅ Tayyorlashdan OLDIN tekshiruv: audio, uzunlik, video hajmi (512 MB). Muammo bo'lsa — ish ochilmaydi.
     siqish = bool(p.get("siqish"))
     v_kbps = None
@@ -3031,7 +3075,7 @@ async def api_slaydshou(request):
         ma = await M.malumot(a0)
     except Exception:
         shutil.rmtree(papka, ignore_errors=True)
-        return web.json_response({"ok": False, "xato": "Audioni ochib bo'lmadi. Boshqa audio tanlang."})
+        return {"ok": False, "xato": "Audioni ochib bo'lmadi. Boshqa audio tanlang."}
     A = ma.get("dur") or 0
     rad = None
     if not ma.get("audio"):
@@ -3042,17 +3086,17 @@ async def api_slaydshou(request):
         rad = f"Audio {M.vaqt_yoz(A)} — juda uzun. Video uchun audio {VIDEO_MAX_DAQ} daqiqadan oshmasligi kerak."
     if rad:
         shutil.rmtree(papka, ignore_errors=True)
-        return web.json_response({"ok": False, "xato": rad})
+        return {"ok": False, "xato": rad}
     tx = M.video_taxmin(len(tartib), A)
     if siqish:
         v_kbps = M.siqish_bitreyt(A, VIDEO_MAX_MB - 12)
         if not v_kbps:
             shutil.rmtree(papka, ignore_errors=True)
-            return web.json_response({"ok": False, "xato": "Audio juda uzun — siqilgan holatda ham video 512 MB ga sig'maydi."})
+            return {"ok": False, "xato": "Audio juda uzun — siqilgan holatda ham video 512 MB ga sig'maydi."}
     elif tx["yuqori"] > VIDEO_MAX_MB:
         shutil.rmtree(papka, ignore_errors=True)
-        return web.json_response({"ok": False, "kod": "katta", "taxmin": round(tx["yuqori"]),
-                                  "xato": f"Video ~{round(tx['yuqori'])} MB bo'ladi — {VIDEO_MAX_MB} MB dan katta bo'lmasligi kerak."})
+        return {"ok": False, "kod": "katta", "taxmin": round(tx["yuqori"]),
+                                  "xato": f"Video ~{round(tx['yuqori'])} MB bo'ladi — {VIDEO_MAX_MB} MB dan katta bo'lmasligi kerak."}
     elif tx["eng_katta"] > VIDEO_MAX_MB:
         v_kbps = M.siqish_bitreyt(A, VIDEO_MAX_MB - 12)   # kafolat: hech qachon 512 MB dan oshmaydi
     uslub, mavzu = p.get("uslub", "kartochka"), p.get("mavzu", "tasodifiy")
@@ -3112,21 +3156,27 @@ async def api_slaydshou(request):
             ISHLAR[ish]["dur"] = M.vaqt_yoz(info["dur"])
         return out, "video", bezak_sozlama(p.get("sozlama"))["matn"] or VIDEO_MATN
 
-    kalit = takror_kalit(user["id"], "ss" + (maydon.get("params") or ""), ([audio] if audio else []) + rasmlar)
+    if davom:
+        ish = davom["ish"]
+        davom_yoz(ish, "ss", user, p, [("audio", audio)] * bool(audio) + [("rasm", x) for x in rasmlar])
+        navbatga(app, user["id"], ish_fn, papka, ish, "video")
+        return {"ok": True, "ish": ish}
+    kalit = takror_kalit(user["id"], "ss" + json.dumps(p, sort_keys=True), ([audio] if audio else []) + rasmlar)
     eski_ish = takror_bormi(kalit)
     if eski_ish:
         shutil.rmtree(papka, ignore_errors=True)
-        return web.json_response({"ok": True, "navbat": 0, "ish": eski_ish})
+        return {"ok": True, "navbat": 0, "ish": eski_ish}
     yechildi, qoldi = await olmos_yech(user["id"], "video")
     if yechildi is None:
         shutil.rmtree(papka, ignore_errors=True)
-        return web.json_response(olmos_yetmadi("video", qoldi))
+        return olmos_yetmadi("video", qoldi)
     ish = yangi_ish(user["id"])
     ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="video", montaj="v")
     TAKROR[kalit] = (ish, time.time())
-    navbat = navbatga(request.app, user["id"], ish_fn, papka, ish, ISHLAR[ish]["tur_ol"])
-    buyurtma_xabari(request.app, user["id"], "video", navbat)
-    return web.json_response({"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi})
+    davom_yoz(ish, "ss", user, p, [("audio", audio)] * bool(audio) + [("rasm", x) for x in rasmlar])
+    navbat = navbatga(app, user["id"], ish_fn, papka, ish, ISHLAR[ish]["tur_ol"])
+    buyurtma_xabari(app, user["id"], "video", navbat)
+    return {"ok": True, "navbat": navbat, "ish": ish, "balans": qoldi}
 
 
 async def api_montaj(request):
@@ -3165,8 +3215,12 @@ async def api_montaj(request):
             return web.json_response({"ok": False, "xato": e.text})
         log.exception("Yuklashda xato")
         return web.json_response({"ok": False, "xato": "Yuklashda xato."})
+    if TUGAYAPTI["h"]:
+        shutil.rmtree(papka, ignore_errors=True)
+        return web.json_response({"ok": False, "xato": TUGAYAPTI_MATN})
     ish = yangi_ish(user["id"])
     amal = maydon.get("amal")
+    davom_yoz(ish, "mj", user, {"amal": amal, "p": p}, [("fayl", x) for x in fayllar])
     navbat = navbatga(request.app, user["id"], lambda: oddiy_ish(amal, p, fayllar, papka), papka, ish,
                       "video" if amal == "format" else "audio")
     return web.json_response({"ok": True, "navbat": navbat, "ish": ish})
@@ -3183,6 +3237,9 @@ async def api_holat(request):
     javob = {}
     for ish in (d.get("ishlar") or [])[:100]:
         r = ISHLAR.get(ish)
+        if not r and time.time() - BOSHLANDI < 300:    # bot hozirgina yangilandi: ish eski versiyadan topshirilmoqda
+            javob[ish] = {"holat": "ishlanmoqda", "foiz": 3, "bosqich": "Bot yangilandi, montaj davom etmoqda"}
+            continue
         if not r or r["uid"] != user["id"]:
             javob[ish] = {"holat": "nomalum"}
             continue
@@ -3800,8 +3857,224 @@ async def baza_holati():
             + (f"\n\n⚠️ DATABASE_URL ulanmadi: {B.DB_XATO}" if B.DB_XATO else ""))
 
 
+# ---------------- Bot yangilanganda ishlar yo'qolmasin ----------------
+# Render yangi versiyani ishga tushirgach, eskisini yana ~1 daqiqa ushlab turadi va SIGTERM yuboradi. Shunda eski versiya tugamagan
+# ishlarni (fayllari, AI tahlili va tayyor audiosi bilan) bot manzili orqali yangisiga topshiradi. Olmos qayta yechilmaydi.
+BOSHLANDI = time.time()
+MEN = os.urandom(8).hex()                          # shu nusxaning belgisi: o'ziga o'zi topshirib qo'ymasin
+TUGAYAPTI = {"h": False}
+TUGAYAPTI_MATN = "Bot hozir yangilanmoqda. 1 daqiqadan keyin qayta urinib ko'ring."
+
+
+def davom_yoz(ish, tur, user, p, fayllar):
+    """Ishni boshqa nusxada qaytadan ochish uchun kerakli narsalar. fayllar: [(vazifasi, yo'l[, nom])]"""
+    ISHLAR[ish]["_davom"] = {"tur": tur, "user": {"id": user["id"], "first_name": user.get("first_name", "")}, "p": p, "fayllar": fayllar}
+
+
+def ichki_imzo(t):
+    return hmac.new((TOKEN + "davom").encode(), str(t).encode(), hashlib.sha256).hexdigest()
+
+
+def ichki_sarlavha():
+    t = int(time.time())
+    return {"X-Vaqt": str(t), "X-Imzo": ichki_imzo(t)}
+
+
+def ichki_togri(request):
+    t = request.headers.get("X-Vaqt", "")
+    return t.isdigit() and abs(time.time() - int(t)) < 300 and hmac.compare_digest(ichki_imzo(t), request.headers.get("X-Imzo", ""))
+
+
+def _ochiq(r):
+    """Ish yozuvining uzatsa bo'ladigan qismi."""
+    natija = {}
+    for k, v in list(r.items()):
+        if k.startswith("_") or k in ("yolak", "oldinda"):
+            continue
+        try:
+            json.dumps(v)
+            natija[k] = v
+        except (TypeError, ValueError):
+            pass
+    return natija
+
+
+def suhbat_holati():
+    """Bot chatida boshlangan ishlar (yuborilgan rasmlar, kutilayotgan chek) va tayyor natijalar."""
+    tayyor = {i: _ochiq(r) for i, r in list(ISHLAR.items()) if r["holat"] in ("tayyor", "xato") and time.time() - r["vaqt"] < 86400}
+    return {"men": MEN, "rasm": {str(k): v for k, v in BOT_RASM.items() if not v.get("ishda")}, "tolov": {str(k): v for k, v in BOT_TOLOV.items()},
+            "tayyor": tayyor}
+
+
+def suhbat_qosh(d):
+    for k, v in (d.get("rasm") or {}).items():
+        BOT_RASM.setdefault(int(k), v)
+    for k, v in (d.get("tolov") or {}).items():
+        BOT_TOLOV.setdefault(int(k), v)
+    for k, v in (d.get("tayyor") or {}).items():
+        ISHLAR.setdefault(k, v)
+
+
+async def ichki_holat(request):
+    """Yangi versiya ishga tushayotganda eskisidan so'raydi. Baza ham shu payt oxirgi marta saqlanadi."""
+    if not ichki_togri(request):
+        return web.Response(status=403)
+    try:
+        await asyncio.wait_for(zaxira_yubor(request.app["s"]), 6)
+    except Exception:
+        log.exception("Yangilanish oldidan zaxira")
+    return web.json_response(suhbat_holati())
+
+
+async def ichki_davom(request):
+    """Eski versiya topshirgan tugamagan ishni qabul qilib, davom ettiradi."""
+    if not ichki_togri(request):
+        return web.Response(status=403)
+    papka, meta, yollar = tempfile.mkdtemp(prefix="dv_"), None, {}
+    try:
+        reader = await request.multipart()
+        async for part in reader:
+            if part.name == "meta":
+                meta = json.loads(await part.text())
+                if meta.get("men") == MEN:                 # so'rov hali o'zimizga kelyapti — yangi versiya tayyor emas
+                    shutil.rmtree(papka, ignore_errors=True)
+                    return web.json_response({"ok": False, "ozim": True})
+            elif part.name and part.name[:1] == "f" and part.name[1:].isdigit():
+                yol = os.path.join(papka, f"{part.name}_" + re.sub(r"[^\w.-]", "_", os.path.basename(part.filename or "x"))[-60:])
+                with open(yol, "wb") as f:
+                    while chunk := await part.read_chunk(1 << 16):
+                        f.write(chunk)
+                yollar[int(part.name[1:])] = yol
+        if meta and "holat" in meta:
+            suhbat_qosh(meta["holat"])
+            shutil.rmtree(papka, ignore_errors=True)
+            return web.json_response({"ok": True})
+        if not meta or len(yollar) != len(meta["fayllar"]):
+            raise ValueError("fayllar to'liq kelmadi")
+    except Exception:
+        log.exception("Ishni qabul qilish")
+        shutil.rmtree(papka, ignore_errors=True)
+        return web.json_response({"ok": False})
+    ish = meta["ish"]
+    if ish in ISHLAR:                                      # takror yuborildi
+        shutil.rmtree(papka, ignore_errors=True)
+        return web.json_response({"ok": True})
+    ISHLAR[ish] = {**meta["rec"], "holat": "navbat", "vaqt": time.time(), "foiz": 2, "bosqich": "Bot yangilandi, montaj davom etmoqda"}
+    asyncio.get_running_loop().create_task(davom_et(request.app, meta, [(x[0], yollar[i], x[1]) for i, x in enumerate(meta["fayllar"])], papka))
+    return web.json_response({"ok": True})
+
+
+async def davom_et(app, meta, fayllar, papka):
+    ish, user, p = meta["ish"], meta["user"], meta["p"]
+    def ol(v):
+        return [(y, n) for t, y, n in fayllar if t == v]
+    try:
+        d = {"ish": ish, "tahlil": meta.get("tahlil"), "audio": next((y for y, _ in ol("tayyor_audio")), None)}
+        if meta["tur"] == "ai":
+            j = await ai_ish(app, user, p, papka, ol("ovoz"), [y for y, _ in ol("rasm")], davom=d)
+        elif meta["tur"] == "ss":
+            j = await ss_ish(app, user, p, papka, next((y for y, _ in ol("audio")), None), [y for y, _ in ol("rasm")], davom=d)
+        else:
+            f = [y for y, _ in ol("fayl")]
+            davom_yoz(ish, "mj", user, p, [("fayl", x) for x in f])
+            navbatga(app, user["id"], lambda: oddiy_ish(p["amal"], p["p"], f, papka), papka, ish, "video" if p["amal"] == "format" else "audio")
+            j = {"ok": True}
+    except Exception:
+        log.exception("Ishni davom ettirish")
+        j = {"ok": False, "xato": "Montaj davom ettirilmadi. Qaytadan yuboring."}
+    if j.get("ok"):
+        log.info("Ish davom ettirildi: %s (%s)", ish, meta["tur"])
+        return
+    ISHLAR[ish].update(holat="xato", xato=j.get("xato", ""))
+    await olmos_qaytar(app["s"], user["id"], ISHLAR[ish])
+    await tg(app["s"], "sendMessage", chat_id=user["id"], text=f"❌ {j.get('xato')}")
+
+
+async def ichki_yubor(app, meta, fayllar, tugash):
+    """Yangi versiyaga yuboradi; u hali tayyor bo'lmasa, vaqt tugaguncha qayta urinadi. -> bo'ldimi"""
+    while time.monotonic() < tugash - 1:
+        ochiq = []
+        try:
+            form = FormData()
+            form.add_field("meta", json.dumps({**meta, "men": MEN}, ensure_ascii=False), content_type="application/json")
+            for i, yol in enumerate(fayllar):
+                ochiq.append(open(yol, "rb"))
+                form.add_field(f"f{i}", ochiq[-1], filename=os.path.basename(yol), content_type="application/octet-stream")
+            async with app["s"].post(URL + "/ichki/davom", data=form, headers=ichki_sarlavha(),
+                                     timeout=ClientTimeout(total=max(2, tugash - time.monotonic()))) as r:
+                if r.status == 200 and (await r.json(content_type=None)).get("ok"):
+                    return True
+        except Exception as e:
+            log.warning("Topshirish: %s %s", type(e).__name__, e)
+        finally:
+            for f in ochiq:
+                f.close()
+        await asyncio.sleep(1.5)
+    return False
+
+
+async def topshirish(app):
+    """SIGTERM: tugamagan ishlar yangi versiyaga o'tkaziladi. Render 30 soniya beradi — 25 soniyada tugatamiz."""
+    TUGAYAPTI["h"] = True
+    tugash = time.monotonic() + 25
+    ishlar = [(i, r) for i, r in list(ISHLAR.items()) if r["holat"] in ("navbat", "ishlanmoqda") and r.get("_davom")]
+    log.info("Bot yangilanmoqda: %d ta tugamagan ish", len(ishlar))
+    if not URL:
+        return
+    # tayyor fayli shu lahzada chatga ketayotganlar tugasin — ikki marta kelib qolmasin
+    ketayotgan = [r["_ish"] for _, r in ishlar if r.get("_yuborilmoqda") and r.get("_ish")]
+    qolgan = [(i, r) for i, r in ishlar if not r.get("_yuborilmoqda")]
+    for _, r in qolgan:
+        r["_topshir"] = True
+        if r.get("_ish"):
+            r["_ish"].cancel()
+    qulf = asyncio.Semaphore(4)
+
+    async def bir(ish, r):
+        d = r["_davom"]
+        fayllar = [(x[0], x[1], x[2] if len(x) > 2 else os.path.basename(x[1])) for x in d["fayllar"]]
+        if r.get("_audio") and os.path.exists(r["_audio"]):
+            fayllar.append(("tayyor_audio", r["_audio"], "audio.mp3"))
+        meta = {"ish": ish, "tur": d["tur"], "user": d["user"], "p": d["p"], "rec": _ochiq(r), "tahlil": r.get("_tahlil"),
+                "fayllar": [[t, n] for t, _, n in fayllar]}
+        async with qulf:
+            boldi = await ichki_yubor(app, meta, [y for _, y, _ in fayllar], tugash - 3)
+        if not boldi:                                  # yangi versiya javob bermadi: hech bo'lmasa olmos qaytsin va odam bilsin
+            r["_topshir"] = False
+            r.update(holat="xato", xato="Bot yangilandi")
+            await olmos_qaytar(app["s"], r["uid"], r)
+            await tg(app["s"], "sendMessage", chat_id=r["uid"], text="🔄 Bot yangilanayotgani uchun montajingiz to'xtab qoldi. Iltimos, qaytadan yuboring.")
+        return boldi
+
+    async def kut():
+        if ketayotgan:
+            await asyncio.wait(ketayotgan, timeout=max(1, tugash - 4 - time.monotonic()))
+        return await ichki_yubor(app, {"holat": suhbat_holati(), "fayllar": []}, [], tugash)
+    natija = await asyncio.gather(*(bir(i, r) for i, r in qolgan), kut(), return_exceptions=True)
+    n = sum(x is True for x in natija[:-1])
+    if qolgan and ADMIN_IDS:
+        try:
+            await asyncio.wait_for(tg(app["s"], "sendMessage", chat_id=min(ADMIN_IDS), text=f"🔄 Bot yangilandi. {n} ta tugamagan montaj yangi versiyada davom etmoqda."
+                                      + (f"\n⚠️ {len(qolgan) - n} tasi o'tmadi, olmosi qaytarildi." if n < len(qolgan) else "")), 3)
+        except Exception:
+            pass
+
+
+async def eskidan_ol(app):
+    """Ishga tushayotganda (manzil hali eski versiyada) chatda boshlangan suhbatlar va tayyor natijalarni olamiz."""
+    if not URL:
+        return
+    try:
+        async with app["s"].get(URL + "/ichki/holat", headers=ichki_sarlavha(), timeout=ClientTimeout(total=10)) as r:
+            if r.status == 200:
+                suhbat_qosh(await r.json(content_type=None))
+    except Exception as e:
+        log.info("Eski versiya javob bermadi: %s", type(e).__name__)
+
+
 async def boshlash(app):
     app["s"] = ClientSession(timeout=ClientTimeout(total=60))
+    await eskidan_ol(app)
     app["baza"] = await B.boshlash()
     try:
         await asyncio.wait_for(zaxira_tikla(app["s"]), 60)
@@ -3891,10 +4164,13 @@ def main():
     app.router.add_post("/api/muqova", api_muqova)
     app.router.add_post("/api/bot_rasmlar", api_bot_rasmlar)
     app.router.add_get("/yukla/{nom}", yukla_katta)
+    app.router.add_get("/ichki/holat", ichki_holat)
+    app.router.add_post("/ichki/davom", ichki_davom)
     app.on_startup.append(boshlash)
+    app.on_shutdown.append(topshirish)
     app.on_cleanup.append(tugatish)
     log.info("Server %s-portda ishga tushmoqda…", PORT)
-    web.run_app(app, host="0.0.0.0", port=PORT, print=None)
+    web.run_app(app, host="0.0.0.0", port=PORT, print=None, shutdown_timeout=1)
 
 
 if __name__ == "__main__":
