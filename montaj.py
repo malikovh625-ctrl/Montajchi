@@ -457,13 +457,13 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
             t = await chegara_fn(ovoz, dur, j)
         except Exception:
             log.exception("AI tahlil")
-        usul = "ai" if t else "xato"               # xato bo'lsa taxminan bo'lmaymiz: butun tabrikka bitta musiqa
+        usul = "ai" if t else "xato"
         if t:
             izoh, toifa = t.get("izoh", ""), t.get("toifa", "")
             turlar = [t["qismlar"][0]["tur"]]
             for q in t["qismlar"][1:]:
                 chegaralar.append(q["bosh"]); turlar.append(q["tur"])
-    else:
+    if not t and dur >= 12:                        # AI yo'q yoki javob bermadi: bitta musiqa qolmasin — eng uzun pauzalardan 3 qismga
         j(12, "Ovozdagi pauzalar aniqlanmoqda")
         chegaralar, turlar = list(oddiy_chegaralar(dur, await pauzalar(ovoz))), ["tanishuv", "tabrik", "tilak"]
 

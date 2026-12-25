@@ -8,6 +8,7 @@ Environment:
 import asyncio
 import hashlib
 import hmac
+import contextvars
 import json
 import logging
 import os
@@ -1468,8 +1469,57 @@ def gemini_matn(d):
     return "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts") or [] if not p.get("thought"))
 
 
+AI_XATO = contextvars.ContextVar("ai_xato", default=None)     # shu montajdagi AI xatolari (bot egasiga sababini aytish uchun)
+DAM = {}                # model -> qachongacha so'ralmaydi (kunlik limiti tugagan)
+ZAXIRA_MODEL = {"vaqt": 0.0, "l": []}
+
+
+def ai_xato(model, matn):
+    l = AI_XATO.get()
+    if l is not None and len(l) < 40:
+        l.append((model, str(matn)[:160]))
+
+
+def ai_xato_izoh():
+    """Xatolarning qisqa sababi (o'zbekcha)."""
+    l = AI_XATO.get() or []
+    m = " ".join(x[1] for x in l).lower()
+    if not GEMINI_KEY:
+        return "GEMINI_API_KEY qo'yilmagan"
+    if "429" in m or "quota" in m or "exhausted" in m:
+        return "Gemini AI limiti tugagan (429)"
+    if "api key" in m or "api_key" in m or "403" in m or "401" in m:
+        return "Gemini kaliti ishlamayapti"
+    if "404" in m:
+        return "Gemini modeli topilmadi (404)"
+    if any(x in m for x in ("500", "502", "503", "overloaded", "timeout")):
+        return "Gemini serveri band"
+    return l[-1][1] if l else ""
+
+
+async def zaxira_modellar(s):
+    """Asosiy modellarning hammasi band/limitda bo'lsa: shu kalit bilan ochiq boshqa flash modellar (har birining limiti alohida)."""
+    if time.time() - ZAXIRA_MODEL["vaqt"] > 6 * 3600:
+        ZAXIRA_MODEL["vaqt"] = time.time()
+        try:
+            async with s.get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", headers={"x-goog-api-key": GEMINI_KEY},
+                             timeout=ClientTimeout(total=20)) as r:
+                d = await r.json(content_type=None)
+            yoq = ("image", "tts", "live", "audio", "embed", "transcribe", "robot", "computer", "video", "exp")
+            ZAXIRA_MODEL["l"] = [n for n in (str(x.get("name", "")).split("/")[-1] for x in reversed(d.get("models") or [])
+                                             if "generateContent" in (x.get("supportedGenerationMethods") or []))
+                                 if "flash" in n and not any(y in n for y in yoq)][:12]
+            log.info("Zaxira AI modellar: %s", ZAXIRA_MODEL["l"])
+        except Exception as e:
+            log.warning("Modellar ro'yxati: %s", type(e).__name__)
+    return ZAXIRA_MODEL["l"]
+
+
 async def gemini_post(s, model, body, timeout):
     """Bitta so'rov. Band/limit bo'lsa (429, 5xx) bir marta kutib qayta uriniladi. Xato bo'lsa — None."""
+    if DAM.get(model, 0) > time.time():
+        ai_xato(model, "429 limit")
+        return None
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     for urinish in range(2):
         try:
@@ -1479,20 +1529,36 @@ async def gemini_post(s, model, body, timeout):
                 return d
             kod = ((d or {}).get("error") or {}).get("code") if isinstance(d, dict) else None
             log.warning("Gemini %s javob bermadi: %s", model, str(d)[:300])
+            xm = str(((d or {}).get("error") or {}).get("message") or d)[:200] if isinstance(d, dict) else str(d)[:200]
+            ai_xato(model, f"{kod}: {xm}")
+            if kod == 429 and re.search(r"per ?day|perday|daily|limit: 0", str(d), re.I):
+                DAM[model] = time.time() + 1800          # kunlik limit: kutib o'tirmay, darrov boshqa modelga o'tamiz
+                return None
             if kod not in (429, 500, 502, 503) or urinish:
                 return None
             await asyncio.sleep(6)
         except Exception as e:
             log.warning("Gemini %s: %s %s", model, type(e).__name__, e)
+            ai_xato(model, "timeout" if isinstance(e, asyncio.TimeoutError) else type(e).__name__)
             return None
     return None
 
 
 async def gemini_json(s, modellar, parts, timeout=240, chuqur="high"):
     """Modellarni kuchlisidan boshlab sinaydi -> (json, model) yoki (None, "")."""
-    for n, model in enumerate(list(modellar) * 2):
-        if n == len(modellar):                     # hammasi band/limitda bo'lsa — biroz kutib yana bir aylanish
+    asosiy = list(modellar)
+    navbat = asosiy + ["+"] + asosiy
+    while navbat:
+        model = navbat.pop(0)
+        if model == "+":                           # hammasi band/limitda: avval zaxira modellar, keyin biroz kutib yana bir aylanish
+            boshqa = [m for m in await zaxira_modellar(s) if m not in asosiy and DAM.get(m, 0) < time.time()][:4]
+            navbat = boshqa + ["kut"] + navbat
+            continue
+        if model == "kut":
+            if all(DAM.get(m, 0) > time.time() for m in asosiy):
+                break
             await asyncio.sleep(20)
+            continue
         gc = {"responseMimeType": "application/json"}
         if "2.5" not in model:
             gc["thinkingConfig"] = {"thinkingLevel": chuqur}
@@ -1578,7 +1644,7 @@ async def sozga_aylantir(s, pcm, holat=lambda f, m: None):
     qoldi = sum(o - a for a, o in yoq)
     izoh = f"matnga aylandi: nutqning {100 - round(100 * qoldi / max(nutq, 1))}% i" + (f" ({asl:.0f} soniyasi qayta tinglandi)" if asl > max(4.0, nutq * 0.03) else "")
     log.info("Ovoz -> matn: %d parcha, %d so'z, %s", len(parchalar), len(sozlar), izoh)
-    return (sozlar if qoldi < nutq * 0.6 else []), izoh
+    return (sozlar if len(sozlar) >= 12 else []), izoh
 
 
 async def bolak_sozlar(s, pcm, bl):
@@ -1953,7 +2019,23 @@ def gemini_chegara_fn(s):
         sozlar, usul = await sozga_aylantir(s, pcm, holat)
         if not sozlar:
             log.warning("AI ovozni so'zga aylantira olmadi")
+            ai_xato("nutq", "ovoz matnga aylanmadi")
             return None
+        for ai in (True, False):                       # AI javobi kutilmagan ko'rinishda kelib xato bersa — faqat matn qoidalari bilan
+            try:
+                return await tahlil(path, dur, holat, b64, pcm, sozlar, usul, ai)
+            except Exception as e:
+                log.exception("AI tahlil (ai=%s)", ai)
+                ai_xato("tahlil", f"{type(e).__name__}: {e}")
+        return None
+
+    async def tahlil(path, dur, holat, b64, pcm, sozlar, usul, ai):
+        async def sora(*a, **k):
+            j, m = await gemini_json(s, *a, **k) if ai else (None, "")
+            for kalit in ("sherlar", "belgilar"):       # ro'yxat o'rnida boshqa narsa kelsa
+                if j and not isinstance(j.get(kalit), list):
+                    j[kalit] = []
+            return j, m
         satr = satrlarga(sozlar)
         matn = "\n".join(f"[{k + 1}] ({sozlar[r[0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in r) for k, r in enumerate(satr))
         log.info("Matn (%s, %d so'z):\n%s", usul, len(sozlar), matn[:6000])
@@ -1964,7 +2046,7 @@ def gemini_chegara_fn(s):
             return next(k + 1 for k, r in enumerate(satr) if i in r)
         belgi_m = ", ".join(f"line {satri(i)} («{b}»)" for _, i, b in belgilar[:8]) or "-"
         holat(26, "Sun'iy intellekt so'zlarni tahlil qilmoqda")
-        j, model = await gemini_json(s, TAHLIL_MODELLAR, [{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+        j, model = await sora(TAHLIL_MODELLAR, [{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
                                                           {"text": PROMPT.format(matn=matn, dur=dur, belgi=belgi_m)}])
         # --- 2-qism: tabrik ---
         if j:
@@ -1976,7 +2058,7 @@ def gemini_chegara_fn(s):
                 # aytilgan belgi yo'q yoki AI boshqa joyni ko'rsatyapti — matn mazmuni bo'yicha alohida aniqlaymiz
                 holat(28, "Tabrik boshlangan joy aniqlanmoqda")
                 o = min(dur, max(75.0, (sozlar[tab][1] if tab is not None else 0) + 40, (sozlar[kuchli[1]][1] if kuchli else 0) + 40), 420.0)
-                jt, _m = await gemini_json(s, TAHLIL_MODELLAR, [
+                jt, _m = await sora(TAHLIL_MODELLAR, [
                     {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, 0.0, o)).decode()}},
                     {"text": TABRIK_PROMPT.format(o=o, taxmin=satri(tab) if tab is not None else "-", belgi=belgi_m, matn="\n".join(
                         q for q, r in zip(matn.split("\n"), satr) if sozlar[r[0]][1] < o))}])
@@ -2027,7 +2109,7 @@ def gemini_chegara_fn(s):
             await M.ishga(["-ss", f"{max(0.0, quyi - 1):.2f}", "-i", path, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", qism], timeout=300)
             with open(qism, "rb") as f:
                 b64q = base64.b64encode(f.read()).decode()
-            js, m2 = await gemini_json(s, TAHLIL_MODELLAR, [
+            js, m2 = await sora(TAHLIL_MODELLAR, [
                 {"text": f"The audio below starts at second {max(0.0, quyi - 1):.0f} of the recording; transcript times count from the recording's beginning."},
                 {"inline_data": {"mime_type": "audio/mp3", "data": b64q}},
                 {"text": SHER_IZLA_PROMPT.format(matn=matn, boshi=satri(tab) if tab is not None else 1,
@@ -2056,7 +2138,7 @@ def gemini_chegara_fn(s):
                 holat(31, "She'r boshlangan joy aniqlanmoqda")
                 a, o = max(0.0, quyi - 1, sozlar[sher][1] - 60), min(dur, sozlar[sher][1] + 30)
                 shu = [k for k, r in enumerate(satr) if sozlar[r[0]][1] >= a - 0.1 and sozlar[r[-1]][2] <= o + 0.1]
-                js, _m = await gemini_json(s, TAHLIL_MODELLAR, [
+                js, _m = await sora(TAHLIL_MODELLAR, [
                     {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, a, o)).decode()}},
                     {"text": SHER_PROMPT.format(a=a, o=o, taxmin=satri(sher), matn="\n".join(
                         f"[{k + 1}] ({sozlar[satr[k][0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in satr[k]) for k in shu))}])
@@ -2102,17 +2184,17 @@ def gemini_chegara_fn(s):
         log.info("AI (%s) qismlar=%s topshirish=%r sherlar=%s", model or "qoida", [(q["tur"], round(q["bosh"], 2)) for q in qismlar],
                  (j or {}).get("topshirish"), (j or {}).get("sherlar"))
         # --- kimdan va kimga: qo'shiq toifasi shunga qarab tanlanadi ---
-        jk = j or {}
+        jk = {k: (str(v) if k in ("kimga", "kimdan", "ishonch") else v) for k, v in (j or {}).items()}
         toliq = " ".join(x[0] for x in sozlar)
         aytilgan = kimdan_sozdan(toliq)
         if kim_ziddiyat(jk, aytilgan):
             holat(33, "Tabrik kimga atalgani aniqlanmoqda")
             oldingi = f"A first quick look gave kimdan={jk.get('kimdan')}, kimga={jk.get('kimga')}; it is doubtful, verify it." if j else ""
-            j2, _ = await gemini_json(s, TAHLIL_MODELLAR, [{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+            j2, _ = await sora(TAHLIL_MODELLAR, [{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
                                                            {"text": KIM_PROMPT.format(matn=matn, oldingi=oldingi)}])
             if j2 and str(j2.get("kimga", "")).strip().lower() in KIMGA_NOMI:
                 jk = j2
-            elif jk.get("kimdan") in KIMDAN_KIMGA and jk.get("kimga") not in KIMDAN_KIMGA[jk["kimdan"]]:
+            elif str(jk.get("kimdan")) in KIMDAN_KIMGA and jk.get("kimga") not in KIMDAN_KIMGA[str(jk["kimdan"])]:
                 jk = {}                            # ikkinchi tahlil bo'lmadi, birinchisi esa mantiqsiz — so'zlarga qaraymiz
         kimga, kimdan = (str(jk.get(x, "")).strip().lower() for x in ("kimga", "kimdan"))
         if kimga not in KIMGA_NOMI:
@@ -2525,7 +2607,10 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
         except Exception:
             log.exception("Umumiy fonlar")
         # bitta musiqa ikki marta yuklangan bo'lsa (nomi bir xil) — bittasi qoladi, aks holda almashgani eshitilmaydi
-        fonlar = list({B.normal(x.get("n") or "") or x["f"]: x for x in reversed(fonlar)}.values())
+        hammasi = list({x["f"]: x for x in fonlar}.values())
+        fonlar = list({B.normal(x.get("n") or "") or x["f"]: x for x in reversed(hammasi)}.values())
+        if len(fonlar) < 3 <= len(hammasi) or len(fonlar) < 2 <= len(hammasi):
+            fonlar = hammasi                       # nomlari bir xil («audio», «musiqa»...), lekin boshqa-boshqa fayllar
         if not fonlar:
             raise web.HTTPBadRequest(text="Hali fon musiqa yo'q. «Sozlamalar → Fon musiqalar» bo'limiga kamida 1 ta fon musiqa yuklang.")
     except web.HTTPException as e:
@@ -2614,6 +2699,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
                 bosh_yol = await tg_yukla(s, bosh_m["f"], papka, "boshlangich")
             except M.MontajXato:
                 raise M.MontajXato("Boshlang'ich musiqani olib bo'lmadi. Sozlamalarda uni o'chirib, qaytadan yuklang.")
+        AI_XATO.set([])
         jarayon(10, "Ovoz tayyorlanmoqda")
         out, info = await M.ai_tabrik(ovoz, paths, qoshiq_fn, papka, gemini_chegara_fn(s), jarayon=jarayon,
                                       sozlama={"fon": sozlama.get("fon"), "qoshiq_max": int(sozlama.get("qoshiq_max") or 240),
@@ -2631,12 +2717,20 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
             hisobot += f"{k + 1}. {QISM_NOMI.get(q['tur'], q['tur'])}  {v(q['bosh'])}–{v(q['oxir'])} · 🎵 {mus}\n"
         hisobot += f"🎤 Oxirida qo'shiq: {q_nom}\n" if q_path else ""
         hisobot += ("\n🧠 " + info["izoh"]) if info["usul"] == "ai" and info["izoh"] else \
-                   {"ai": "", "xato": "\n⚠️ Sun'iy intellekt hozir javob bermadi, shuning uchun butun tabrikka bitta musiqa qo'yildi"}.get(
+                   {"ai": "", "xato": "\n⚠️ Sun'iy intellekt hozir javob bermadi, musiqalar nutqdagi pauzalar bo'yicha qo'yildi"}.get(
                        info["usul"], "\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi")
         if len({t["f"] for t in tanlov}) < 3:
             hisobot += f"\n⚠️ Botda atigi {len(fonlar)} xil fon musiqa bor. Uch qismda uch xil musiqa uchun kamida 3 ta kerak."
+        turli = len({t["f"] for t in tanlov})
+        if admin(user["id"]) and (info["usul"] != "ai" or turli < 3 or not info.get("model")):       # sababini darrov aytamiz
+            sabab = ([f"• AI: {ai_xato_izoh() or 'javob bermadi'}. Musiqalar " + ("matndagi so'zlar" if info["usul"] == "ai" else "pauzalar") + " bo'yicha qo'yildi."]
+                     if info["usul"] != "ai" or not info.get("model") else [])
+            if turli < 3:
+                sabab.append(f"• Bazada {len(hammasi)} ta fon musiqa bor, kamida 3 ta har xil musiqa kerak.")
+            await tg(s, "sendMessage", chat_id=user["id"], text="ℹ️ Montaj haqida (faqat sizga ko'rinadi):\n" + "\n".join(sabab))
         if admin(user["id"]):
             TAFSILOT[user["id"]] = hisobot + "\n\n📜 AI tahlili:\n" + "\n".join("• " + x for x in info.get("sher_izoh") or ["tahlil bo'lmadi"]) + (
+                "\n\n⚠️ AI xatolari:\n" + "\n".join(f"{a}: {b}" for a, b in (AI_XATO.get() or [])[:8]) if AI_XATO.get() else "") + (
                 f"\n\n🤖 {info.get('model') or 'AI javob bermadi'}\n\n📝 AI eshitgan matn (soniyasi bilan):\n{info.get('matn') or '-'}")
         log.info("%s", hisobot)                # qismlar va qo'shiq tafsiloti faqat Render logida
         caption = TAYYOR_MATN
