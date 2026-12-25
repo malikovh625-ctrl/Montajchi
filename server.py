@@ -1333,12 +1333,16 @@ RECITING A POEM, and background music must change exactly on the first word of t
 Transcript lines of this fragment (automatic, may contain mistakes; trust what you hear): [line number] (time in the whole recording) text
 {matn}
 
-Listen for the change of rhythm and intonation, then write the lines out as verse and check the rhyme from the first quatrain:
-which endings rhyme (2-4, 1-4, 1-2-4, 1-2/3-4, 1-3/2-4) and whether syllable counts are close (usually 7-11).
-Then look at the lines just BEFORE your choice: if they belong to the same quatrain or rhyme with it, the poem starts earlier.
-Prose wishes with similar endings are not a poem. A sentence announcing the poem is not part of it.
-A first estimate was line {taxmin}; it may be wrong by a few lines.
-Answer JSON only: {{"tortlik": ["<4 lines of the first quatrain>"], "qofiya": "<scheme, e.g. 2-4>",
+Work through the transcript line by line, in order:
+1. For every line decide by its TEXT whether it is prose (N) or verse (S). Verse: measured lines of close length (usually 7-11 syllables,
+   sometimes 14-16) whose endings rhyme inside a group of four (2-4, 1-4, 1-2-4, 1-2/3-4, 1-3/2-4). Transcript lines are pauses, not verse lines:
+   re-split the words into equal verse lines before judging. Confirm with the audio (even rhythm, recitation tone).
+2. Take the block of S lines and go BACK from it: does the line before it have the same length and rhythm, or rhyme with the block? Then it is also S.
+   Repeat until a line is clearly prose. The FIRST quatrain often opens with an address ("Onajonim, mehribonim...") and is still verse.
+3. The answer is the first word of the first S line. Do not answer with the second quatrain: being late is a worse mistake than being one line early.
+Prose wishes with similar endings are not a poem. A sentence announcing the poem ("ushbu she'rni sizga bag'ishlayman") is prose; the poem starts right after it.
+A first estimate was line {taxmin}; it is often TOO LATE.
+Answer JSON only: {{"belgilar": [{{"satr": <line number>, "tur": "N" | "S"}}], "tortlik": ["<4 lines of the first quatrain>"], "qofiya": "<scheme, e.g. 2-4>",
   "satr": <line number where the poem's first word is, or null if there is no poem here>, "boshi": "<first 3-5 words of the poem, copied from the transcript>"}}"""
 
 SHER_IZLA_PROMPT = """You are an expert in Uzbek folk and written verse. In this recording a presenter reads a greeting; almost always its LAST part is a
@@ -1839,6 +1843,72 @@ def vazn_sher(sozlar, boshidan=0, talab=5):
     return sorted(((b, i) for i, b in natija.items() if b >= talab), key=lambda x: (-x[0], x[1]))
 
 
+def tortlik_orqaga(sozlar, sher):
+    """Topilgan she'r boshidan oldingi 4 misra ham shu vaznda va qofiyadoshmi -> ularning birinchi so'zi (yoki None)."""
+    n = len(sozlar)
+    soz = [B.normal(x[0]).replace(" ", "") for x in sozlar]
+    pz = [1.0 if not i else sozlar[i][1] - sozlar[i - 1][2] for i in range(n)]      # so'zdan oldingi pauza
+
+    def yur(i, m, yon):                                # 4 misra: oldinga (yon=1) yoki orqaga (-1) -> (misralar, chegaralar)
+        q, chek = [], []
+        for _ in range(4):
+            jami, nomzod, k = 0, [], i if yon > 0 else i - 1
+            while 0 <= k < n and jami <= m + 2:
+                jami += bogin(soz[k])
+                keyin = k + 1 if yon > 0 else k         # misra chegarasidagi so'z
+                if abs(jami - m) <= 2 and (keyin >= n or pz[keyin] >= 0.12):
+                    nomzod.append((min(pz[keyin], 0.6) if keyin < n else 0.6, -abs(jami - m), keyin))
+                k += yon
+            if not nomzod:
+                return None
+            x = max(nomzod)
+            a, o = (i, x[2]) if yon > 0 else (x[2], i)
+            q.append((" ".join(soz[a:o]), sum(bogin(w) for w in soz[a:o]))); chek.append(x[2]); i = x[2]
+        return (q, chek) if yon > 0 else (q[::-1], chek[::-1])
+
+    eng = None
+    for m in (7, 8, 9, 10, 11, 12, 14, 15):
+        old = yur(sher, m, 1)
+        if not old or max(x[1] for x in old[0]) - min(x[1] for x in old[0]) > 3:
+            continue
+        orq = yur(sher, m, -1)
+        if not orq or max(x[1] for x in orq[0]) - min(x[1] for x in orq[0]) > 3:
+            continue
+        a, b, c, d = (x[0] for x in orq[0])
+        x = qofiyadosh
+        qof = max(3 * x(b, d) + x(a, c) + x(a, b), 2 * (x(a, b) and x(c, d)), 2 * x(a, d), 2 * x(a, c))
+        farq = sum(abs(q[1] - m) for q in old[0] + orq[0])
+        if (qof >= 2 and farq <= 9) or (qof == 1 and farq <= 5):
+            ball = qof * 2 - farq * 0.5
+            if eng is None or ball > eng[0]:
+                eng = (ball, orq[1][0])
+    return eng[1] if eng else None
+
+
+def sher_orqaga(sozlar, satr, sher, quyi, vazn):
+    """Topilgan joydan oldin ham she'r bormi: e'lon gapi yoki vazni va qofiyasi mos oldingi to'rtlik bo'lsa — she'r o'shandan boshlanadi."""
+    k0 = next(k for k, q in enumerate(satr) if sher in q)
+    t = sozlar[sher][1]
+    for k in range(k0 - 1, -1, -1):                    # «ushbu she'rni sizga bag'ishlayman» — undan keyingi satr
+        if sozlar[satr[k][0]][1] < max(quyi, t - 40):
+            break
+        if SHER_ELONI.search(B.normal(" ".join(sozlar[i][0] for i in satr[k]))) and sozlar[satr[k + 1][0]][1] > quyi:
+            return satr[k + 1][0], "e'lon gapidan keyin"
+    yangi = sher
+    for _ in range(6):                                 # to'rtlikma-to'rtlik orqaga: sakkiz misrasi hozirgi boshlanishgacha yetadigan joy
+        t = sozlar[yangi][1]
+        oldin = [(b, i) for b, i in vazn if i < yangi and b >= 7 and sozlar[i][1] > quyi and t - sozlar[i][1] <= 25]
+        if oldin:
+            kuchli = max(oldin)[0]
+            yangi = min(i for b, i in oldin if b >= kuchli - 1)
+            continue
+        i = tortlik_orqaga(sozlar, yangi)
+        if i is None or sozlar[i][1] <= quyi:
+            break
+        yangi = i
+    return (yangi, "oldingi to'rtlik ham she'r") if yangi != sher else (sher, "")
+
+
 def gemini_chegara_fn(s):
     if not GEMINI_KEY:
         return None
@@ -1895,10 +1965,19 @@ def gemini_chegara_fn(s):
         else:
             tab = qoida_tabrik(sozlar, satr, belgilar)
             sherlar = [qoida_sher(sozlar, satr, tab or 0)]
+        gaplar = [sozlar[r[0]][1] for k, r in enumerate(satr) if k and sozlar[r[0]][1] - sozlar[satr[k - 1][-1]][2] >= 0.25]
+        ovoz_boshi = await asyncio.to_thread(M.gap_boshlari, pcm)
+
+        def lahza(i):
+            """So'z haqiqatda yangragan lahza: matn vaqtlari ovozdan surilib qolgan bo'lsa, tuzatiladi."""
+            d = M.vaqt_surilishi([t for t in gaplar if abs(t - sozlar[i][1]) <= 75], ovoz_boshi)
+            if d:
+                izlar.append(f"{sozlar[i][1]:.1f}-soniyada matn vaqti {d:+.2f} s tuzatildi")
+            return M.almashish(pcm, sozlar[i - 1][2] + d, sozlar[i][1] + d)
         kirish = tab is not None and sozlar[tab][1] - sozlar[0][1] >= 2.5       # tabrikdan oldin tanishuv bormi
         qismlar = [{"tur": "tanishuv" if kirish or (tab is None and j is None) else "tabrik", "bosh": 0.0}]
         if kirish:
-            qismlar.append({"tur": "tabrik", "bosh": M.almashish(pcm, sozlar[tab - 1][2], sozlar[tab][1])})
+            qismlar.append({"tur": "tabrik", "bosh": lahza(tab)})
         # --- 3-qism: birinchi she'rdan oxirigacha ---
         quyi = sozlar[tab][1] if tab is not None else sozlar[0][1]
 
@@ -1939,7 +2018,7 @@ def gemini_chegara_fn(s):
         if sher is not None and j:
             for _ in range(2):
                 holat(31, "She'r boshlangan joy aniqlanmoqda")
-                a, o = max(0.0, sozlar[sher][1] - 30), min(dur, sozlar[sher][1] + 30)
+                a, o = max(0.0, quyi - 1, sozlar[sher][1] - 60), min(dur, sozlar[sher][1] + 30)
                 shu = [k for k, r in enumerate(satr) if sozlar[r[0]][1] >= a - 0.1 and sozlar[r[-1]][2] <= o + 0.1]
                 js, _m = await gemini_json(s, TAHLIL_MODELLAR, [
                     {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, a, o)).decode()}},
@@ -1947,7 +2026,14 @@ def gemini_chegara_fn(s):
                         f"[{k + 1}] ({sozlar[satr[k][0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in satr[k]) for k in shu))}])
                 if js and js.get("satr"):
                     yangi = soz_top(sozlar, satr, js["satr"], str(js.get("boshi", "")))
-                    if mos(yangi) and a <= sozlar[yangi][1] <= o:
+                    # satrma-satr belgilar: tanlangan satrdan oldin uzluksiz «S» bo'lsa, she'r o'shandan boshlangan
+                    blg = {x["satr"]: str(x.get("tur", "")).upper()[:1] for x in js.get("belgilar") or [] if isinstance(x, dict) and isinstance(x.get("satr"), int)}
+                    if yangi is not None and yangi == satr[satri(yangi) - 1][0]:
+                        q = satri(yangi)
+                        while blg.get(q - 1) == "S" and mos(satr[q - 2][0]):
+                            q -= 1
+                        yangi = satr[q - 1][0]
+                    if mos(yangi) and a - 0.1 <= sozlar[yangi][1] <= o:
                         izlar.append(f"aniq boshlanishi: {sozlar[yangi][1]:.1f}-soniya, qofiya {js.get('qofiya')}")
                         chetda = sozlar[yangi][1] - a < 6 and a > quyi      # parcha boshida — she'r undan ham oldin boshlangan bo'lishi mumkin
                         sher = yangi
@@ -1965,13 +2051,17 @@ def gemini_chegara_fn(s):
                     sher = satr[k + 1][0]
                     izlar.append("she'r e'lon qilingan gapdan keyin olindi")
         if sher is not None:
+            oldin, sabab = sher_orqaga(sozlar, satr, sher, quyi, vazn)
+            if mos(oldin) and oldin < sher:
+                izlar.append(f"she'r oldinroq boshlangan ({sabab}): {sozlar[oldin][1]:.1f}-soniya")
+                sher = oldin
             yangi = elondan_keyin(sozlar, satr, sher)
             sher = yangi if mos(yangi) else sher
         if sher is not None:
             if sozlar[sher][1] - quyi < 2.5:               # tabrikning o'zi she'r bilan boshlangan
                 qismlar[-1]["tur"] = "sher"
             else:
-                qismlar.append({"tur": "sher", "bosh": M.almashish(pcm, sozlar[sher - 1][2], sozlar[sher][1])})
+                qismlar.append({"tur": "sher", "bosh": lahza(sher)})
         izlar.append("Boshi: «" + " ".join(x[0] for x in sozlar[sher:sher + 10]) + "…»" if sher is not None else "She'r topilmadi, 3-musiqa qo'yilmadi")
         log.info("AI (%s) qismlar=%s topshirish=%r sherlar=%s", model or "qoida", [(q["tur"], round(q["bosh"], 2)) for q in qismlar],
                  (j or {}).get("topshirish"), (j or {}).get("sherlar"))

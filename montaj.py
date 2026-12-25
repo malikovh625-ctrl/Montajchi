@@ -355,6 +355,53 @@ def wav_bolak(pcm, a, o):
     return f.getvalue()
 
 
+def gap_boshlari(pcm):
+    """Kamida 0.25 s jimlikdan keyin nutq boshlangan lahzalar (soniya)."""
+    import numpy as np
+    e = _kuch(pcm)
+    if len(e) < 60:
+        return []
+    e = np.convolve(e, np.ones(3) / 3, "same")
+    past, baland = np.percentile(e, 8), np.percentile(e, 90)
+    nutq, natija, jim = e >= past + (baland - past) * 0.35, [], 99
+    for i, x in enumerate(nutq):
+        if x and jim >= 12:
+            natija.append(i * 0.02)
+        jim = 0 if x else jim + 1
+    return natija
+
+
+def vaqt_surilishi(gaplar, boshlar):
+    """Matndagi gap boshlari ovozdagi haqiqiy boshlanishlardan qancha surilgan (nutq modeli vaqtni kech/erta beradi). Ishonchsiz bo'lsa — 0."""
+    import numpy as np
+    if len(gaplar) < 5 or len(boshlar) < 5:
+        return 0.0
+    g, b = np.array(gaplar), np.array(boshlar)
+
+    def mos(d):
+        return float(np.clip(1 - np.abs(g[:, None] + d - b[None, :]).min(1) / 0.2, 0, 1).sum())
+    nol = mos(0.0)
+    d = max(np.arange(-2.0, 2.01, 0.05), key=lambda x: mos(x) - abs(x) * 0.02 * len(g))
+    return round(float(d), 2) if abs(d) >= 0.1 and mos(d) >= 0.5 * len(g) and mos(d) > nol * 1.4 + 0.5 else 0.0
+
+
+async def musiqa_kirishi(path):
+    """Musiqaning sokin kirishi qayerda tugaydi (soniya): 2- va 3-musiqa eshitilarli joyidan boshlanadi, kechikib qolgandek bo'lmaydi."""
+    import numpy as np
+    qisqa = path + ".bosh.wav"
+    kod, _ = await ishga(["-t", "75", "-i", path, "-vn", "-ac", "1", "-ar", "16000", qisqa], timeout=120)
+    if kod != 0:
+        return 0.0
+    e = _kuch(await pcm_oqi(qisqa))
+    os.remove(qisqa)
+    if len(e) < 1000:
+        return 0.0
+    e = 10 * np.log10(np.convolve(10 ** (e / 10), np.ones(25) / 25, "valid"))      # 0.5 soniyalik o'rtacha balandlik
+    yetdi = np.where(e >= np.percentile(e, 60) - 8)[0]
+    t = float(yetdi[0]) * 0.02 if len(yetdi) else 0.0
+    return round(t, 2) if 0.3 < t <= 30 else 0.0
+
+
 def almashish(pcm, oldingi_oxiri, soz_boshi):
     """Musiqa almashadigan aniq lahza: oldingi so'z tugagan, yangi qismning birinchi so'zi hali boshlanmagan joy."""
     import numpy as np
@@ -436,7 +483,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         qoshiq, q_nom = await qoshiq(toifa, t or {})
 
     # Ovozdan oldin ~5 s faqat musiqa; qo'shiq esa tabrik tugashidan 1.5 s oldin ovoz ustiga kiradi
-    L, TAIL, X = 5.0, 1.2, 1.4            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)
+    L, TAIL, X = 5.0, 1.2, 1.0            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)
     USTIDAN = 1.5                          # qo'shiq oxirgi so'zlardan shuncha soniya oldin, ovoz ustiga kiradi
     q_bosh = L + max(1.0, tugash - USTIDAN)
     oxir = (L + tugash + 0.4) if qoshiq else dur + L + TAIL
@@ -457,6 +504,12 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     tozalar = {}
     for k in sorted(set(tanlov)):
         tozalar[k] = await jimlikni_kes(musiqalar[k], os.path.join(papka, f"toza{k}.m4a"))
+    sokin = {}
+    for k in sorted(set(tanlov[1:])):
+        try:
+            sokin[k] = await musiqa_kirishi(tozalar[k])
+        except Exception:
+            log.exception("Musiqa kirishi")
     args = ["-i", ovoz]
     for k in tanlov:
         args += ["-stream_loop", "-1", "-i", tozalar[k]]
@@ -486,12 +539,13 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     for i, (a, b) in enumerate(qismlar):
         # keyingi musiqa aynan chegarada (oldingi qismning oxirgi so'zidan keyin) kiradi, oldingisi shu payt so'nadi
         oxirgi = i == N - 1
-        bosh = a
+        bosh = max(0.0, a - 0.2) if i else a      # birinchi so'z aytilganda yangi musiqa to'liq eshitilib turadi
+        m0 = sokin.get(tanlov[i], 0.0) if i else 0.0
         uzun = (b + (0 if oxirgi else X)) - bosh
         fo = (min(uzun, oxir - q_bosh) if qoshiq else 2.5) if oxirgi else X     # qo'shiq kirganda fon so'nadi
         fg.append(f"[{i + 1}:a]{fmt},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,"
-                  f"atrim=0:{uzun:.3f},asetpts=PTS-STARTPTS,"
-                  f"afade=t=in:st=0:d={0.8 if i else 1.5}:curve=qsin,"
+                  f"atrim={m0:.3f}:{m0 + uzun:.3f},asetpts=PTS-STARTPTS,"
+                  f"afade=t=in:st=0:d={0.3 if i else 1.5}:curve=qsin,"
                   f"afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo:.3f}:curve=qsin,"
                   f"adelay={int(bosh * 1000)}:all=1,asetpts=N/SR/TB[m{i}]")
     # Musiqa balandligi: butun davomida bir tekis
