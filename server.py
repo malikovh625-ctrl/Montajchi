@@ -1323,7 +1323,9 @@ Go through the lines one by one and mark each as K (introduction) or T (the gree
  - K: hello to listeners, small talk, the presenter's name, names of sender and receiver in the third person, the occasion, and handover phrases
    ("boshladim", "maylimi", "eshittirsam bo'ladimi", "diqqat bilan tinglang", "quloq soling", "tinglang", "eshiting", "o'qib eshittiraman") and replies to them;
  - T: speech addressed to the congratulated person ("aziz onajonim", "sizni ... tabriklayman"), praise, wishes, memories, or a new "Assalomu alaykum" to him or her.
-The answer is the first T line after which the introduction does not return. If there is no introduction at all, the answer is line 1.
+The answer is the first T line after which the introduction does not return. Most recordings have NO special starting phrase: then decide only by meaning.
+If the recording opens straight with a hello to the congratulated person, that hello and "how are you" part is K as well, and the answer is the first
+sentence of congratulation, praise or wishes after it. Answer line 1 only if the very first words already are the congratulation itself.
 A first estimate was line {taxmin}; it may be wrong. Lines with typical starting phrases: {belgi}
 Answer JSON only: {{"belgilar": "<K/T for each line>", "satr": <line number>, "boshi": "<first 3-5 words of the greeting itself, copied from the transcript>",
   "sabab": "<short, in Uzbek>"}}"""
@@ -1746,10 +1748,37 @@ def qoida_tabrik(sozlar, satr=None, belgilar=None):
         x = asosiy_belgi(sozlar, satr, belgilar, kam)
         if x:
             return x[1]
-    uzun = sozlar[-1][2] - sozlar[0][1]
-    chek = sozlar[0][1] + min(max(45, uzun * 0.5), uzun * 0.75)
-    tan = [k for k, q in enumerate(satr) if sozlar[q[0]][1] <= chek and TANISH_SOZ.search(B.normal(" ".join(sozlar[i][0] for i in q)))]
-    return satr[tan[-1] + 1][0] if tan and tan[-1] + 1 < len(satr) else None
+    return mazmun_tabrik(sozlar, satr)
+
+
+TABRIK_SOZ = re.compile(r"\b(tabrikla(yman|ymiz|b|gani|sh)\w*|qutla\w+|muborak\w*|(aziz|mehribon|qadrli|suyukli|jondan|gozal|dilbar|hurmatli) (?!tinglov|mehmon|dostlar)\w+|"
+                        r"\w{3,}(jonim|ginam|jonginam)|(ona|ota|dada|aya|oyi|opa|aka|uka|singl|ogl|qiz|dost|dugona|amma|xola|buvi|bobo)(m|im|jon)|"
+                        r"(tug\w+|tavallud) (kun|ayyom|yosh)\w*ng(iz)?\w*|(sizga|senga|sizni|seni|sizning|sening)|tila(yman|ymiz|gim|klarim)\w*|"
+                        r"\w+(ing|ingiz|inglar) (bolsin|bosin)|(bol|yur|yash|kor)ing\w*|umr\w*|baxt\w*|sihat\w*|salomatlik\w*|omad\w*)\b")
+KIRISH_SOZ = re.compile(r"\b(assalom\w*|asalom\w*|assalam\w*|salom|xayrli (kun|kech|tong|oqshom)\w*|yaxshimisi\w*|yaxshi yuribsi\w*|qalay\w*|qandaysi\w*|ahvol\w*|"
+                        r"charchama\w*|tinglovchi\w*|dostlar|mehmon\w*|ismim|mikrofon\w*|boshlovchi\w*|telegram\w*|kanal\w*|bot\w*|"
+                        r"(tug\w+|tavallud) (kun|ayyom)\w*(i|lari)( ekan| munosabati)?)\b")
+
+
+def mazmun_tabrik(sozlar, satr, sher=None):
+    """Aytilgan belgi ham, AI javobi ham bo'lmasa: salom-alik va tanishuv gaplari tugab, murojaat, tabrik va tilaklar boshlanadigan satr.
+    Matnni ikkiga eng yaxshi ajratadigan joy olinadi. So'zlar ham yordam bermasa — boshlanishdagi eng uzun pauza."""
+    bosh, tugash = sozlar[0][1], sozlar[sher][1] if sher else sozlar[-1][2]
+    uzun = tugash - bosh
+    m = [B.normal(" ".join(sozlar[i][0] for i in q)) for q in satr]
+    ball = []                                          # + tabrikka, - tanishuvga o'xshaydi
+    for x in m:
+        t, k = min(3, len(TABRIK_SOZ.findall(x))), min(3, 2 * len(TANISH_SOZ.findall(x)) + len(KIRISH_SOZ.findall(x)))
+        ball.append(t - 1.5 * k)
+    joylar = [k for k in range(1, len(satr)) if sozlar[satr[k][0]][1] - bosh >= 2.5 and sozlar[satr[k][0]][1] <= bosh + min(max(45, uzun * 0.5), uzun * 0.75)]
+    if not joylar:
+        return None
+    if any(x > 0 for x in ball) and any(x < 0 for x in ball):
+        eng = max(joylar, key=lambda k: (sum(ball[k:]) - sum(ball[:k]) + (0.5 if ball[k] > 0 else 0), -k))
+    else:
+        yaqin = [k for k in joylar if sozlar[satr[k][0]][1] <= bosh + max(8, uzun * 0.35)] or joylar[:1]
+        eng = max(yaqin, key=lambda k: sozlar[satr[k][0]][1] - sozlar[satr[k - 1][-1]][2])
+    return satr[eng][0]
 
 
 def elondan_keyin(sozlar, satr, i):
@@ -1943,7 +1972,7 @@ def gemini_chegara_fn(s):
             tab = soz_top(sozlar, satr, t.get("satr"), str(t.get("boshi", ""))) if t else None
             b = belgi_mos(belgilar, sozlar, tab) if tab is not None else None
             kuchli = asosiy_belgi(sozlar, satr, belgilar, 3)
-            if b is None and not (tab is not None and salommi(sozlar, tab) and not kuchli):
+            if b is None and not (tab is not None and tab >= 4 and salommi(sozlar, tab) and not kuchli):
                 # aytilgan belgi yo'q yoki AI boshqa joyni ko'rsatyapti — matn mazmuni bo'yicha alohida aniqlaymiz
                 holat(28, "Tabrik boshlangan joy aniqlanmoqda")
                 o = min(dur, max(75.0, (sozlar[tab][1] if tab is not None else 0) + 40, (sozlar[kuchli[1]][1] if kuchli else 0) + 40), 420.0)
@@ -1965,6 +1994,13 @@ def gemini_chegara_fn(s):
         else:
             tab = qoida_tabrik(sozlar, satr, belgilar)
             sherlar = [qoida_sher(sozlar, satr, tab or 0)]
+        if tab is None or sozlar[tab][1] - sozlar[0][1] < 2.5:
+            # AI «tanishuv yo'q» dedi yoki topolmadi: 2-musiqa baribir qo'yiladi — salom-alikdan keyingi birinchi tabrik gapidan
+            i = next((i for i in sorted(x for x in sherlar if x) if sozlar[i][1] - sozlar[0][1] >= 8), None)
+            yangi = mazmun_tabrik(sozlar, satr, i)
+            if yangi is not None and not (i and sozlar[i][1] - sozlar[yangi][1] < 4):
+                tab = yangi
+                izlar.append("aytilgan belgi yo'q: tabrik salom-alik va tanishuv gaplari tugagan joydan olindi")
         gaplar = [sozlar[r[0]][1] for k, r in enumerate(satr) if k and sozlar[r[0]][1] - sozlar[satr[k - 1][-1]][2] >= 0.25]
         ovoz_boshi = await asyncio.to_thread(M.gap_boshlari, pcm)
 
