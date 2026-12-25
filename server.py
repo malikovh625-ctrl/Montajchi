@@ -157,12 +157,15 @@ def fayl_nomi(nom, zaxira="montaj"):
 
 
 # ---------- 📦 Katta fayllar: Telethon (MTProto) orqali 2000 MB gacha ----------
-_MT = {"c": None, "qulf": None, "xato": False}
+_MT = {"c": None, "qulf": None, "xato": False, "sabab": "", "aytildi": False}
 
 
 async def mt_mijoz():
     """Bot nomidan MTProto ulanishi (bir marta ochiladi). TG_API_ID/HASH bo'lmasa yoki telethon yo'q bo'lsa — None."""
-    if not (TG_API_ID and TG_API_HASH) or _MT["xato"]:
+    if not (TG_API_ID and TG_API_HASH):
+        _MT["sabab"] = "TG_API_ID va TG_API_HASH qo'yilmagan"
+        return None
+    if _MT["xato"]:
         return None
     if _MT["qulf"] is None:
         _MT["qulf"] = asyncio.Lock()
@@ -175,22 +178,24 @@ async def mt_mijoz():
             from telethon.sessions import StringSession
             c = TelegramClient(StringSession(), int(TG_API_ID), TG_API_HASH)
             await c.start(bot_token=TOKEN)
-            _MT["c"] = c
+            _MT.update(c=c, sabab="")
             log.info("MTProto ulandi: katta fayllar to'liq sifatda yuboriladi")
             return c
         except ImportError:
             log.warning("telethon o'rnatilmagan — katta fayllar havola bilan yuboriladi")
-            _MT["xato"] = True
-        except Exception:
+            _MT.update(xato=True, sabab="telethon o'rnatilmagan (requirements.txt ni yuklang)")
+        except Exception as e:
+            _MT["sabab"] = f"kalitlar qabul qilinmadi: {type(e).__name__}"
             log.exception("MTProto ulanmadi")
         return None
 
 
-async def mt_yubor(user_id, path, turi, caption, nom, bz=None):
+async def mt_yubor(user_id, path, turi, caption, nom, bz=None, holat=None):
     """50 MB dan katta faylni to'liq sifatda yuboradi. Muvaffaqiyatli bo'lsa True."""
     c = await mt_mijoz()
     if not c:
         return False
+    kadr = path + ".jpg"
     try:
         from telethon import types
         ma = await M.malumot(path)
@@ -199,6 +204,9 @@ async def mt_yubor(user_id, path, turi, caption, nom, bz=None):
         attr = [types.DocumentAttributeFilename(fayl_nomi(nom) + ext)]
         thumb = (bz or {}).get("thumb")
         if turi == "video":
+            await M.ishga(["-ss", f"{min(3, dur / 2):.1f}", "-i", path, "-frames:v", "1", "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
+                           "-q:v", "4", kadr], timeout=60)      # chatda ko'rinadigan rasm
+            thumb = thumb or kadr
             attr.append(types.DocumentAttributeVideo(duration=dur, w=ma.get("w") or 720, h=ma.get("h") or 1280,
                                                      supports_streaming=True))
         else:
@@ -206,11 +214,36 @@ async def mt_yubor(user_id, path, turi, caption, nom, bz=None):
                                                      performer=((bz or {}).get("ijrochi") or "Montajchi")[:60]))
         await c.send_file(types.InputPeerUser(int(user_id), 0), path, caption=caption[:1024], attributes=attr,
                           supports_streaming=(turi == "video"), thumb=thumb if thumb and os.path.exists(thumb) else None,
-                          force_document=False)
+                          force_document=False, part_size_kb=512,
+                          progress_callback=(lambda b, j: holat(b / max(1, j))) if holat else None)
+        _MT["sabab"] = ""
         return True
-    except Exception:
+    except Exception as e:
+        _MT["sabab"] = f"yuborishda xato: {type(e).__name__}"
         log.exception("MTProto orqali yuborilmadi")
         return False
+    finally:
+        if os.path.exists(kadr):
+            os.remove(kadr)
+
+
+HAVOLA_RE = re.compile(r"/yukla/([0-9a-f]{24}\.(?:mp4|mp3|m4a))")
+
+
+async def havoladan_yubor(s, uid, fayl):
+    """Foydalanuvchi to'liq sifat havolasini botga yubordi — o'sha faylni videoning o'zi qilib yuboramiz."""
+    yol = os.path.join(KATTA_PAPKA, fayl)
+    if not os.path.exists(yol):
+        return await tg(s, "sendMessage", chat_id=uid, text="Bu havola eskirgan: fayl serverdan o'chgan. Videoni qayta tayyorlang.")
+    m = await tg(s, "sendMessage", chat_id=uid, text=f"⏳ Video yuborilmoqda ({os.path.getsize(yol) / 1048576:.0f} MB)…")
+    turi = "video" if fayl.endswith(".mp4") else "audio"
+    ok = await mt_yubor(uid, yol, turi, TAYYOR_MATN.replace("Tabrik montaji", "Video") if turi == "video" else TAYYOR_MATN, "Montajchi")
+    mid = (m.get("result") or {}).get("message_id")
+    if ok and mid:
+        await tg(s, "deleteMessage", chat_id=uid, message_id=mid)
+    elif not ok:
+        await tg(s, "sendMessage", chat_id=uid, text="Hozircha bu hajmdagi faylni chatga yuborib bo'lmadi. Havola orqali yuklab oling."
+                 + (f"\n\nSababi: {_MT['sabab']}" if admin(uid) else ""))
 
 
 def izoh_bol(matn, chek=1024):
@@ -388,6 +421,8 @@ async def webhook(request):
     elif chat and shaxsiy and matn.split("@")[0].lower() in ("/id", "/myid"):
         await tg(request.app["s"], "sendMessage", chat_id=chat, parse_mode="HTML",
                  text=f"🆔 Sizning Telegram ID: <code>{uid}</code>" + ("\n👑 Siz bot egasisiz." if admin(uid) else ""))
+    elif chat and shaxsiy and HAVOLA_RE.search(matn):
+        asyncio.get_running_loop().create_task(havoladan_yubor(request.app["s"], chat, HAVOLA_RE.search(matn)[1]))
     elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() == "/tafsilot":
         t = TAFSILOT.get(uid) or "Bot yangilangandan beri montaj qilmagansiz. Avval bitta montaj qiling, keyin /tafsilot deb yozing."
         for i in range(0, min(len(t), 12000), 4000):
@@ -760,11 +795,16 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None, yolak="audio"):
                 rec.update(katta=katta, katta_mb=round(hajm, 1), katta_nom=os.path.splitext(os.path.basename(out))[0])
                 # 1) Imkon bo'lsa — to'liq sifatda, siqmasdan (MTProto, 2000 MB gacha)
                 rec["bosqich"] = "Katta fayl Telegram'ga yuklanmoqda"
-                if await mt_yubor(user_id, os.path.join(KATTA_PAPKA, katta), turi, caption, rec["katta_nom"], bz):
+                if await mt_yubor(user_id, os.path.join(KATTA_PAPKA, katta), turi, caption, rec["katta_nom"], bz,
+                                  lambda u: rec.update(foiz=int(90 + 9 * u), bosqich=f"Telegram'ga yuklanmoqda: {int(100 * u)}%")):
                     await qoldiq_yubor(s, user_id, qoldiq)
                     rec.update(holat="tayyor", f="", turi=turi, izoh=toliq, foiz=100)
                     return
                 # 2) Bo'lmasa — havola + 50 MB lik nusxa
+                if ADMIN_IDS and not _MT["aytildi"]:
+                    _MT["aytildi"] = True
+                    await tg(s, "sendMessage", chat_id=min(ADMIN_IDS), text="⚠️ 50 MB dan katta fayl chatga to'liq sifatda yuborilmadi, havola berildi.\n"
+                             f"Sababi: {_MT['sabab'] or 'nomaʼlum'}\n\nHolatni /baza buyrug'i bilan tekshirasiz.")
                 ilova = f"\n\n📥 To'liq sifat ({hajm:.0f} MB): {havola}\n(havola {KATTA_KUN} kun ishlaydi)"
                 caption, qoldiq = izoh_bol(toliq, 1024 - len(ilova) - 4)
                 caption += ilova
@@ -2954,7 +2994,8 @@ async def baza_holati():
         joy += "\n⏳ Oxirgi o'zgarish hozir saqlanmoqda" if ZAX["son"] != B.OZGARISH else ""
     else:
         joy = f"❌ Saqlanmayapti: {ZAX['xato'] or 'nomaʼlum sabab'}"
-    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta (AI tinglab chiqqani: {eshitdi} ta)\n🎼 Fon musiqalar: {fon} ta\n\nSaqlanish joyi: {joy}"
+    katta = "✅ chatga to'liq sifatda yuboriladi" if await mt_mijoz() else f"❌ faqat havola beriladi ({_MT['sabab'] or 'nomaʼlum'})"
+    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta (AI tinglab chiqqani: {eshitdi} ta)\n🎼 Fon musiqalar: {fon} ta\n\nSaqlanish joyi: {joy}\n\n📦 50 MB dan katta fayllar: {katta}"
             + (f"\n\n⚠️ DATABASE_URL ulanmadi: {B.DB_XATO}" if B.DB_XATO else ""))
 
 
