@@ -1628,8 +1628,33 @@ def stat_kun(orqaga=0):
     return time.strftime("%Y-%m-%d", time.gmtime(time.time() + 5 * 3600 - orqaga * 86400))
 
 
+JAMI = {}               # uid -> {"a": audio, "v": video, "av": audio+video}: har bir odamning butun davrdagi montajlari (profilida ko'rinadi)
+
+
+def shaxsiy_stat(uid, eski=None):
+    """Foydalanuvchining o'z hisobi. eski — ilovada saqlangan oldingi tarix: birinchi marta shundan boshlab sanaymiz."""
+    j = JAMI.setdefault(str(uid), {"a": 0, "v": 0, "av": 0})
+    yangi = False
+    if isinstance(eski, dict) and not j.get("s"):
+        for t in ("a", "v"):
+            try:
+                j[t] = max(j[t], min(15, max(0, int(eski.get(t) or 0))))
+            except (TypeError, ValueError):
+                pass
+        j["s"] = yangi = True
+    bor, hisobda = j["a"] + j["v"] + j["av"], sum(k["u"].get(str(uid), 0) for k in STAT.values())
+    if yangi:                                          # turi yozilmagan eski montajlar ham jamiga kirsin
+        j["x"] = max(0, hisobda - bor)
+    oy = stat_kun()[:7]
+    return {"a": j["a"], "v": j["v"], "av": j["av"], "jami": max(bor + j.get("x", 0), hisobda),
+            "bugun": (STAT.get(stat_kun()) or {}).get("u", {}).get(str(uid), 0),
+            "oy": sum(k["u"].get(str(uid), 0) for d, k in STAT.items() if d[:7] == oy)}, yangi
+
+
 def stat_qosh(uid, tur):
     """Tayyor bo'lgan har bir montaj hisobga olinadi (bot egasiniki ham)."""
+    j = JAMI.setdefault(str(uid), {"a": 0, "v": 0, "av": 0})
+    j[tur] += 1
     k = STAT.setdefault(stat_kun(), {"a": 0, "v": 0, "av": 0, "u": {}})
     k[tur] += 1
     k["u"][str(uid)] = k["u"].get(str(uid), 0) + 1
@@ -1656,7 +1681,7 @@ def stat_matn():
 async def sarf_saqla():
     """Bugungi sarf yangilanishdan keyin ham esda qolsin."""
     try:
-        await B.profil_qoy(0, {"sarf": {"kun": SARF["kun"], "s": dict(SARF["s"]), "n": SARF["n"], "limit": dict(LIMIT)}, "stat": json.loads(json.dumps(STAT))})
+        await B.profil_qoy(0, {"sarf": {"kun": SARF["kun"], "s": dict(SARF["s"]), "n": SARF["n"], "limit": dict(LIMIT)}, "stat": json.loads(json.dumps(STAT)), "jami": json.loads(json.dumps(JAMI))})
     except Exception:
         log.exception("AI sarfi")
 
@@ -1664,6 +1689,12 @@ async def sarf_saqla():
 async def sarf_tikla():
     p = await B.profil_ol(0)
     x = p.get("sarf") or {}
+    for u, k in (p.get("jami") or {}).items():
+        y = JAMI.setdefault(u, {"a": 0, "v": 0, "av": 0})
+        for t in ("a", "v", "av"):
+            y[t] += int(k.get(t) or 0)
+        if k.get("s"):
+            y["s"], y["x"] = True, int(k.get("x") or 0)
     for d, k in (p.get("stat") or {}).items():
         y = STAT.setdefault(d, {"a": 0, "v": 0, "av": 0, "u": {}})
         for t in ("a", "v", "av"):
@@ -3408,7 +3439,10 @@ async def api_olmos(request):
     if not user:
         return web.json_response({"ok": False})
     tl = await B.tolovlar(user["id"], 5)
-    return web.json_response({"ok": True, "balans": await B.balans(user["id"]), "admin": admin(user["id"]),
+    stat, yangi = shaxsiy_stat(user["id"], d.get("eski"))
+    if yangi:
+        await sarf_saqla()
+    return web.json_response({"ok": True, "stat": stat, "balans": await B.balans(user["id"]), "admin": admin(user["id"]),
                               "bepul": await B.bepul(user["id"]),
                               "narx": NARX, "paketlar": paketlar_json(), "karta": karta_chiroyli(), "egasi": KARTA_EGASI,
                               "tolovlar": [{"id": t["id"], "olmos": t["olmos"], "narx": t.get("narx"), "holat": t["holat"]} for t in tl]})

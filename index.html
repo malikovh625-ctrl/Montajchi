@@ -104,6 +104,8 @@
   .stat div{background:rgba(14,18,44,.55);border:1.5px solid var(--chiziq);border-radius:18px;padding:14px 6px;text-align:center}
   .stat b{display:block;font-size:26px;background:linear-gradient(110deg,#7fd8ff,#d7a4ff);-webkit-background-clip:text;background-clip:text;color:transparent}
   .stat span{font-size:12px;color:var(--xira)}
+  .stat .stat-j{grid-column:1/-1}.stat .stat-j b{font-size:40px;line-height:1.15}.stat .stat-j span{font-size:14px}
+  .stat small{display:block;margin-top:5px;font-size:12.5px;color:#ffe2ae}.stat small:empty{display:none}
   .tarix div{display:flex;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.07);font-size:15px}
   .tarix div:last-child{border:none}
   .tarix small{color:var(--xira);white-space:nowrap}
@@ -812,9 +814,10 @@
   <div class="p-ism" id="p-ism">Mehmon</div>
   <div class="p-user" id="p-user"></div>
   <div class="stat">
-    <div><b id="s-jami">0</b><span>Jami montaj</span></div>
-    <div><b id="s-video">0</b><span>Video</span></div>
-    <div><b id="s-audio">0</b><span>Audio</span></div>
+    <div class="stat-j"><b id="s-jami">0</b><span>Siz qilgan jami montaj</span><small id="s-davr"></small></div>
+    <div><b id="s-audio">0</b><span>🎙 Audio</span></div>
+    <div><b id="s-video">0</b><span>🎬 Video</span></div>
+    <div><b id="s-av">0</b><span>Audio + video</span></div>
   </div>
   <div class="olm-k">
     <div class="olm-b"><span class="olm-i">💎</span><div><b id="p-olmos">0</b><small>olmos hisobingizda</small></div></div>
@@ -1201,7 +1204,8 @@ function royxat() {
 // ---------- profil va tarix (Telegram CloudStorage) ----------
 const NOMI = { slaydshou: '🎬 Slaydshou', aiMontaj: '🤖 AI tabrik', qirqish: '✂️ Qirqish', mp3: '🎵 MP3', musiqa: '🎶 Musiqa', format: '📐 Format', audio: '🎚️ Audio ulash' };
 const VIDEO_AMAL = ['musiqa', 'format'];
-let tarix = [];
+let tarix = [], tarixTayyor = false;
+setTimeout(() => { tarixTayyor = true; }, 5000);
 function saqla() {
   const s = JSON.stringify(tarix.slice(0, 15));
   try { localStorage.setItem('mj_tarix', s); } catch (e) {}
@@ -1212,9 +1216,22 @@ function yukla() {
   try {
     tg && tg.CloudStorage && tg.CloudStorage.getItem('tarix', (err, v) => {
       if (!err && v) { try { const t = JSON.parse(v); if (t.length >= tarix.length) tarix = t; } catch (e) {} }
+      if (!err) tarixTayyor = true;
       if (joriy === 'profil') profilChiz();
     });
   } catch (e) {}
+}
+// shu odamning o'z montajlari soni: serverda sanaladi (bot chatidan qilinganlari ham), javob kelguncha oxirgi ma'lum son turadi
+function eskiHisob() {
+  const m = tarix.filter(t => ['aiMontaj', 'slaydshou'].includes(t.a)), v = m.filter(t => t.a === 'slaydshou').length;
+  return { a: m.length - v, v };
+}
+function statChiz() {
+  let s = OLM.stat;
+  try { if (s) localStorage.setItem('mj_stat' + ((tg && tg.initDataUnsafe && tg.initDataUnsafe.user || {}).id || ''), JSON.stringify(s)); else s = JSON.parse(localStorage.getItem('mj_stat' + ((tg && tg.initDataUnsafe && tg.initDataUnsafe.user || {}).id || '')) || 'null'); } catch (e) {}
+  if (!s) { const e = eskiHisob(); s = { a: e.a, v: e.v, av: 0, jami: e.a + e.v }; }
+  $('#s-jami').textContent = s.jami; $('#s-audio').textContent = s.a; $('#s-video').textContent = s.v; $('#s-av').textContent = s.av;
+  $('#s-davr').textContent = s.oy ? `Bugun: ${s.bugun} ta · Shu oyda: ${s.oy} ta` : '';
 }
 function profilChiz() {
   const u = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
@@ -1225,8 +1242,7 @@ function profilChiz() {
     av.textContent = (u.first_name || '?')[0].toUpperCase();
     if (u.photo_url) { av.style.backgroundImage = `url("${u.photo_url}")`; av.textContent = ''; }
   } else { $('#p-user').textContent = 'Telegram orqali oching'; }
-  const video = tarix.filter(t => VIDEO_AMAL.includes(t.a) || t.t === 'video').length;
-  $('#s-jami').textContent = tarix.length; $('#s-video').textContent = video; $('#s-audio').textContent = tarix.length - video;
+  statChiz();
   const el = $('#p-tarix');
   const oxirgi = tayyorlar.filter(x => x.h === 'tayyor' && (x.f || x.katta)).slice(0, 3);
   if (!oxirgi.length) { el.innerHTML = '<p class="izoh">Hali tayyor montaj yo\'q</p>'; return; }
@@ -2151,8 +2167,8 @@ let OLM = { balans: null, admin: false, bepul: null, narx: { audio: 2, video: 3 
 let tlPaket = null, tlFayl = null, tlKuzat = null;
 function olmosYukla() {
   if (!tg || !tg.initData) return Promise.resolve();
-  return fetch('/api/olmos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: tg.initData }) })
-    .then(r => r.json()).then(d => { if (d.ok) { Object.assign(OLM, d); olmosChiz(); } }).catch(() => {});
+  return fetch('/api/olmos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: tg.initData, eski: tarixTayyor ? eskiHisob() : null }) })
+    .then(r => r.json()).then(d => { if (d.ok) { Object.assign(OLM, d); olmosChiz(); statChiz(); } }).catch(() => {});
 }
 function olmosChiz() {
   const b = OLM.balans == null ? '…' : OLM.balans;
