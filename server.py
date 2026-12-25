@@ -508,6 +508,8 @@ async def webhook(request):
         t = TAFSILOT.get(uid) or "Bot yangilangandan beri montaj qilmagansiz. Avval bitta montaj qiling, keyin /tafsilot deb yozing."
         for i in range(0, min(len(t), 12000), 4000):
             await tg(request.app["s"], "sendMessage", chat_id=chat, text=t[i:i + 4000])
+    elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() in ("/limit", "/limitlar"):
+        await tg(request.app["s"], "sendMessage", chat_id=chat, text=limit_matn(), disable_web_page_preview=True)
     elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() in ("/baza", "/zaxira"):
         await tg(request.app["s"], "sendMessage", chat_id=chat, text=await baza_holati())
     elif chat and shaxsiy and (matn.startswith(("/video", "/rasm")) or matn == "🎞 Video montaj"):
@@ -1483,15 +1485,91 @@ DAM = {}                # model -> qachongacha so'ralmaydi (kunlik limiti tugaga
 ZAXIRA_MODEL = {"vaqt": 0.0, "l": []}
 
 
-SARF = {"kun": "", "s": {}}      # bugun (Tinch okeani vaqti — limit shu bo'yicha yangilanadi) har bir modelga nechta so'rov ketdi
+SARF = {"kun": "", "s": {}, "n": 0}      # bugun (Tinch okeani vaqti — limit shu bo'yicha yangilanadi) har bir modelga nechta so'rov ketdi
 
 
 def ai_sarf():
     kun = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 8 * 3600))
     if SARF["kun"] != kun:
-        SARF.update(kun=kun, s={})
+        SARF.update(kun=kun, s={}, n=0)
         DAM.clear()
     return SARF["s"]
+
+
+LIMIT = {}              # model -> kunlik limit: Google rad javobida aytgan aniq son (bo'lmasa — taxminiy)
+
+
+def limit_organ(model, d):
+    """Kunlik limit tugaganda Google limitning aniq sonini ham aytadi — eslab qolamiz."""
+    for x in ((d or {}).get("error") or {}).get("details") or []:
+        for v in (x.get("violations") or []) if isinstance(x, dict) else []:
+            if "perday" in str(v.get("quotaId", "")).lower() and str(v.get("quotaValue", "")).isdigit():
+                LIMIT[model] = int(v["quotaValue"])
+
+
+def qoldiq(m, asl):
+    """Modelda bugun qolgan so'rovlar (taxminan)."""
+    return 0 if DAM.get(m, 0) > time.time() else max(0, LIMIT.get(m, asl) - ai_sarf().get(m, 0))
+
+
+def limit_hisob():
+    """-> (kuchli model bilan yana nechta tabrik, undan keyin yengil model bilan yana nechta)."""
+    s, q = ai_sarf(), {m: qoldiq(m, 20) for m in KUCHLI}
+    kuchli, jami = sum(q.values()), sum(s.get(m, 0) for m in KUCHLI)
+    yengil = qoldiq(YENGIL[0], 500)
+    nutq = qoldiq(NUTQ_MODEL, 10 ** 6) if NUTQ_MODEL in LIMIT or DAM.get(NUTQ_MODEL, 0) > time.time() else 10 ** 6
+    n = m = 0
+    while kuchli >= 1 and yengil >= 1 and n < 1000:
+        a = min(kuchli, 3 if jami < 16 else 1)             # kun boshida aniqlashtirishlar ham kuchli modelda
+        kuchli -= a; jami += a
+        yengil -= (1 if a == 3 else 4) + (0 if nutq >= 2 else 3); nutq -= 2
+        n += 1
+    while yengil >= 6 and m < 1000:
+        yengil -= 5 + (0 if nutq >= 2 else 3); nutq -= 2; m += 1
+    return n, m
+
+
+def limit_matn():
+    if not GEMINI_KEY:
+        return "🤖 GEMINI_API_KEY qo'yilmagan — AI ishlamayapti."
+    s, (n, m) = ai_sarf(), limit_hisob()
+    t = time.time() - 8 * 3600
+    qoldi = int(86400 - t % 86400)
+    q = []
+    for x in KUCHLI + YENGIL[:1] + [NUTQ_MODEL]:
+        asl = 20 if x in KUCHLI else 500 if x in YENGIL else None
+        nomi = x.replace("gemini-", "")
+        if x in LIMIT or asl:
+            holat = "ishlamayapti yoki limiti tugagan" if DAM.get(x, 0) > time.time() else f"yana {qoldiq(x, asl or 0)} ta"
+            q.append(f"• {nomi}: {s.get(x, 0)} / {'' if x in LIMIT else '~'}{LIMIT.get(x, asl)} — {holat}")
+        else:
+            q.append(f"• {nomi}: {s.get(x, 0)} ta" + (" — limiti tugagan" if DAM.get(x, 0) > time.time() else " (limiti hali noma'lum)"))
+    if PULLIK:
+        bosh = "💳 Pullik reja: qolgan pulni aistudio.google.com → Spend sahifasida ko'rasiz."
+    else:
+        bosh = f"🤖 Bugun yana taxminan {n + m} ta tabrikka yetadi" + (f"\n({n} tasi kuchli AI bilan, {m} tasi yengil AI bilan)" if m else "")
+        if n + m == 0:
+            bosh = "🤖 Bugungi AI limiti tugagan. Montajlar ishlaydi, lekin musiqalar pauzalar bo'yicha qo'yiladi."
+    return (f"{bosh}\n\n✅ Bugun tahlil qilingan tabriklar: {SARF['n']} ta\n⏰ Limit {qoldi // 3600} soat {qoldi % 3600 // 60} daqiqadan keyin yangilanadi (13:00)"
+            f"\n\nAI so'rovlari (ishlatildi / kunlik limit):\n" + "\n".join(q) + "\n\n«~» — taxminiy limit. Aniq son: aistudio.google.com/rate-limit")
+
+
+async def sarf_saqla():
+    """Bugungi sarf yangilanishdan keyin ham esda qolsin."""
+    try:
+        await B.profil_qoy(0, {"sarf": {"kun": SARF["kun"], "s": dict(SARF["s"]), "n": SARF["n"], "limit": dict(LIMIT)}})
+    except Exception:
+        log.exception("AI sarfi")
+
+
+async def sarf_tikla():
+    x = (await B.profil_ol(0)).get("sarf") or {}
+    LIMIT.update({k: int(v) for k, v in (x.get("limit") or {}).items()})
+    s = ai_sarf()
+    if x.get("kun") == SARF["kun"]:
+        for k, v in (x.get("s") or {}).items():
+            s[k] = s.get(k, 0) + int(v)
+        SARF["n"] += int(x.get("n") or 0)
 
 
 def yengil_navbat():
@@ -1560,6 +1638,8 @@ async def gemini_post(s, model, body, timeout):
             log.warning("Gemini %s javob bermadi: %s", model, str(d)[:300])
             xm = str(((d or {}).get("error") or {}).get("message") or d)[:200] if isinstance(d, dict) else str(d)[:200]
             ai_xato(model, f"{kod}: {xm}")
+            if kod == 429:
+                limit_organ(model, d)
             if kod == 429 and re.search(r"per ?day|perday|daily|limit: 0", str(d), re.I):
                 DAM[model] = time.time() + 1800          # kunlik limit: kutib o'tirmay, darrov boshqa modelga o'tamiz
                 return None
@@ -2740,6 +2820,10 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=()):
         out, info = await M.ai_tabrik(ovoz, paths, qoshiq_fn, papka, gemini_chegara_fn(s), jarayon=jarayon,
                                       sozlama={"fon": sozlama.get("fon"), "qoshiq_max": int(sozlama.get("qoshiq_max") or 240),
                                                "tozala": bool(sozlama.get("tozala"))}, boshlangich=bosh_yol)
+        if info["usul"] == "ai" and info.get("model"):
+            ai_sarf()
+            SARF["n"] += 1
+        await sarf_saqla()
         if ish in ISHLAR:
             ISHLAR[ish]["dur"] = M.vaqt_yoz((await M.malumot(out))["dur"])
         q_path, q_nom = info["qoshiq"], info.get("q_nom")
@@ -3679,6 +3763,10 @@ async def boshlash(app):
         await asyncio.wait_for(zaxira_tikla(app["s"]), 60)
     except Exception:
         log.exception("Zaxiradan tiklash")
+    try:
+        await sarf_tikla()
+    except Exception:
+        log.exception("AI sarfini tiklash")
     app["tavsif"] = asyncio.get_running_loop().create_task(tavsif_aylanma(app["s"]))
     app["zaxira"] = asyncio.get_running_loop().create_task(zaxira_aylanma(app["s"]))
     app["tozala"] = asyncio.get_running_loop().create_task(katta_tozala(app))
