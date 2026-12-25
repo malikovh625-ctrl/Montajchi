@@ -1089,7 +1089,7 @@ const MAX = 50 * 1024 * 1024;
 const fayllar = {};
 let audiolar = [];
 const ota = { slaydshou: 'videoMenyu', tayyorlar: 'audioMenyu', musiqalarim: 'profil', musRoyxat: 'musiqalarim', aiMontaj: 'audioMenyu', tahrir: 'aiMontaj', sozlamalar: 'audioMenyu', audioMenyu: 'bosh', videoMenyu: 'bosh', profil: 'bosh', olmos: 'profil', tolov: 'olmos', sherlar: 'bosh', sherRoyxat: 'sherlar', sherAudio: 'sherRoyxat', sherTanlash: 'aiMontaj', audio: 'audioMenyu', musiqa: 'videoMenyu', format: 'videoMenyu', qirqish: 'videoMenyu', mp3: 'videoMenyu' };
-let joriy = 'bosh';
+let joriy = 'bosh', musYuk = false;      // musYuk — musiqa yuklanyapti
 
 function ochish(id) {
   if (typeof pleer !== 'undefined' && !pleer.paused) pleer.pause();
@@ -1098,6 +1098,7 @@ function ochish(id) {
   if (id === 'slaydshou' && typeof botRasmlariniOl === 'function') botRasmlariniOl();
   if (id === 'sherlar' && typeof shToifaChiz === 'function') shToifaChiz();
   if (['profil', 'olmos', 'aiMontaj', 'slaydshou'].includes(id) && typeof olmosYukla === 'function') olmosYukla();
+  if ((id === 'musiqalarim' || id === 'aiMontaj') && typeof umumiyYukla === 'function' && !musYuk && Date.now() - umumiyVaqt > 3000) umumiyYukla();
   if (id === 'olmos') { const kut = (OLM.tolovlar || []).find(t => t.holat === 'kutilmoqda'); $('#o-kut').onclick = kut ? () => { ochish('tolov'); tolovKutish(kut.id); $('#t-paket').innerHTML = `<span class="olm-p-i">💎</span><div><b>${kut.olmos} olmos</b><small>To'lov #${kut.id}</small></div>`; } : null; }
   joriy = id; window.scrollTo(0, 0);
   if (id === 'profil') profilChiz();
@@ -1287,12 +1288,16 @@ function kutubxonaYukla() {
 }
 // 🌐 Botning umumiy musiqalari (bot egasi yuklagan — hamma uchun)
 let umumiy = { admin: false, admin_bor: false, fonlar: [], qoshiqlar: [] }, umumiyTayyor = false;
-const umumiyP = new Promise(ok => {
-  if (!tg || !tg.initData) { umumiyTayyor = true; return ok(); }
-  fetch('/api/umumiy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: tg.initData }) })
-    .then(r => r.json()).then(d => { if (d.ok) umumiy = d; })
-    .catch(() => {}).finally(() => { umumiyTayyor = true; musSon(); if (musEkranmi()) musChiz(); if (joriy === 'sherlar') shToifaChiz(); if (joriy === 'sherRoyxat') shChiz(); if (joriy === 'aiMontaj') aiChiz(); ok(); });
-});
+let umumiyVaqt = 0;
+function umumiyYukla(urinish = 0) {     // sahifa har ochilganda yangilanadi: chatga yuborilgan qo'shiqlar ham darhol ko'rinadi
+  if (!tg || !tg.initData) { umumiyTayyor = true; return Promise.resolve(); }
+  umumiyVaqt = Date.now();
+  return fetch('/api/umumiy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initData: tg.initData }) })
+    .then(r => r.json()).then(d => { if (!d.ok) throw 0; umumiy = d; })
+    .catch(() => urinish < 2 ? new Promise(r => setTimeout(r, 2000)).then(() => umumiyYukla(urinish + 1)) : 0)
+    .then(() => { umumiyTayyor = true; musSon(); if (musEkranmi()) musChiz(); if (joriy === 'sherlar') shToifaChiz(); if (joriy === 'sherRoyxat') shChiz(); if (joriy === 'aiMontaj') aiChiz(); });
+}
+const umumiyP = umumiyYukla();
 function umumiyOzgartir(tur, f, amal, qiymat) {
   return fetch('/api/umumiy/ozgartir', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ initData: tg.initData, tur, f, amal, qiymat }) }).then(r => r.json()).catch(() => ({ ok: false }));
@@ -1422,46 +1427,54 @@ function musChiz() {
   setTimeout(ijroBelgila);
 }
 $('#mus-input').onchange = () => {
-  const inp = $('#mus-input'), fl = [...inp.files]; inp.value = '';
+  const inp = $('#mus-input'), hammasi = [...inp.files]; inp.value = '';
   musOgoh('');
-  if (!fl.length) return;
-  const katta = fl.find(f => f.size > 20 * 1048576);
-  if (katta) return musOgoh(`«${katta.name}» ${hajmMB(katta)} — 20 MB dan katta.`);
+  if (!hammasi.length || musYuk) return;
+  const xatolar = hammasi.filter(f => f.size > 20 * 1048576).map(f => `«${f.name}» ${hajmMB(f)} — 20 MB dan katta`);
+  const fl = hammasi.filter(f => f.size <= 20 * 1048576);
+  if (!fl.length) return musOgoh('⚠️ ' + xatolar.join(', '));
   if (!tg || !tg.initData) return musOgoh("Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
-  const fd = new FormData(); fd.append('initData', tg.initData); fd.append('tur', musTab);
-  fl.slice(0, 20).forEach((f, i) => fd.append('fayl' + i, f, f.name));
-  musYoz('⏳ Yuklanmoqda… 0%'); const tab = musTab, ichida = joriy === 'musRoyxat', tf = musT;
-  const x = new XMLHttpRequest(); x.open('POST', '/api/musiqa');
-  x.upload.onprogress = e => { if (e.lengthComputable) musYoz('⏳ Yuklanmoqda… ' + Math.round(e.loaded / e.total * 100) + '%'); };
-  x.onload = () => {
-    let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
-    musYoz('');
-    if (d.ok) {
-      const xatolar = [];
-      const yangilar = [];
-      const botga = [];
-      musTab = tab;
+  const tab = musTab, ichida = joriy === 'musRoyxat', tf = musT, yangiHammasi = [], botgaHammasi = [];
+  let bitdi = 0; musYuk = true;
+  // 3 tadan yuboriladi: nechta tanlansa ham hammasi yuklanadi, bittasi xato bo'lsa qolganlari to'xtamaydi
+  const yubor = bolak => new Promise(ok => {
+    const fd = new FormData(); fd.append('initData', tg.initData); fd.append('tur', tab);
+    bolak.forEach((f, i) => fd.append('fayl' + i, f, f.name));
+    const x = new XMLHttpRequest(); x.open('POST', '/api/musiqa');
+    const yoz = u => musYoz(`⏳ Yuklanmoqda… ${Math.min(bitdi + Math.floor(u * bolak.length), fl.length)}/${fl.length}`); yoz(0);
+    x.upload.onprogress = e => { if (e.lengthComputable) yoz(e.loaded / e.total); };
+    const xato = m => { bolak.forEach(f => xatolar.push(`«${f.name}» ${m}`)); ok(); };
+    x.onerror = () => xato('yuklanmadi (internet uzildi)');
+    x.onload = () => {
+      let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
+      if (!d.ok) return xato(d.xato || 'yuklanmadi');
+      const eskiTab = musTab; musTab = tab;
       d.musiqalar.forEach(m => {
         if (!m.f) return xatolar.push(m.xato);
         if (m.umumiy) {     // bot egasi: botning doimiy bazasiga
-          const u = musTab === 'fon' ? { f: m.f, s: m.s, n: m.n, k: m.k || '', d: m.d || 0 } : { f: m.f, s: m.s, nom: m.n, ijrochi: '', toifa: 'boshqa', d: m.d || 0, n: m.n, t: 'boshqa' };
-          (musTab === 'fon' ? umumiy.fonlar : umumiy.qoshiqlar).unshift(u); botga.push(u);
-        } else yangilar.push(musQosh(m));
+          const u = tab === 'fon' ? { f: m.f, s: m.s, n: m.n, k: m.k || '', d: m.d || 0 } : { f: m.f, s: m.s, nom: m.n, ijrochi: '', toifa: 'boshqa', d: m.d || 0, n: m.n, t: 'boshqa' };
+          (tab === 'fon' ? umumiy.fonlar : umumiy.qoshiqlar).unshift(u); botgaHammasi.push(u);
+          if (ichida && tf) { if (tab === 'fon') { if (u.k !== tf) { u.k = tf; umumiyOzgartir('fon', u.f, 'kayfiyat', tf); } } else { u.toifa = tf; umumiyOzgartir('qoshiq', u.f, 'toifa', tf); } }
+        } else {
+          const y = musQosh(m); yangiHammasi.push(y);
+          if (ichida && tf) { if (tab === 'fon') y.m = tf; else { y.c = tf; serverToifa(y); } musYangila(y); }     // toifa ichidan yuklandi — shu toifaga tushadi
+        }
       });
-      if (ichida && tf) {        // toifa ichidan yuklandi — shu toifaga tushadi
-        yangilar.forEach(y => { if (tab === 'fon') y.m = tf; else { y.c = tf; serverToifa(y); } musYangila(y); });
-        botga.forEach(y => { if (tab === 'fon') { if (y.k !== tf) { y.k = tf; umumiyOzgartir('fon', y.f, 'kayfiyat', tf); } } else { y.toifa = tf; umumiyOzgartir('qoshiq', y.f, 'toifa', tf); } });
-      } else if (tab === 'qoshiq') {
-        if (yangilar.length) setTimeout(() => toifagaAjrat(yangilar.slice()), 300);
-        if (botga.length) setTimeout(() => adminToifa(botga.slice()), 300);
-      }
-      if (xatolar.length) musOgoh('⚠️ ' + xatolar.join(', '));
-      tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
-    } else musOgoh('❌ ' + (d.xato || 'Server javob bermadi.'));
+      musTab = eskiTab; musChiz(); ok();
+    };
+    x.send(fd);
+  });
+  (async () => {
+    for (let i = 0; i < fl.length; i += 3) { await yubor(fl.slice(i, i + 3)); bitdi = Math.min(i + 3, fl.length); }
+    musYuk = false; musYoz('');
+    if (!(ichida && tf) && tab === 'qoshiq' && musEkranmi()) {
+      if (yangiHammasi.length) setTimeout(() => toifagaAjrat(yangiHammasi.slice()), 300);
+      if (botgaHammasi.length) setTimeout(() => adminToifa(botgaHammasi.slice()), 300);
+    }
+    if (xatolar.length) musOgoh('⚠️ ' + xatolar.join(', '));
+    else if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
     musChiz();
-  };
-  x.onerror = () => { musYoz(''); musOgoh('❌ Internet aloqasi uzildi.'); musChiz(); };
-  x.send(fd);
+  })();
 };
 kutubxonaYukla();
 function bazagaYubor() {   // oldin yuklangan qo'shiqlarni umumiy bazaga bir marta qo'shamiz

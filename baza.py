@@ -4,6 +4,7 @@ ular hamma foydalanuvchilar uchun. Foydalanuvchilar yuklaganlari esa faqat o'z p
 DATABASE_URL (Neon Postgres) bo'lsa — doimiy saqlanadi; bo'lmasa — vaqtinchalik JSON fayl
 (server qayta ishga tushganda yo'qolishi mumkin).
 """
+import asyncio
 import json
 import logging
 import os
@@ -11,7 +12,20 @@ import random
 import time
 
 log = logging.getLogger("montajchi.baza")
-DB_URL = os.environ.get("DATABASE_URL", "").strip()
+
+
+def _db_url(u):
+    """Neon'dan nusxa olingan manzilni tozalaydi: psql '...' o'rami, qo'shtirnoq va asyncpg tushunmaydigan channel_binding."""
+    import re
+    m = re.search(r"postgres(?:ql)?://[^\s'\"]+", u or "")
+    if not m:
+        return (u or "").strip()
+    u = re.sub(r"([?&])channel_binding=[^&]*&?", r"\1", m.group(0))
+    return u.rstrip("?&")
+
+
+DB_URL = _db_url(os.environ.get("DATABASE_URL", ""))
+DB_XATO = ""              # Postgres ulanmagan bo'lsa — sababi (bot egasiga ko'rsatiladi)
 JSON_FAYL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qoshiqlar.json")
 # «ona_ogil» — onaga, o'g'li tomonidan (kimga_kimdan)
 TOIFALAR = ["tugilgan", "ona_ogil", "ona_qiz", "dada_ogil", "dada_qiz", "ogil", "qiz", "aka_singil", "aka_uka", "opa_uka", "opa_singil",
@@ -31,11 +45,12 @@ def _admin_filtr(x):
 
 
 async def boshlash():
-    global _pool, _json
-    if DB_URL:
+    global _pool, _json, DB_XATO
+    for urinish in range(4 if DB_URL else 0):        # Neon uxlab qolgan bo'lsa bir necha soniyada uyg'onadi
         try:
             import asyncpg
-            _pool = await asyncpg.create_pool(DB_URL, min_size=1, max_size=4, command_timeout=20)
+            _pool = await asyncpg.create_pool(DB_URL, min_size=0, max_size=4, command_timeout=20, timeout=20,
+                                              statement_cache_size=0, max_inactive_connection_lifetime=60)
             async with _pool.acquire() as c:
                 await c.execute("""
                 CREATE TABLE IF NOT EXISTS mj_qoshiqlar(
@@ -55,11 +70,14 @@ async def boshlash():
                     id SERIAL PRIMARY KEY, file_id TEXT UNIQUE NOT NULL, nom TEXT NOT NULL DEFAULT '',
                     kayfiyat TEXT NOT NULL DEFAULT '', davom INT NOT NULL DEFAULT 0, yuklagan BIGINT,
                     vaqt TIMESTAMPTZ DEFAULT now());""")
+            DB_XATO = ""
             log.info("Qo'shiqlar bazasi: Postgres ✔")
             return "postgres"
-        except Exception:
-            log.exception("Postgres ulanmadi — vaqtinchalik faylga o'tamiz")
+        except Exception as e:
+            log.exception("Postgres ulanmadi (%d-urinish)", urinish + 1)
+            DB_XATO = f"{type(e).__name__}: {str(e)[:150]}"
             _pool = None
+            await asyncio.sleep(3)
     try:
         with open(JSON_FAYL) as f:
             _json = json.load(f)
@@ -74,7 +92,84 @@ async def boshlash():
     return "json"
 
 
+OZGARISH = 0              # har o'zgarishda oshadi — server.py shunga qarab Telegram'dagi zaxirani yangilaydi
+
+
+def _ozgardi():
+    global OZGARISH
+    OZGARISH += 1
+
+
+def postgresmi():
+    return _pool is not None
+
+
+async def zaxira_ol():
+    """Vaqtinchalik fayldagi butun baza (Postgres bo'lmaganda) — bitta lug'at."""
+    return {"v": 1, "vaqt": time.time(), "qoshiqlar": _json or [], "fonlar": _fon or [], "olmos": _ol_yukla(),
+            "sher": await sher_yashirin()}
+
+
+async def zaxira_tikla(d, qoshib=False):
+    """Zaxiradan tiklash. Baza bo'sh bo'lmasa tegilmaydi; qoshib=True — yetishmaganlari qo'shiladi. -> tiklandimi"""
+    global _json, _fon, _ol
+    ol = d.get("olmos") or {}
+    if _pool:
+        return await _pg_tikla(d, ol)
+    o = _ol_yukla()
+    if (_json or _fon or o["balans"] or o["tolovlar"] or o.get("bepul")) and not qoshib:
+        return False
+    for bor, yangi in ((_json, d.get("qoshiqlar") or []), (_fon, d.get("fonlar") or [])):
+        f = {x["f"] for x in bor}
+        bor[:0] = [x for x in yangi if x.get("f") and x["f"] not in f]
+    for k in ("balans", "bepul"):
+        o[k] = {**(ol.get(k) or {}), **(o.get(k) or {})}
+    idlar = {t["id"] for t in o["tolovlar"]}
+    o["tolovlar"] = [t for t in ol.get("tolovlar") or [] if t["id"] not in idlar] + o["tolovlar"]
+    if d.get("sher"):
+        await sher_yashir(d["sher"])
+    _json_yoz(); _fon_yoz(); _ol_yoz()
+    return True
+
+
+async def _pg_tikla(d, ol):
+    """Postgres endi ulangan va hali bo'm-bo'sh bo'lsa — zaxiradagi hamma narsa unga ko'chiriladi."""
+    from datetime import datetime, timezone
+
+    def v(x):
+        return datetime.fromtimestamp(x or time.time(), timezone.utc)
+    async with _pool.acquire() as c:
+        async with c.transaction():
+            if await c.fetchval("SELECT (SELECT count(*) FROM mj_qoshiqlar)+(SELECT count(*) FROM mj_fonlar)"
+                                "+(SELECT count(*) FROM mj_olmos)+(SELECT count(*) FROM mj_tolovlar)"):
+                return False
+            for x in d.get("qoshiqlar") or []:
+                await c.execute("INSERT INTO mj_qoshiqlar(file_id, nom, ijrochi, toifa, davom, yuklagan, vaqt) "
+                                "VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
+                                x["f"], x.get("n", ""), x.get("i", ""), _toifa(x.get("t")), int(x.get("d") or 0), x.get("u"), v(x.get("v")))
+            for x in d.get("fonlar") or []:
+                await c.execute("INSERT INTO mj_fonlar(file_id, nom, kayfiyat, davom, yuklagan, vaqt) "
+                                "VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
+                                x["f"], x.get("n", ""), x.get("k", ""), int(x.get("d") or 0), x.get("u"), v(x.get("v")))
+            bal, bep = ol.get("balans") or {}, ol.get("bepul") or {}
+            for u in set(bal) | set(bep):
+                b = bep.get(u) or BEPUL
+                await c.execute("INSERT INTO mj_olmos(uid, balans, bepul_a, bepul_v) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+                                int(u), int(bal.get(u, 0)), int(b["audio"]), int(b["video"]))
+            for t in ol.get("tolovlar") or []:
+                await c.execute("INSERT INTO mj_tolovlar(id, uid, paket, olmos, narx, holat, chek, xabarlar, vaqt) "
+                                "VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9) ON CONFLICT DO NOTHING",
+                                t["id"], t["uid"], t.get("paket"), t["olmos"], t.get("narx"), t["holat"], t.get("chek"),
+                                json.dumps(t.get("xabarlar") or {}), v(t.get("vaqt")))
+            if ol.get("tolovlar"):
+                await c.execute("SELECT setval(pg_get_serial_sequence('mj_tolovlar','id'), (SELECT max(id) FROM mj_tolovlar))")
+            for k in d.get("sher") or []:
+                await c.execute("INSERT INTO mj_sher_yashirin(kalit) VALUES($1) ON CONFLICT DO NOTHING", k)
+    return True
+
+
 def _json_yoz():
+    _ozgardi()
     try:
         with open(JSON_FAYL, "w") as f:
             json.dump(_json, f, ensure_ascii=False)
@@ -226,6 +321,7 @@ async def qoshiq_ochir(file_id):
 
 # ---------- Umumiy fon musiqalar (bot egasi yuklaydi, hamma ishlatadi) ----------
 def _fon_yoz():
+    _ozgardi()
     try:
         with open(FON_FAYL, "w") as f:
             json.dump(_fon, f, ensure_ascii=False)
@@ -306,6 +402,7 @@ async def sher_yashir(kalitlar, ochir=True):
     bor = bor | set(kalitlar) if ochir else bor - set(kalitlar)
     with open(SHER_FAYL, "w") as f:
         json.dump(sorted(bor), f, ensure_ascii=False)
+    _ozgardi()
 
 
 # ---------- 💎 Olmoslar: balans va to'lovlar ----------
@@ -325,6 +422,7 @@ def _ol_yukla():
 
 
 def _ol_yoz():
+    _ozgardi()
     try:
         with open(OLMOS_FAYL, "w") as f:
             json.dump(_ol, f, ensure_ascii=False)

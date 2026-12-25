@@ -134,11 +134,16 @@ RASM_MAX = 150
 
 # ---------------- Telegram ----------------
 async def tg(session, method, **params):
-    async with session.post(f"{API}/{method}", json=params) as r:
-        d = await r.json()
-        if not d.get("ok"):
-            log.warning("%s: %s", method, d)
-        return d
+    for urinish in range(3):
+        async with session.post(f"{API}/{method}", json=params) as r:
+            d = await r.json()
+        if d.get("ok"):
+            return d
+        log.warning("%s: %s", method, d)
+        kut = (d.get("parameters") or {}).get("retry_after")
+        if not kut or kut > 40 or urinish == 2:
+            return d
+        await asyncio.sleep(kut + 0.5)          # ko'p fayl birdan kelganda Telegram "sekinroq" deydi — kutib qayta yuboramiz
 
 
 def fayl_nomi(nom, zaxira="montaj"):
@@ -381,6 +386,8 @@ async def webhook(request):
     elif chat and shaxsiy and matn.split("@")[0].lower() in ("/id", "/myid"):
         await tg(request.app["s"], "sendMessage", chat_id=chat, parse_mode="HTML",
                  text=f"🆔 Sizning Telegram ID: <code>{uid}</code>" + ("\n👑 Siz bot egasisiz." if admin(uid) else ""))
+    elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() in ("/baza", "/zaxira"):
+        await tg(request.app["s"], "sendMessage", chat_id=chat, text=await baza_holati())
     elif chat and shaxsiy and (matn.startswith(("/video", "/rasm")) or matn == "🎞 Video montaj"):
         await rasm_boshla(request.app["s"], chat, uid)
     elif chat and shaxsiy and matn.split("@")[0].lower() in ("/yuborildi", "/yoborildi", "/tayyor", "/tugadi"):
@@ -415,6 +422,8 @@ async def webhook(request):
                      reply_markup={"inline_keyboard": []})
         elif dt.startswith(("tq:", "tr:")):
             await tolov_tugma(ss, cq)
+        elif dt.startswith(("qh:", "fh:", "th:")):
+            await toplam_tugma(ss, cq)
         else:
             await tugma_bosildi(request.app["s"], cq)
     return web.Response(text="ok")
@@ -500,6 +509,95 @@ TOIFA_TUGMALAR = [("Tug'ilgan kun", "tugilgan"),
                   ("Do'st", "dost"), ("Dugona", "dugona")]
 
 
+def qoshiq_nomi(obj):
+    nom, ijrochi = obj.get("title") or os.path.splitext(obj.get("file_name") or "Qo'shiq")[0], obj.get("performer") or ""
+    if not ijrochi:
+        for ajr in (" - ", " – ", " — "):
+            if ajr in nom:
+                ijrochi, nom = [y.strip() for y in nom.split(ajr, 1)]
+                break
+    return nom, ijrochi
+
+
+# ---------- Bot egasi birdan ko'p musiqa yuborsa: hammasiga BITTA xabar va bitta tugma ----------
+YIGIN = {}      # chat -> {"l": [msg], "t": task}
+TOPLAM = {}     # id -> [obj]
+
+
+async def yigin_tugadi(s, chat):
+    await asyncio.sleep(3)
+    l = YIGIN.pop(chat)["l"]
+    if len(l) == 1:
+        return await fayl_keldi(s, l[0], yigilgan=True)
+    objlar = [m.get("audio") or m.get("document") for m in sorted(l, key=lambda m: m["message_id"])]
+    katta = [o for o in objlar if (o.get("file_size") or 0) > TG_YUKLASH_MAX]
+    objlar = [o for o in objlar if o not in katta]
+    matn = ""
+    if katta:
+        matn = "\n\n⚠️ 20 MB dan katta, saqlab bo'lmaydi:\n" + "\n".join("• " + qoshiq_nomi(o)[0][:50] for o in katta[:10])
+    if not objlar:
+        return await tg(s, "sendMessage", chat_id=chat, text=matn.strip())
+    k = os.urandom(4).hex()
+    TOPLAM[k] = objlar
+    while len(TOPLAM) > 50:
+        TOPLAM.pop(next(iter(TOPLAM)))
+    royxat = "\n".join(f"{i + 1}. {qoshiq_nomi(o)[0][:50]}" for i, o in enumerate(objlar[:30]))
+    await tg(s, "sendMessage", chat_id=chat, reply_to_message_id=l[-1]["message_id"],
+             text=f"🎵 {len(objlar)} ta musiqa qabul qilindi:\n\n{royxat}" + ("\n…" if len(objlar) > 30 else "") + matn
+                  + "\n\nHammasini qayerga saqlaymiz? 👇",
+             reply_markup={"inline_keyboard": [[{"text": f"🎤 Hammasi qo'shiq ({len(objlar)})", "callback_data": "qh:" + k}],
+                                               [{"text": f"🎼 Hammasi fon musiqa ({len(objlar)})", "callback_data": "fh:" + k}]]})
+
+
+async def toplam_kayfiyat(s, objlar):
+    """Birdan saqlangan fon musiqalarning kayfiyati fonda, navbat bilan aniqlanadi."""
+    for o in objlar:
+        papka = tempfile.mkdtemp(prefix="fon_")
+        try:
+            await B.fon_kayfiyat(o["file_id"], await kayfiyat_aniqla(s, await tg_yukla(s, o["file_id"], papka, "fon")))
+        except Exception:
+            log.exception("Fon kayfiyati")
+        finally:
+            shutil.rmtree(papka, ignore_errors=True)
+
+
+async def toplam_tugma(s, cq):
+    amal, k, *q = cq["data"].split(":")
+    msg, uid, objlar = cq.get("message") or {}, cq["from"]["id"], TOPLAM.get(k)
+
+    async def javob(t):
+        await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text=t)
+    if not admin(uid):
+        return await javob("Umumiy bazaga faqat bot egasi qo'sha oladi.")
+    if not objlar:
+        return await javob("Bot yangilangan, ro'yxat eskirgan. Musiqalarni qayta yuboring.")
+    n, xato, klav = len(objlar), 0, []
+    for o in objlar:
+        nom, ijr = qoshiq_nomi(o)
+        try:
+            if amal == "fh":
+                await B.fon_qosh(o["file_id"], nom[:120], "", int(o.get("duration") or 0), uid)
+            else:
+                await B.qosh(o["file_id"], nom[:120], ijr[:120], q[0] if q else "boshqa", int(o.get("duration") or 0), uid)
+        except Exception:
+            log.exception("To'plam")
+            xato += 1
+    if amal == "fh":
+        matn = f"✅ {n - xato} ta fon musiqa saqlandi!\n\nKayfiyatini (kayfiyatli yoki ta'sirli) bot bir necha daqiqada o'zi aniqlaydi."
+        YIGIN["_"] = asyncio.get_running_loop().create_task(toplam_kayfiyat(s, list(objlar)))
+    elif amal == "qh":
+        matn = (f"✅ {n - xato} ta qo'shiq bazaga saqlandi!\n\nHammasi bitta toifaga tegishli bo'lsa, tanlang 👇\n"
+                "Har xil bo'lsa: Montajchi → Musiqalar → Qo'shiqlar → «Boshqa» bo'limida bittalab o'tkazing.")
+        klav = [[{"text": t, "callback_data": f"th:{k}:{i}"} for t, i in TOIFA_TUGMALAR[a:a + 2]] for a in range(0, len(TOIFA_TUGMALAR), 2)]
+    else:
+        matn = f"✅ {n - xato} ta qo'shiq saqlandi\nToifa: {dict((i, t) for t, i in TOIFA_TUGMALAR).get(q[0], q[0])}"
+    if xato:
+        matn += f"\n\n⚠️ {xato} tasi saqlanmadi, ularni qayta yuboring."
+    await tg(s, "editMessageText", chat_id=msg["chat"]["id"], message_id=msg["message_id"], text=matn,
+             reply_markup={"inline_keyboard": klav})
+    await javob("✅ Saqlandi")
+
+
 async def tugma_bosildi(s, cq):
     """Chatdagi qo'shiq ostidagi tugmalar: bazaga qo'shish va toifa tanlash.
     Qo'shiq ma'lumoti bot javob bergan asl xabardan (reply_to_message) olinadi."""
@@ -509,13 +607,7 @@ async def tugma_bosildi(s, cq):
     if not obj.get("file_id"):
         await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="Qo'shiq topilmadi, uni qayta yuboring.")
         return
-    nom = obj.get("title") or os.path.splitext(obj.get("file_name") or "Qo'shiq")[0]
-    ijrochi = obj.get("performer") or ""
-    if not ijrochi:
-        for ajr in (" - ", " – ", " — "):
-            if ajr in nom:
-                ijrochi, nom = [y.strip() for y in nom.split(ajr, 1)]
-                break
+    nom, ijrochi = qoshiq_nomi(obj)
     if not admin((cq.get("from") or {}).get("id")):
         await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="Umumiy bazaga faqat bot egasi qo'sha oladi.")
         return
@@ -526,6 +618,7 @@ async def tugma_bosildi(s, cq):
             papka = tempfile.mkdtemp(prefix="fon_")
             try:
                 if data == "fon":
+                    await B.fon_qosh(obj["file_id"], nom[:120], "", int(obj.get("duration") or 0), cq["from"]["id"])   # avval saqlaymiz
                     yol = await tg_yukla(s, obj["file_id"], papka, "fon")
                     kayf = await kayfiyat_aniqla(s, yol)
                 else:
@@ -700,8 +793,16 @@ async def navbatda(app, user_id, ish_fn, papka, ish=None):
 
 
 # ---------------- Chatga yuborilgan fayl -> "Montaj qilish" tugmasi ----------------
-async def fayl_keldi(s, msg):
+async def fayl_keldi(s, msg, yigilgan=False):
     chat = msg["chat"]["id"]
+    musiqa = msg.get("audio") or (msg.get("document") if str((msg.get("document") or {}).get("mime_type", "")).startswith("audio/") else None)
+    if musiqa and not yigilgan and admin((msg.get("from") or {}).get("id")):       # ketma-ket kelganlarini 3 s yig'amiz
+        y = YIGIN.setdefault(chat, {"l": []})
+        y["l"].append(msg)
+        if y.get("t"):
+            y["t"].cancel()
+        y["t"] = asyncio.get_running_loop().create_task(yigin_tugadi(s, chat))
+        return
     obj, nom = None, "Ovoz"
     for k, n in (("voice", "Ovozli xabar"), ("audio", None), ("video", None), ("video_note", "Dumaloq video"),
                  ("document", None)):
@@ -839,7 +940,7 @@ async def api_musiqa(request):
         shutil.rmtree(papka, ignore_errors=True)
 
 
-async def tg_saqla(s, chat_id, path, nom, hujjat=False):
+async def tg_saqla(s, chat_id, path, nom, hujjat=False, _urinish=0):
     """Faylni foydalanuvchi chatiga yuborib file_id oladi, xabarni o'chiradi (chat toza qoladi)."""
     usullar = (("sendDocument", "document"),) if hujjat else (("sendAudio", "audio"), ("sendDocument", "document"))
     for method, field in usullar:
@@ -852,6 +953,10 @@ async def tg_saqla(s, chat_id, path, nom, hujjat=False):
             form.add_field(field, f, filename=nom)
             async with s.post(f"{API}/{method}", data=form, timeout=ClientTimeout(total=300)) as r:
                 d = await r.json()
+        kut = (d.get("parameters") or {}).get("retry_after")
+        if kut and kut <= 40 and _urinish < 2:            # Telegram "sekinroq" dedi — kutib, qayta yuboramiz
+            await asyncio.sleep(kut + 0.5)
+            return await tg_saqla(s, chat_id, path, nom, hujjat, _urinish + 1)
         if d.get("ok"):
             msg = d["result"]
             obj = msg.get("audio") or msg.get("document") or msg.get("voice") or msg.get("video") or {}
@@ -2263,10 +2368,10 @@ async def api_umumiy(request):
         return web.json_response({"ok": False})
     try:
         fonlar = [dict(x, s=imzo(x["f"])) for x in await B.fon_royxat()]
-        qoshiqlar = [dict(x, s=imzo(x["f"])) for x in await B.qoshiq_royxat(500)]
+        qoshiqlar = [dict(x, s=imzo(x["f"])) for x in await B.qoshiq_royxat(2000)]
     except Exception:
         log.exception("Umumiy ro'yxat")
-        fonlar, qoshiqlar = [], []
+        return web.json_response({"ok": False})        # bo'sh ro'yxat ko'rsatmaymiz — sahifa qayta so'raydi
     try:
         sherlar_y = await B.sher_yashirin()
     except Exception:
@@ -2496,9 +2601,111 @@ async def index(request):
                             headers={"Cache-Control": "no-cache"})
 
 
+# ---------------- Zaxira: Postgres bo'lmasa, baza bot egasining chatidagi qadalgan faylda saqlanadi ----------------
+# Render har yangilanishda diskni tozalaydi, shuning uchun baza ishga tushishda o'sha fayldan tiklanadi.
+ZAXIRA_NOM = "montajchi_zaxira.json"
+ZAXIRA_IZOH = ("🗄 Montajchi zaxirasi: qo'shiqlar, fon musiqalar va olmoslar.\n\n"
+               "❗️ Bu xabarni o'chirmang, qadoqdan (pin) yechmang va bu chatda boshqa xabarni qadamang. Bot yangilanganda baza shundan tiklanadi.")
+ZAX = {"tayyor": False, "mid": None, "son": 0, "vaqt": 0, "xato": ""}
+
+
+async def zaxira_tikla(s, qoshib=False):
+    if not ADMIN_IDS:
+        ZAX["xato"] = "ADMIN_IDS qo'yilmagan"
+        return
+    d = await tg(s, "getChat", chat_id=min(ADMIN_IDS))
+    if not d.get("ok"):
+        ZAX["xato"] = "bot egasining chati ochilmadi (botga /start yuboring)"
+        return
+    pm = d["result"].get("pinned_message") or {}
+    if (pm.get("document") or {}).get("file_name") == ZAXIRA_NOM:
+        papka = tempfile.mkdtemp(prefix="zx_")
+        try:
+            with open(await tg_yukla(s, pm["document"]["file_id"], papka, "z"), encoding="utf-8") as f:
+                z = json.load(f)
+        except Exception as e:                    # o'qib bo'lmadi — ustidan yozib yubormaymiz, keyinroq yana urinamiz
+            ZAX["xato"] = f"zaxira o'qilmadi: {type(e).__name__}"
+            log.exception("Zaxira o'qilmadi")
+            return
+        finally:
+            shutil.rmtree(papka, ignore_errors=True)
+        ZAX["mid"] = pm["message_id"]
+        tiklandi = await B.zaxira_tikla(z, qoshib)
+        log.info("Zaxira: %d qo'shiq, %d fon — %s", len(z.get("qoshiqlar") or []), len(z.get("fonlar") or []),
+                 "tiklandi" if tiklandi else "kerak bo'lmadi")
+        if tiklandi and not qoshib:
+            ZAX["son"] = B.OZGARISH               # hozirgina tiklandi — qayta yuborish shart emas
+    ZAX.update(tayyor=True, xato="")
+
+
+async def zaxira_yubor(s):
+    if B.postgresmi() or not ZAX["tayyor"] or ZAX["son"] == B.OZGARISH:
+        return
+    son, uid = B.OZGARISH, min(ADMIN_IDS)
+    fayl = json.dumps(await B.zaxira_ol(), ensure_ascii=False).encode()
+
+    async def yubor(method, maydon, **p):
+        form = FormData()
+        for k, v in p.items():
+            form.add_field(k, v if isinstance(v, str) else json.dumps(v, ensure_ascii=False))
+        form.add_field(maydon, fayl, filename=ZAXIRA_NOM, content_type="application/json")
+        async with s.post(f"{API}/{method}", data=form) as r:
+            return await r.json()
+    if ZAX["mid"]:
+        d = await yubor("editMessageMedia", "zf", chat_id=str(uid), message_id=str(ZAX["mid"]),
+                        media={"type": "document", "media": "attach://zf", "caption": ZAXIRA_IZOH})
+        if not d.get("ok") and (d.get("error_code") == 429 or d.get("error_code", 0) >= 500):
+            ZAX["xato"] = "Telegram band"
+            return                                # keyingi aylanishda qayta uriniladi
+    if not ZAX["mid"] or not d.get("ok"):
+        d = await yubor("sendDocument", "document", chat_id=str(uid), caption=ZAXIRA_IZOH, disable_notification="true")
+        if not d.get("ok"):
+            ZAX["xato"] = str(d.get("description"))[:120]
+            log.warning("Zaxira yuborilmadi: %s", d)
+            return
+        ZAX["mid"] = d["result"]["message_id"]
+        q = await tg(s, "pinChatMessage", chat_id=uid, message_id=ZAX["mid"], disable_notification=True)
+        if not q.get("ok"):
+            ZAX.update(mid=None, xato="zaxira qadalmadi")
+            return
+    ZAX.update(son=son, vaqt=time.time(), xato="")
+
+
+async def zaxira_aylanma(s):
+    if B.DB_XATO and ADMIN_IDS:
+        await tg(s, "sendMessage", chat_id=min(ADMIN_IDS), text="⚠️ DATABASE_URL ga ulanib bo'lmadi, bot vaqtincha Telegram'dagi "
+                 f"zaxira bilan ishlayapti.\nSababi: {B.DB_XATO}\n\nRender → Environment dagi DATABASE_URL ni tekshiring.")
+    while not B.postgresmi():
+        await asyncio.sleep(5 if ZAX["tayyor"] else 30)
+        try:
+            if not ZAX["tayyor"]:
+                await zaxira_tikla(s, qoshib=True)
+            await zaxira_yubor(s)
+        except Exception:
+            log.exception("Zaxira")
+
+
+async def baza_holati():
+    fon, qosh = len(await B.fon_royxat()), await B.soni()
+    if B.postgresmi():
+        joy = "✅ Postgres (DATABASE_URL) — doimiy"
+    elif ZAX["tayyor"] and not ZAX["xato"]:
+        joy = "✅ Telegram zaxirasi (qadalgan fayl)" + (f"\nOxirgi saqlash: {int((time.time() - ZAX['vaqt']) // 60)} daqiqa oldin" if ZAX["vaqt"] else "")
+        joy += "\n⏳ Oxirgi o'zgarish hozir saqlanmoqda" if ZAX["son"] != B.OZGARISH else ""
+    else:
+        joy = f"❌ Saqlanmayapti: {ZAX['xato'] or 'nomaʼlum sabab'}"
+    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta\n🎼 Fon musiqalar: {fon} ta\n\nSaqlanish joyi: {joy}"
+            + (f"\n\n⚠️ DATABASE_URL ulanmadi: {B.DB_XATO}" if B.DB_XATO else ""))
+
+
 async def boshlash(app):
     app["s"] = ClientSession(timeout=ClientTimeout(total=60))
     app["baza"] = await B.boshlash()
+    try:
+        await asyncio.wait_for(zaxira_tikla(app["s"]), 60)
+    except Exception:
+        log.exception("Zaxiradan tiklash")
+    app["zaxira"] = asyncio.get_running_loop().create_task(zaxira_aylanma(app["s"]))
     app["tozala"] = asyncio.get_running_loop().create_task(katta_tozala(app))
     # Telegram sozlamalari fonda bajariladi — port darhol ochiladi va Render deployni tugatadi
     app["sozlash"] = asyncio.get_running_loop().create_task(telegram_sozla(app))
@@ -2518,7 +2725,7 @@ async def telegram_sozla(app):
 
 async def _telegram_sozla(s):
     await tg(s, "setWebhook", url=URL + "/tg", secret_token=MAXFIY,
-             allowed_updates=["message", "callback_query"], drop_pending_updates=True)
+             allowed_updates=["message", "callback_query"], drop_pending_updates=False)     # yangilanish paytida kelganlar yo'qolmaydi
     await tg(s, "setChatMenuButton",
              menu_button={"type": "web_app", "text": "Montajchi", "web_app": {"url": URL + "/"}})
     await tg(s, "setMyCommands", commands=[{"command": "start", "description": "Montajchini ochish"},
@@ -2534,6 +2741,11 @@ async def _telegram_sozla(s):
 
 
 async def tugatish(app):
+    app["zaxira"].cancel()
+    try:
+        await zaxira_yubor(app["s"])              # o'chishdan oldin oxirgi o'zgarishlar ham saqlansin
+    except Exception:
+        log.exception("Oxirgi zaxira")
     await app["s"].close()
     await B.tugatish()
 
