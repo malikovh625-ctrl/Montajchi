@@ -510,6 +510,8 @@ async def webhook(request):
             await tg(request.app["s"], "sendMessage", chat_id=chat, text=t[i:i + 4000])
     elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() in ("/limit", "/limitlar"):
         await tg(request.app["s"], "sendMessage", chat_id=chat, text=limit_matn(), disable_web_page_preview=True)
+    elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() in ("/ishlar", "/ish", "/navbat"):
+        await tg(request.app["s"], "sendMessage", chat_id=chat, text=ishlar_matn())
     elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() in ("/statistika", "/stat"):
         await tg(request.app["s"], "sendMessage", chat_id=chat, text=stat_matn())
     elif chat and shaxsiy and admin(uid) and matn.split("@")[0].lower() in ("/baza", "/zaxira"):
@@ -915,9 +917,12 @@ async def tugma_bosildi(s, cq):
 ISHLAR = {}   # ish_id -> {"uid", "holat": navbat|ishlanmoqda|tayyor|xato, "f", "turi", "izoh", "xato", "vaqt"}
 
 
-def yangi_ish(uid):
+def yangi_ish(uid, user=None):
     ish = os.urandom(6).hex()
-    ISHLAR[ish] = {"uid": uid, "holat": "navbat", "vaqt": time.time()}
+    u = user or {}
+    kim = " ".join(str(u.get(k) or "") for k in ("first_name", "last_name")).strip()[:40]
+    ISHLAR[ish] = {"uid": uid, "holat": "navbat", "vaqt": time.time(),
+                   "kim": (kim + (f" (@{u['username']})" if u.get("username") else "")).strip()}
     eski = [k for k, v in ISHLAR.items() if time.time() - v["vaqt"] > 3 * 86400]
     for k in eski:
         ISHLAR.pop(k, None)
@@ -3097,7 +3102,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
     if yechildi is None:
         shutil.rmtree(papka, ignore_errors=True)
         return olmos_yetmadi("ikki" if videoli else "audio", qoldi, kerak)
-    ish = yangi_ish(user["id"])
+    ish = yangi_ish(user["id"], user)
     ISHLAR[ish].update(qoldi=qoldi, tur_ol="audio", montaj="av" if videoli else "a", **({"olmoslar": yechildi} if videoli else {"olmos": yechildi}))
     TAKROR[kalit] = (ish, time.time())
     davom_yoz(ish, "ai", user, p, manba_f)
@@ -3284,7 +3289,7 @@ async def ss_ish(app, user, p, papka, audio, rasmlar, davom=None):
     if yechildi is None:
         shutil.rmtree(papka, ignore_errors=True)
         return olmos_yetmadi("video", qoldi)
-    ish = yangi_ish(user["id"])
+    ish = yangi_ish(user["id"], user)
     ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="video", montaj="v")
     TAKROR[kalit] = (ish, time.time())
     davom_yoz(ish, "ss", user, p, [("audio", audio)] * bool(audio) + [("rasm", x) for x in rasmlar])
@@ -3332,7 +3337,7 @@ async def api_montaj(request):
     if TUGAYAPTI["h"]:
         shutil.rmtree(papka, ignore_errors=True)
         return web.json_response({"ok": False, "xato": TUGAYAPTI_MATN})
-    ish = yangi_ish(user["id"])
+    ish = yangi_ish(user["id"], user)
     amal = maydon.get("amal")
     davom_yoz(ish, "mj", user, {"amal": amal, "p": p}, [("fayl", x) for x in fayllar])
     navbat = navbatga(request.app, user["id"], lambda: oddiy_ish(amal, p, fayllar, papka), papka, ish,
@@ -3976,6 +3981,37 @@ async def zaxira_aylanma(s):
             log.exception("Zaxira")
 
 
+ISH_TURI = {"a": "🎙 Audio", "v": "🎬 Video", "av": "🎞 Audio + video"}
+
+
+def ishlar_matn():
+    """Bot egasi uchun (/ishlar): hozir kimning qanday montaji bajarilyapti, kim navbatda va oxirgi tugaganlari."""
+    def bosh(r):
+        kim = r.get("kim") or "Ismi noma'lum"
+        return f"{ISH_TURI.get(r.get('montaj'), '🛠 Boshqa ish')} — {kim}\n     ID {r['uid']}"
+
+    def soat(t):
+        return time.strftime("%H:%M", time.gmtime(t + 5 * 3600))
+    hammasi = sorted(ISHLAR.values(), key=lambda r: r["vaqt"])
+    faol = [r for r in hammasi if r.get("holat") not in ("tayyor", "xato")]
+    ishda, kut = [r for r in faol if r.get("_t0") and r.get("yolak")], [r for r in faol if not (r.get("_t0") and r.get("yolak"))]
+    q = [f"⚙️ Hozir: {len(ishda)} ta ishlayapti, {len(kut)} ta navbatda"]
+    for sarlavha, l in (("▶️ Ishlayapti", ishda), ("⏳ Navbatda", kut)):
+        if l:
+            q += ["", sarlavha]
+        for i, r in enumerate(l[:20]):
+            daq = int((time.time() - r["vaqt"]) // 60)
+            holat = f"{int(r.get('foiz') or 0)}%" + (f" · {r['bosqich']}" if r.get("bosqich") else "")
+            q.append(f"{i + 1}. {bosh(r)}\n     {holat} · {f'{daq} daqiqa oldin' if daq else 'hozirgina'} buyurtma bergan")
+        if len(l) > 20:
+            q.append(f"... yana {len(l) - 20} ta")
+    tugagan = [r for r in hammasi if r.get("holat") in ("tayyor", "xato") and r.get("montaj")][-10:][::-1]
+    if tugagan:
+        q += ["", "🕘 Oxirgi buyurtmalar"]
+        q += [f"{'✅' if r['holat'] == 'tayyor' else '❌'} {soat(r['vaqt'])} · {bosh(r)}" + (f"\n     Sababi: {str(r.get('xato') or '')[:90]}" if r["holat"] == "xato" else "") for r in tugagan]
+    return "\n".join(q)[:4000]
+
+
 async def baza_holati():
     fon, qosh = len(await B.fon_royxat()), await B.soni()
     tv = await B.tavsiflar()
@@ -4253,11 +4289,15 @@ async def _telegram_sozla(s):
              allowed_updates=["message", "callback_query"], drop_pending_updates=False)     # yangilanish paytida kelganlar yo'qolmaydi
     await tg(s, "setChatMenuButton",
              menu_button={"type": "web_app", "text": "Montajchi", "web_app": {"url": URL + "/"}})
-    await tg(s, "setMyCommands", commands=[{"command": "start", "description": "Montajchini ochish"},
-                                           {"command": "video", "description": "Rasmlardan video montaj"},
-                                           {"command": "olmos", "description": "💎 Olmos sotib olish"},
-                                           {"command": "hisob", "description": "💎 Hisobim"},
-                                           {"command": "yuborildi", "description": "Rasmlar yuborib bo'lindi"}])
+    buyruqlar = [{"command": c, "description": d} for c, d in (
+        ("start", "Montajchini ochish"), ("video", "Rasmlardan video montaj"), ("olmos", "💎 Olmos sotib olish"),
+        ("hisob", "💎 Hisobim"), ("yuborildi", "Rasmlar yuborib bo'lindi"))]
+    await tg(s, "setMyCommands", commands=buyruqlar)
+    egasiga = [{"command": c, "description": d} for c, d in (
+        ("ishlar", "👑 Hozir kimning montaji bo'lyapti"), ("statistika", "👑 Kunlik montajlar soni"), ("limit", "👑 AI limiti qoldig'i"),
+        ("baza", "👑 Baza holati"), ("tafsilot", "👑 Oxirgi montajim tafsiloti"))]
+    for a in ADMIN_IDS:                                # bu buyruqlar menyusi faqat bot egasining chatida ko'rinadi
+        await tg(s, "setMyCommands", commands=egasiga + buyruqlar, scope={"type": "chat", "chat_id": a})
     await tg(s, "setMyDescription", description=(
         "🎬 Montajchi — videoni qirqish, MP3 ajratish, musiqa qo'shish, format (9:16) "
         "va audio montaj. Boshlash uchun START ni bosing."))
