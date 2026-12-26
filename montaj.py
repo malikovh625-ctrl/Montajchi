@@ -577,7 +577,7 @@ def nutq_boshi(pcm, t, keyingi=None):
     e = np.convolve(e, np.ones(3) / 3, "same")
     chegara = np.percentile(e, 90) - 17                # nutq balandligidan 17 dB past — nafas, shovqin, aks-sado
     nutq = e >= chegara
-    i = int(t * 50)
+    i = min(int(t * 50), len(e) - 10)
     if nutq[i:i + 10].mean() >= 0.5:                   # shu lahzada chindan gapirilyapti
         return t
     for k in range(i, min(len(e) - 10, i + 200)):      # keyingi 4 soniyada nutq boshlanadigan joy
@@ -590,7 +590,23 @@ def nutq_boshi(pcm, t, keyingi=None):
 def almashish(pcm, oldingi_oxiri, soz_boshi, keyingi=None):
     """Musiqa almashadigan aniq lahza: oldingi so'z tugagan, yangi qismning birinchi so'zi hali boshlanmagan joy."""
     import numpy as np
-    soz_boshi = nutq_boshi(pcm, soz_boshi, keyingi)
+    h = _kuch(pcm)
+    if len(h) >= 100:
+        h = np.convolve(h, np.ones(3) / 3, "same")
+        nutq = h >= np.percentile(h, 90) - 17
+
+        def gap(t, kech):
+            """Ovozning o'zidan: t yaqinida jimlikdan keyin nutq boshlangan eng yaqin lahza (matn vaqti sal xato bo'lsa ham aniq joy)."""
+            i = max(6, int(max(oldingi_oxiri - 0.1, t - 0.6) * 50))
+            b = [k for k in range(i, min(len(h) - 8, int((t + kech) * 50)))
+                 if nutq[k] and not nutq[k - 5:k].any() and nutq[k:k + 8].mean() >= 0.6]
+            return max(0.0, min(b, key=lambda k: abs(k * 0.02 - t)) * 0.02 - 0.06) if b else None
+        x = gap(soz_boshi, 0.2)
+        if x is None:
+            soz_boshi = nutq_boshi(pcm, soz_boshi, keyingi)
+            x = gap(soz_boshi, 0.35)
+        if x is not None:
+            return x
     quyi, yuqori = max(oldingi_oxiri - 0.1, soz_boshi - 0.6, 0.0), soz_boshi + 0.1
     i, k = int(quyi * 50), int(yuqori * 50) + 1
     e = _kuch(pcm[i * 320:k * 320])
@@ -724,13 +740,13 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     for i, (a, b) in enumerate(qismlar):
         # keyingi musiqa aynan chegarada (oldingi qismning oxirgi so'zidan keyin) kiradi, oldingisi shu payt so'nadi
         oxirgi = i == N - 1
-        bosh = max(0.0, a - 0.2) if i else a      # birinchi so'z aytilganda yangi musiqa to'liq eshitilib turadi
+        bosh = max(0.0, a - 0.08) if i else a     # aynan birinchi so'z bilan birga: erta ham, kech ham emas
         m0 = sokin.get(tanlov[i], 0.0) if i else 0.0
         uzun = (b + (0 if oxirgi else X)) - bosh
         fo = (min(uzun, oxir - q_bosh) if qoshiq else 2.5) if oxirgi else X     # qo'shiq kirganda fon so'nadi
         yolaklar.append((["-stream_loop", "-1", "-i", tozalar[tanlov[i]]],
                          f"{fmt},{TEKIS},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,atrim={m0:.3f}:{m0 + uzun:.3f},asetpts=PTS-STARTPTS,"
-                         f"afade=t=in:st=0:d={0.3 if i else 1.5}:curve=qsin,afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo:.3f}:curve=qsin", bosh, G))
+                         f"afade=t=in:st=0:d={0.15 if i else 1.5}:curve=qsin,afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo:.3f}:curve=qsin", bosh, G))
     if qoshiq:
         # oxirgi so'zlar eshitilib turishi uchun qo'shiq pastroq kirib, ovoz tugagach to'liq kuchiga chiqadi
         yolaklar.append((["-i", qoshiq], f"{fmt},loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100,volume={moslik:.3f},atrim=0:{q_dur:.3f},"

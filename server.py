@@ -1453,6 +1453,16 @@ Answer JSON only: {{"nomzodlar": [{{"satr": <line>, "tortlik": ["<4 verse lines>
   "satr": <line number of the poem's first word in the best candidate, or null if nobody recites verse anywhere>,
   "boshi": "<first 3-5 words of the poem, copied from the transcript>", "ehtimol": <0-100>}}"""
 
+QAYSI_PROMPT = """Fragment ({a:.0f}-{o:.0f} s) of a recorded Uzbek greeting. First the presenter INTRODUCES (hello to listeners, for whom, from whom, occasion, "boshladim",
+"tinglang"...), then the GREETING ITSELF to the congratulated person begins; background music must change exactly on the first word of the greeting itself.
+Transcript: [line number] (time) text
+{matn}
+Two places are suspected: line {x} and line {y}. Listen to the fragment, read the lines before, between and after them, and decide where the greeting itself really begins.
+- If between the two places the presenter still introduces (names of sender/receiver in the third person, "... nomidan", talking to listeners, asking permission): the LATER one.
+- If between them the speaker already addresses the person or already reads the greeting text (salom to the person, name, praise, memories, epigraph): the EARLIER one.
+- If both are wrong, give the right line. Too early and too late are equally bad.
+Answer JSON only: {{"satr": <line number>, "boshi": "<first 3-5 words of the greeting itself, copied from the transcript>", "sabab": "<short, in Uzbek>"}}"""
+
 TASDIQ_PROMPT = """Fragment ({a:.0f}-{o:.0f} s) of a recorded Uzbek greeting. A POEM certainly is being recited from line {b}. Question: do the lines from {x} up to the
 one before {b} already belong to the poem, or are they still ordinary prose (address, wishes, an announcement)?
 Transcript: [line number] (time) text
@@ -2428,7 +2438,22 @@ def gemini_chegara_fn(s):
                 elif kuchli:
                     tab = kuchli[1]
                 b = belgi_mos(belgilar, sozlar, tab) if tab is not None else None
-            if b:
+            hal = False
+            if b and tab is not None and b[1] != tab and abs(sozlar[b[1]][1] - sozlar[tab][1]) > 1 and kuchli_bor():
+                # aytilgan belgi bilan AI javobi ikki xil joyni ko'rsatyapti: o'rtasidagi gaplarni eshitib, AI o'zi hal qiladi
+                holat(28, "Tabrik boshlangan joy tekshirilmoqda")
+                x, y = sorted((tab, b[1]))
+                a, o = max(0.0, sozlar[x][1] - 20), min(dur, sozlar[y][1] + 20)
+                jt, _m = await sora([
+                    {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, a, o)).decode()}},
+                    {"text": QAYSI_PROMPT.format(a=a, o=o, x=satri(x), y=satri(y), matn="\n".join(
+                        q for q, r in zip(matn.split("\n"), satr) if a - 0.1 <= sozlar[r[0]][1] <= o))}])
+                yangi = soz_top(sozlar, satr, jt["satr"], str(jt.get("boshi", ""))) if jt and jt.get("satr") else None
+                if yangi is not None and a - 0.1 <= sozlar[yangi][1] <= o:
+                    izlar.append(f"tabrik joyi ikki xil chiqdi ({sozlar[x][1]:.1f} va {sozlar[y][1]:.1f}-soniya), AI hal qildi: {sozlar[yangi][1]:.1f}-soniya"
+                                 + (f" — {str(jt.get('sabab'))[:120]}" if jt.get("sabab") else ""))
+                    tab, hal = yangi, True
+            if b and not hal:
                 tab = b[1]
                 izlar.append(f"tabrik belgisi: «{b[2]}»")
             sherlar = [soz_top(sozlar, satr, x.get("satr"), str(x.get("boshi", ""))) for x in j.get("sherlar") or [] if isinstance(x, dict)]
