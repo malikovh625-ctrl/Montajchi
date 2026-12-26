@@ -1436,7 +1436,7 @@ function musQator(x, bot) {
       if (!confirm(bot ? `«${nom}» botdan (hamma uchun) o'chirilsinmi?` : `«${nom}» o'chirilsinmi?`)) return;
       if (pleerKim === kalit) { pleer.pause(); pleerKim = ''; }
       if (!bot) return musOchir(x.k);
-      umumiyOzgartir(musTab, x.f, 'ochir').then(r => { if (r.ok) { const l = musTab === 'fon' ? umumiy.fonlar : umumiy.qoshiqlar; l.splice(l.indexOf(x), 1); musChiz(); } else musOgoh("❌ O'chirilmadi"); });
+      umumiyOzgartir(musTab, x.f, 'ochir').then(r => { if (r.ok) { const l = musTab === 'fon' ? umumiy.fonlar : umumiy.qoshiqlar; l.splice(l.indexOf(x), 1); kutubxona.filter(y => y.f === x.f).forEach(y => musOchir(y.k)); musChiz(); } else musOgoh("❌ O'chirilmadi"); });
     }, 'mq-och');
     tug('⇄', () => musKochir(x, bot), 'mq-k').title = "Boshqa toifaga o'tkazish";
   }

@@ -2920,31 +2920,50 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
             return await tg_yukla(s, tanlangan["f"], papka, "qoshiq"), tanlangan.get("nom") or "Tanlangan qo'shiq"
         # Tartib: har bir toifa uchun avval foydalanuvchining o'z qo'shiqlari, keyin umumiy baza (bot egasida ikkalasi birga).
         # Boshqa odamga atalgan qo'shiq (masalan, o'g'ilga «Ona uchun») hech qachon qo'yilmaydi.
-        royxat, bolim = [], ""
+        guruhlar = []                                  # [(qo'shiqlar, bo'lim)] — ustuvorlik bo'yicha
         # eski (kim tomonidan ekani ajratilmagan) qo'shiqlar ham o'sha odamga atalgan — «Tug'ilgan kun»dan oldin ko'riladi
         for t in ([toifa] if toifa else []) + ([toifa.split("_")[0]] if "_" in toifa else ["dost"] if toifa == "dugona" else []) + ([] if toifa == "tugilgan" else ["tugilgan"]):
             ozim = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar if x.get("c") == t]
             if ozim and not admin(user["id"]):
-                royxat, bolim = ozim, t
-                break
+                guruhlar.append((ozim, t))
             try:
                 bazada = await B.toifadan(t, 200)
                 fl = {x["f"] for x in bazada}
-                royxat = bazada + [x for x in ozim if x["f"] not in fl]
+                if admin(user["id"]):
+                    bazada += [x for x in ozim if x["f"] not in fl]
             except Exception:
                 log.exception("Baza")
-                royxat = ozim
-            if royxat:
-                bolim = t
-                break
-        if not royxat:
-            royxat = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar if x.get("c") in (None, "", "boshqa")]
-        if royxat:
+                bazada = ozim if admin(user["id"]) else []
+            if bazada:
+                guruhlar.append((bazada, t))
+        # mos bo'limlar bo'sh: toifasi belgilanmagan qo'shiqlar — o'ziniki va umumiy bazadagisi
+        ozim = [{"f": x["f"], "nom": x.get("n", "")} for x in qoshiqlar if x.get("c") in (None, "", "boshqa")]
+        try:
+            fl = {x["f"] for x in ozim}
+            ozim += [x for x in await B.toifadan("boshqa", 200) if x["f"] not in fl]
+        except Exception:
+            log.exception("Baza")
+        if ozim:
+            guruhlar.append((ozim, ""))
+        xatolar = 0
+        for royxat, bolim in guruhlar:
             bn = dict((k, t) for t, k in TOIFA_TUGMALAR).get(bolim) or KIMGA_NOMI.get(bolim)
-            x, sabab = await mos_qoshiq(s, user["id"], royxat, bn or "toifasiz", (tahlil or {}).get("matn"))
-            log.info("Avto qo'shiq: toifa=%s, bo'lim=%s (%d ta), tanlandi=%s, sabab=%s", toifa or "-", bolim or "-", len(royxat), x.get("nom"), sabab)
-            nom = " — ".join(y for y in (x.get("ijrochi"), x.get("nom")) if y) or "Qo'shiq"
-            return await tg_yukla(s, x["f"], papka, "qoshiq"), nom + (f" («{bn}» bo'limidan, {len(royxat)} tadan)" if bn else "") + (f"\n   Sababi: {sabab}" if sabab else "")
+            nechta, buzuq = len(royxat), set()
+            while len(buzuq) < min(3, nechta):         # fayli ochilmagan qo'shiq o'rniga boshqasi olinadi — montaj to'xtamaydi
+                x, sabab = await mos_qoshiq(s, user["id"], [q for q in royxat if q["f"] not in buzuq], bn or "toifasiz",
+                                            None if buzuq else (tahlil or {}).get("matn"))
+                try:
+                    yol = await tg_yukla(s, x["f"], papka, "qoshiq")
+                except M.MontajXato as e:
+                    log.warning("Avto qo'shiq ochilmadi (%s): %s", x.get("nom"), e)
+                    buzuq.add(x["f"]); xatolar += 1
+                    continue
+                log.info("Avto qo'shiq: toifa=%s, bo'lim=%s (%d ta), tanlandi=%s, sabab=%s", toifa or "-", bolim or "-", nechta, x.get("nom"), sabab)
+                nom = " — ".join(y for y in (x.get("ijrochi"), x.get("nom")) if y) or "Qo'shiq"
+                return yol, nom + (f" («{bn}» bo'limidan, {nechta} tadan)" if bn else f" (toifasiz, {nechta} tadan)") + (f"\n   Sababi: {sabab}" if sabab else "")
+        if ish in ISHLAR:
+            tn = dict((k, t) for t, k in TOIFA_TUGMALAR).get(toifa) or KIMGA_NOMI.get(toifa) or toifa
+            ISHLAR[ish]["_qoshiq_yoq"] = f"{xatolar} ta qo'shiq fayli ochilmadi" if xatolar else f"«{tn or 'Tug\u02bbilgan kun'}» va «Tug'ilgan kun» bo'limlarida qo'shiq yo'q"
         return await jamendo_qoshiq(s, papka)
 
     def jarayon(foiz, matn):
@@ -2998,7 +3017,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         for k, q in enumerate(info["qismlar"]):
             mus = tanlov[q["mus"]].get("n", "Musiqa") if q["mus"] < len(tanlov) else "Musiqa"
             hisobot += f"{k + 1}. {QISM_NOMI.get(q['tur'], q['tur'])}  {v(q['bosh'])}–{v(q['oxir'])} · 🎵 {mus}\n"
-        hisobot += f"🎤 Oxirida qo'shiq: {q_nom}\n" if q_path else ""
+        hisobot += f"🎤 Oxirida qo'shiq: {q_nom}\n" if q_path else f"🎤 Qo'shiq qo'yilmadi: {ISHLAR[ish]['_qoshiq_yoq']}\n" if (ISHLAR.get(ish) or {}).get("_qoshiq_yoq") else ""
         hisobot += ("\n🧠 " + info["izoh"]) if info["usul"] == "ai" and info["izoh"] else \
                    {"ai": "", "xato": "\n⚠️ Sun'iy intellekt hozir javob bermadi, musiqalar nutqdagi pauzalar bo'yicha qo'yildi"}.get(
                        info["usul"], "\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi")
@@ -3584,6 +3603,27 @@ async def chek_keldi(s, chat, msg):
         await B.tolov_xabar(tid, {"user": [chat, kut["result"]["message_id"]]})
 
 
+async def egasi_bazasi(uid, qoshiqlar=None):
+    """Bot egasining o'z telefonidagi ro'yxatida turib, umumiy bazaga tushmagan (yoki u yerda toifasi yo'q) qo'shiqlar bazaga
+    o'tkaziladi. Aks holda ular faqat egasining montajlarida ishlab, boshqa foydalanuvchilarga ko'rinmaydi."""
+    if qoshiqlar is None:
+        qoshiqlar = (await B.profil_ol(uid)).get("qoshiqlar") or []
+    if not qoshiqlar:
+        return 0
+    bor, n = {x["f"]: x.get("toifa") for x in await B.qoshiq_royxat(5000)}, 0
+    for x in qoshiqlar:
+        c = str(x.get("c") or "boshqa")
+        if x["f"] not in bor:
+            await B.qosh(x["f"], str(x.get("n") or "Qo'shiq"), "", c, 0, uid)
+            n += 1
+        elif bor[x["f"]] in (None, "", "boshqa") and c != "boshqa":
+            await B.toifa_qoy(x["f"], c)
+            n += 1
+    if n:
+        log.info("Bot egasining %d ta qo'shig'i umumiy bazaga o'tkazildi", n)
+    return n
+
+
 async def api_sozlama(request):
     """Ilovadagi sozlamalar (avto matn, musiqalar) — bot chatidan boshlangan montajda ham ishlatiladi."""
     d, user = await json_user(request)
@@ -3597,6 +3637,8 @@ async def api_sozlama(request):
           "qoshiqlar": [{"f": str(y["f"]), "n": str(y.get("n") or "")[:60], "c": str(y.get("c") or "")} for y in (d.get("qoshiqlar") or [])[:150] if isinstance(y, dict) and y.get("f")]}
     try:
         await B.profil_qoy(user["id"], pr)
+        if admin(user["id"]):
+            await egasi_bazasi(user["id"], pr["qoshiqlar"])
     except Exception:
         log.exception("Sozlama saqlanmadi")
         return web.json_response({"ok": False})
@@ -4182,6 +4224,11 @@ async def boshlash(app):
         await sarf_tikla()
     except Exception:
         log.exception("AI sarfini tiklash")
+    for a in ADMIN_IDS:
+        try:
+            await egasi_bazasi(a)
+        except Exception:
+            log.exception("Egasining qo'shiqlari")
     app["tavsif"] = asyncio.get_running_loop().create_task(tavsif_aylanma(app["s"]))
     app["zaxira"] = asyncio.get_running_loop().create_task(zaxira_aylanma(app["s"]))
     app["tozala"] = asyncio.get_running_loop().create_task(katta_tozala(app))
