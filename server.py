@@ -1150,7 +1150,32 @@ NOMLAR = {"qirqish": "✂️ Qirqildi", "mp3": "🎵 MP3 tayyor", "musiqa": "�
           "format": "📐 Format tayyor", "audio": "🎧 Audio montaj tayyor"}
 
 
-async def oddiy_ish(amal, p, fayllar, papka):
+async def sher_oqi_ish(app, ish, p, fayllar, papka):
+    """She'r o'qish (hozircha faqat bot egasiga): yozib olingan ovoz professional montaj qilinadi."""
+    s = app["s"]
+
+    def jarayon(foiz, matn):
+        if ish in ISHLAR:
+            ISHLAR[ish].update(foiz=int(foiz), bosqich=matn)
+    jarayon(3, "Fon musiqa tanlanmoqda")
+    fon, musiqa = str(p.get("fon") or ""), None
+    if fon != "yoq":
+        if not fon:                                    # avto: she'rga yaraydigan ta'sirli musiqa (FON_QOIDA hisobga olinadi)
+            fonlar = await B.fon_royxat()
+            fon = fon_tanla(fonlar, ["tanishuv", "sher"], "")[1]["f"] if fonlar else ""
+        if fon:
+            musiqa = await tg_yukla(s, fon, papka, "sher_fon")
+    out, info = await M.sher_oqi(fayllar[0], musiqa, papka, bool(p.get("exo")), jarayon)
+    nom, bz = str(p.get("nom") or "").strip()[:60] or "She'r", bezak_sozlama(p.get("sozlama"))
+    out, bezak = await bezak_qoll(s, out, papka, nom, bz)
+    if ish in ISHLAR:
+        ISHLAR[ish]["dur"] = M.vaqt_yoz(info["dur"])
+    return out, "audio", f"🎤 {nom}\n\nTayyorladi:\n@Montaj_qiluvchi_bot", bezak
+
+
+async def oddiy_ish(amal, p, fayllar, papka, app=None, ish=None):
+    if amal == "sherOqi":
+        return await sher_oqi_ish(app, ish, p, fayllar, papka)
     if amal == "qirqish":
         out, turi = await M.qirqish(fayllar[0], papka, p.get("boshi"), p.get("oxiri"))
     elif amal == "mp3":
@@ -3541,6 +3566,8 @@ async def api_montaj(request):
             raise web.HTTPUnauthorized(text="Ilovani Telegram bot ichidan oching.")
         if not fayllar:
             raise web.HTTPBadRequest(text="Fayl tanlanmadi.")
+        if maydon.get("amal") == "sherOqi" and not admin(user["id"]):
+            raise web.HTTPForbidden(text="Bu bo'lim hozircha yopiq.")
         p = json.loads(maydon.get("params") or "{}")
     except Exception as e:
         shutil.rmtree(papka, ignore_errors=True)
@@ -3556,7 +3583,7 @@ async def api_montaj(request):
     ish = yangi_ish(user["id"], user)
     amal = maydon.get("amal")
     davom_yoz(ish, "mj", user, {"amal": amal, "p": p}, [("fayl", x) for x in fayllar])
-    navbat = navbatga(request.app, user["id"], lambda: oddiy_ish(amal, p, fayllar, papka), papka, ish,
+    navbat = navbatga(request.app, user["id"], lambda: oddiy_ish(amal, p, fayllar, papka, request.app, ish), papka, ish,
                       "video" if amal == "format" else "audio")
     return web.json_response({"ok": True, "navbat": navbat, "ish": ish})
 
@@ -4390,7 +4417,7 @@ async def davom_et(app, meta, fayllar, papka):
         else:
             f = [y for y, _ in ol("fayl")]
             davom_yoz(ish, "mj", user, p, [("fayl", x) for x in f])
-            navbatga(app, user["id"], lambda: oddiy_ish(p["amal"], p["p"], f, papka), papka, ish, "video" if p["amal"] == "format" else "audio")
+            navbatga(app, user["id"], lambda: oddiy_ish(p["amal"], p["p"], f, papka, app, ish), papka, ish, "video" if p["amal"] == "format" else "audio")
             j = {"ok": True}
     except Exception:
         log.exception("Ishni davom ettirish")

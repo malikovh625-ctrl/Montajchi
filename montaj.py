@@ -436,23 +436,91 @@ def tembr_filtri(tembr, toza=True):
     return "firequalizer=gain_entry='" + ";".join(nuqta) + "':delay=0.02:zero_phase=on"
 
 
-async def studiya(ovoz, papka, fmt):
+def shovqin_tozala(kirish, chiqish, eng_past=0.3, pauza=0.0, SR=44100):
+    """Doimiy shovqinni (xona, shamollatkich, telefon) bijirlatmasdan pasaytiradi. kirish/chiqish — s16 mono PCM.
+    Har chastotaning shovqini jim joylardan o'lchanadi; pasaytirish kadrlararo silliqlanadi va eng_past dan tushmaydi — qoldiq shovqin
+    tekis, tabiiy qoladi. pauza — uzun pauzalarda qo'shimcha ohista pasayish (0..1, 0 — yo'q)."""
+    import numpy as np
+    x = np.memmap(kirish, np.int16, "r")
+    N, H = 2048, 512
+    w = np.sqrt(np.hanning(N + 1)[:N]).astype(np.float32)
+    n = max(0, (len(x) - N) // H + 1)
+    if n < 40:
+        return False
+
+    def spektr(a, b):
+        q = np.lib.stride_tricks.sliding_window_view(np.asarray(x[a * H:(b - 1) * H + N], np.float32), N)[::H] * w
+        return np.fft.rfft(q, axis=1).astype(np.complex64)
+    f = np.fft.rfftfreq(N, 1 / SR)
+    b_ = (f > 200) & (f < 5000)
+    e = np.empty(n, np.float32)
+    for a in range(0, n, 256):
+        e[a:a + 256] = 10 * np.log10((np.abs(spektr(a, min(n, a + 256))[:, b_]) ** 2).sum(1) + 1)
+    bor = e[e > 20]                                    # raqamli jimlik emas
+    if len(bor) < 40:
+        return False
+    jim = np.where((e > 20) & (e <= np.percentile(bor, 12)))[0]
+    S, k_ = np.zeros(len(f)), 0
+    for i in jim[:: max(1, len(jim) // 600)]:
+        S += np.abs(spektr(i, i + 1)[0]) ** 2; k_ += 1
+    S = np.convolve(np.pad(S / k_, 2, "edge"), np.ones(5) / 5, "valid") * 1.25 + 1
+    # pauza egri chizig'i: nutq tugab 0.35 s o'tgach ohista pasayadi, nutqdan sal oldin ochiladi (so'z boshini kesmaydi)
+    past = None
+    if pauza:
+        nutq = e > (np.percentile(bor, 90) + np.percentile(bor, 12)) / 2 - 6
+        ochiq = np.convolve(nutq, np.ones(2 * int(0.35 * SR / H) + 1), "same") > 0
+        o = np.hanning(2 * int(0.22 * SR / H) + 3); past = 1 - pauza * (1 - np.convolve(np.pad(ochiq.astype(float), len(o) // 2, "edge"), o / o.sum(), "valid"))
+    G0, oldin, dum = np.ones(len(f), np.float32), np.zeros(len(f), np.float32), np.zeros(N - H, np.float32)
+    ys = np.ones(9) / 9
+    with open(chiqish, "wb") as c:
+        for a in range(0, n, 256):
+            X = spektr(a, min(n, a + 256))
+            P = (np.abs(X) ** 2 / S).astype(np.float32)                 # signal/shovqin nisbati
+            for i in range(len(X)):
+                ksi = 0.97 * oldin + 0.03 * np.maximum(P[i] - 1, 0)      # oldingi kadrga tayanib silliq baholanadi: bijirlash chiqmaydi
+                ksi = np.maximum(ksi, 0.25 * np.maximum(np.convolve(P[i], ys, "same") - 1.6, 0))      # nutq boshlanganda darrov ochiladi
+                g = np.maximum(ksi / (1 + ksi), eng_past)
+                oldin = g * g * P[i]
+                g = np.convolve(np.pad(g, 2, "edge"), np.ones(5) / 5, "valid")
+                G0 = np.where(g > G0, 0.35 * G0 + 0.65 * g, 0.85 * G0 + 0.15 * g)
+                X[i] *= G0 * (past[a + i] if past is not None else 1)
+            Y = np.fft.irfft(X, N, axis=1).astype(np.float32) * w
+            y = np.zeros(len(X) * H + N - H, np.float32)
+            y[:N - H] = dum
+            for i in range(len(X)):
+                y[i * H:i * H + N] += Y[i]
+            dum = y[len(X) * H:].copy()
+            c.write(np.clip(y[:len(X) * H] / 2, -32767, 32767).astype(np.int16).tobytes())       # oyna^2 yig'indisi (4 marta qoplash) = 2
+        c.write(np.clip(dum / 2, -32767, 32767).astype(np.int16).tobytes())
+    return True
+
+
+async def studiya(ovoz, papka, fmt, sher=False):
     """Ovozni professional tabrikdek qiladi -> (tayyorlangan fayl, yakuniy filtr). Bo'lmasa (None, filtr) — asl ovoz ishlatiladi."""
     try:
         xom, tayyor = os.path.join(papka, "studiya.pcm"), os.path.join(papka, "studiya.wav")
         kod, _ = await ishga(["-i", ovoz, "-vn", "-ac", "1", "-ar", "44100", "-f", "s16le", xom])
         t = await asyncio.to_thread(ovoz_tahlil, xom) if kod == 0 else None
+        manba = ["-i", ovoz]
+        if t and (t[0] - t[1] < 38 or sher):           # shovqin haqiqatan bor bo'lsagina, o'lchab va silliq tozalanadi
+            sof = os.path.join(papka, "sof.pcm")
+            if await asyncio.to_thread(shovqin_tozala, xom, sof, 0.28 if t[0] - t[1] < 28 else 0.4, 0.4 if sher else 0.0):
+                manba = ["-f", "s16le", "-ar", "44100", "-ac", "1", "-i", sof]
         if os.path.exists(xom):
             os.remove(xom)
         if t:
             daraja, shovqin, tembr = t
             snr = daraja - shovqin
             z = [fmt, "highpass=f=65"]
-            if snr < 38:                               # shovqin haqiqatan bor bo'lsagina, o'lchangan darajasida va yengil tozalanadi
-                z.append(f"afftdn=nf={max(-80.0, min(-22.0, shovqin)):.0f}:nr={10 if snr < 28 else 6}")
-            z += [tembr_filtri(tembr, snr >= 38), f"volume={max(-20.0, min(40.0, -20 - daraja)):.2f}dB",
+            z.append(tembr_filtri(tembr, snr >= 38))
+            if sher:                                   # she'r o'qish: iliqroq ovoz, yumshoq «s/sh»
+                z += ["equalizer=f=220:t=q:w=0.8:g=1.8", "equalizer=f=3000:t=q:w=1:g=-1", "deesser=i=0.3:m=0.5:f=0.5"]
+            z.append(f"volume={max(-20.0, min(40.0, -20 - daraja)):.2f}dB")
+            z += [
                   "acompressor=threshold=-19dB:ratio=2:attack=8:release=140:knee=6"]
-            _, err = await ishga(["-i", ovoz, "-vn", "-af", ",".join(z) + ",ebur128=framelog=quiet", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", tayyor])
+            _, err = await ishga(manba + ["-vn", "-af", ",".join(z) + ",ebur128=framelog=quiet", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", tayyor])
+            if manba[0] == "-f":
+                os.remove(manba[-1])
             i = re.search(r"I:\s+(-?[\d.]+) LUFS", err[err.rfind("Summary:"):])
             if i and float(i[1]) > -60 and os.path.exists(tayyor):
                 log.info("Studiya: nutq %.1f dB, shovqin %.1f dB, tembr %s, I=%s", daraja, shovqin, [round(v, 1) for v in tembr], i[1])
@@ -467,7 +535,7 @@ async def studiya(ovoz, papka, fmt):
 EXO_KUCH = 0.34                          # aks-sado balandligi ovozga nisbatan (~ -9 dB)
 
 
-def exo_zal(SR=44100):
+def exo_zal(SR=44100, exo_bor=True):
     """Katta zal aks-sadosi (2.2 s) + chap-o'ngdan almashib so'nadigan 3 ta exo -> impuls (n, 2)."""
     import numpy as np
     n, g = int(2.4 * SR), np.random.default_rng(7)
@@ -489,13 +557,13 @@ def exo_zal(SR=44100):
         i = int(vaqt_ * SR)
         exo[i:i + m, 0] += x * bal * chap
         exo[i:i + m, 1] += x * bal * ong
-    return (zal * 0.8 + exo).astype(np.float32)
+    return (zal * 0.8 + (exo if exo_bor else 0)).astype(np.float32)
 
 
-def exo_yolak(ovoz_pcm, chiqish):
+def exo_yolak(ovoz_pcm, chiqish, exo_bor=True, kuch=None):
     """Tayyor ovoz yo'lagidan (s16 stereo) faqat aks-sado yo'lagini yasaydi -> qo'shiladigan balandlik. Bo'laklab ishlaydi: xotira kam ketadi."""
     import numpy as np
-    zal = exo_zal()
+    zal = exo_zal(exo_bor=exo_bor)
     Z, N = len(zal), 1 << 18
     H = N - Z + 1
     q = np.fft.rfft(zal, N, axis=0)
@@ -515,7 +583,7 @@ def exo_yolak(ovoz_pcm, chiqish):
             quruq += float((x.astype(np.float64) ** 2).sum()); ho_l += float((y ** 2).sum()) / 2; soni += len(x)
             o.write(np.clip(y, -32767, 32767).astype(np.int16).tobytes())
         o.write(np.clip(dum * 0.5, -32767, 32767).astype(np.int16).tobytes())
-    return EXO_KUCH * min(4.0, (quruq / ho_l) ** 0.5) if ho_l > 0 else 0.0
+    return (kuch or EXO_KUCH) * min(4.0, (quruq / ho_l) ** 0.5) if ho_l > 0 else 0.0
 
 
 def gap_boshlari(pcm):
@@ -805,6 +873,60 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
               for i, (a, b) in enumerate(qismlar)]
     return out, {"L": L, "qismlar": info_q, "dur": dur, "usul": usul, "izoh": izoh, "qoshiq": bool(qoshiq),
                  "toifa": toifa, "q_nom": q_nom, **{k: (t or {}).get(k) for k in ("sher_izoh", "matn", "model")}}
+
+
+async def sher_oqi(ovoz, musiqa, papka, exo=False, jarayon=None):
+    """She'r o'qish: telefonda yozilgan ovoz -> studiya ishlovi, yengil zal aks-sadosi, ostida ta'sirli musiqa
+    (gapirilganda biroz pasayadi, pauzalarda ko'tariladi), boshida va oxirida musiqali kirish-chiqish. -> (mp3, ma'lumot)"""
+    j = jarayon or (lambda f, m: None)
+    j(6, "Yozuv tekshirilmoqda")
+    toza = os.path.join(papka, "yozuv.wav")            # brauzer yozgan faylda davomiylik yozilmaydi — avval oddiy WAV
+    kod, _ = await ishga(["-i", ovoz, "-vn", "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", toza])
+    dur = (await malumot(toza))["dur"] if kod == 0 and os.path.exists(toza) else 0
+    if not dur or dur < 3:
+        raise MontajXato("Yozuv juda qisqa yoki ovoz yozilmagan. Mikrofonga ruxsat berib, qayta yozing.")
+    pcm = await pcm_oqi(toza)
+    e = _kuch(pcm)
+    import numpy as np
+    nutq = await asyncio.to_thread(bolaklar, pcm) if len(e) and np.percentile(e, 98) > -52 and np.percentile(e, 98) - np.percentile(e, 5) > 6 else None
+    if not nutq:
+        raise MontajXato("Yozuvda ovoz eshitilmadi. Telefonni og'zingizga 15-20 sm yaqin tutib, qayta yozing.")
+    a, b = max(0.0, nutq[0][0] - 0.15), min(dur, nutq[-1][1] + 0.35)       # boshidagi va oxiridagi jimlik kesiladi
+    kesik = os.path.join(papka, "kesik.wav")
+    await ishga(["-i", toza, "-af", f"atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={max(0.0, b - a - 0.12):.3f}:d=0.12", "-c:a", "pcm_s16le", kesik])
+    uzun, L, TAIL = b - a, 4.0 if musiqa else 0.3, 5.0 if musiqa else 2.0
+    jami = L + uzun + TAIL
+    fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    j(15, "Ovozga studiya ishlovi berilmoqda")
+    ishlangan, filtr = await studiya(kesik, papka, fmt, sher=True)
+    if OGIR.locked():
+        j(30, "Boshqa montaj tugashi kutilmoqda")
+    async with OGIR:
+        v, manba = os.path.join(papka, "ovoz.pcm"), []
+        kod, err = await ishga(["-i", ishlangan or kesik, "-vn", "-af", filtr, "-ar", "44100", "-ac", "2", "-f", "s16le", v])
+        if kod != 0 or not os.path.exists(v):
+            raise MontajXato("Ovozni tayyorlab bo'lmadi. Qayta yozib ko'ring.")
+        manba.append((v, L, 1.0))
+        j(40, "Zal aks-sadosi qo'shilmoqda")
+        z = os.path.join(papka, "zal.pcm")
+        manba.append((z, L, await asyncio.to_thread(exo_yolak, v, z, bool(exo), EXO_KUCH if exo else 0.2)))
+        if musiqa:
+            j(55, "Fon musiqa moslanmoqda")
+            m = await jimlikni_kes(musiqa, os.path.join(papka, "sher_mus.wav"))
+            mp = os.path.join(papka, "mus.pcm")
+            fg = (f"[0:a]{fmt},{TEKIS},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,atrim=0:{jami:.3f},asetpts=PTS-STARTPTS,"
+                  f"afade=t=in:d=1.2:curve=qsin,afade=t=out:st={jami - 4.2:.3f}:d=4.2:curve=qsin[m];"
+                  f"[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo,adelay={int(L * 1000)}|{int(L * 1000)},apad[v];"
+                  f"[m][v]sidechaincompress=threshold=0.03:ratio=2.2:attack=180:release=900:knee=6[o]")
+            kod, err = await ishga(["-stream_loop", "-1", "-i", m, "-f", "s16le", "-ar", "44100", "-ac", "2", "-i", v, "-filter_complex", fg,
+                                    "-map", "[o]", "-t", f"{jami:.3f}", "-ar", "44100", "-ac", "2", "-f", "s16le", mp])
+            if kod != 0 or not os.path.exists(mp):
+                log.error("She'r musiqasi: %s", err[-300:])
+                raise MontajXato("Fon musiqani qo'shib bo'lmadi. Boshqa musiqa tanlang.")
+            manba.append((mp, 0.0, 0.4))
+        out = os.path.join(papka, "sher_montaj.mp3")
+        await asyncio.to_thread(yolak_qosh, manba, jami, "256k", out, lambda p: j(70 + int(p * 25), "Yakuniy montaj qilinmoqda"))
+    return out, {"dur": jami}
 
 
 async def jimlikni_kes(kirish, chiqish, max_sek=420):
