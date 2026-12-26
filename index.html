@@ -109,14 +109,22 @@
   #sherOqi #oq-exo{padding:11px 16px}
   .m-oqish{--nur:#ff8f8f;background:linear-gradient(110deg,rgba(220,70,110,.72),rgba(130,60,200,.58));border-color:rgba(255,170,190,.8)}
   .oq-yoz{text-align:center}#oq-vaqt{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:1px}
-  #oq-tolqin{display:block;width:100%;height:64px;margin:6px 0 12px}
-  #oq-mik{width:92px;height:92px;border-radius:50%;border:4px solid #fff;background:rgba(255,255,255,.14);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
-  #oq-mik i{display:block;width:66px;height:66px;border-radius:50%;background:#f03a4c;transition:.2s}
-  #oq-mik.yoz i{width:34px;height:34px;border-radius:8px}#oq-mik:active{transform:scale(.96)}
-  .oq-kichik{display:inline-block;margin:8px 5px 0;padding:11px 18px;border-radius:14px;border:1.5px solid rgba(200,220,255,.5);background:rgba(20,40,110,.5);color:#fff;font:600 15px inherit;font-family:inherit;cursor:pointer}
-  #oq-eshit{width:100%;margin-top:12px}
-  #oq-matn,#oq-nom,#oq-fon{width:100%;box-sizing:border-box;padding:12px 14px;border-radius:14px;border:1.5px solid rgba(190,210,255,.45);background:#14225a;color:#fff;font:16px inherit;font-family:inherit}
-  #oq-matn{resize:vertical;line-height:1.5}#sherOqi.yozilmoqda #oq-matn{font-size:20px;height:33vh}#sherOqi.yozilmoqda.matnsiz #oq-matn-k,#sherOqi.yozilmoqda #oq-matn-k .yorliq{display:none}#sherOqi.yozilmoqda .karta{margin-bottom:10px}
+  #oq-tolqin{display:block;width:100%;height:44px;margin:4px 0 8px}
+  .oq-tugs{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:8px}
+  #oq-mik{flex:none;width:88px;height:88px;border-radius:50%;border:4px solid #fff;background:rgba(255,255,255,.14);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;touch-action:manipulation}
+  #oq-mik i{display:block;width:62px;height:62px;border-radius:50%;background:#f03a4c;pointer-events:none}
+  #oq-mik.yoz{width:64px;height:64px}#oq-mik.yoz i{width:26px;height:26px;border-radius:7px}#oq-mik:active{transform:scale(.96)}
+  .oq-kichik{display:inline-block;margin:8px 0 0;padding:13px 18px;border-radius:14px;border:1.5px solid rgba(200,220,255,.5);background:#1b2f7c;color:#fff;font-weight:600;font-size:15px;font-family:inherit;cursor:pointer;touch-action:manipulation}
+  .oq-tugs .oq-kichik{margin:0;flex:1;padding:14px 6px;white-space:nowrap}.oq-ok{background:#1f9d62;border-color:#b9f5d6}
+  .oq-fayl{position:relative;overflow:hidden}.oq-fayl input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:0}
+  .oq-tan{display:flex;gap:10px;margin:10px 0}.oq-tan button,#oq-fon-t{flex:1;padding:13px 6px;border-radius:14px;border:1.5px solid rgba(200,220,255,.5);background:#2a44a8;color:#fff;font-weight:600;font-size:15px;font-family:inherit;cursor:pointer}
+  #oq-eshit{width:100%;margin-top:12px}.oq-fonq{display:flex;gap:10px}.oq-fonq select{flex:1;min-width:0}#oq-fon-t{flex:none;width:58px;font-size:20px;padding:0}
+  #oq-matn,#oq-nom,#oq-fon{width:100%;box-sizing:border-box;padding:12px 14px;border-radius:14px;border:1.5px solid rgba(190,210,255,.45);background:#14225a;color:#fff;font-size:16px;font-family:inherit;text-align:left}
+  #oq-matn{resize:vertical;line-height:1.5}
+  #oq-oqi{display:none;white-space:pre-wrap;font-size:23px;line-height:1.6;font-weight:600;padding:6px 4px 270px;color:#fff;text-shadow:0 1px 3px rgba(0,0,40,.7)}
+  #sherOqi.yozilmoqda #oq-matn-k{display:none}#sherOqi.yozilmoqda #oq-oqi{display:block}
+  #sherOqi.yozilmoqda .oq-yoz{position:fixed;left:10px;right:10px;bottom:10px;margin:0;z-index:20;padding:10px 14px 12px;background:#132463;backdrop-filter:none;-webkit-backdrop-filter:none;animation:none}
+  #sherOqi.yozilmoqda #oq-vaqt{font-size:28px}#sherOqi.yozilmoqda #oq-montaj{display:none}
   .exo-i{font-size:19px;flex:none}.exo-m{flex:1;min-width:0}.exo-m b{display:block;font-size:15.5px}.exo-m small{display:none}
   .exo-k{flex:none;width:44px;height:25px;border-radius:13px;background:rgba(8,20,64,.75);border:2px solid rgba(200,225,255,.55);position:relative;transition:.2s}
   .exo-k::after{content:'';position:absolute;left:2px;top:2px;width:17px;height:17px;border-radius:50%;background:#cfe0ff;transition:.2s}
@@ -1013,25 +1021,27 @@
 <section class="ekran" id="sherOqi">
   <div class="tepa"><button class="orqa" data-orqa="bosh">←</button><h2>🎤 She'r o'qish</h2></div>
   <div class="karta" id="oq-matn-k">
-    <div class="yorliq">She'r matni (yozayotganda qarab o'qish uchun)</div>
-    <textarea id="oq-matn" rows="3" placeholder="She'rni shu yerga qo'ying. Shart emas."></textarea>
+    <div class="yorliq">She'rni tanlang yoki yozing</div>
+    <div class="oq-tan"><button id="oq-toifa">📂 Toifadan</button><button id="oq-izla">🔍 Izlash</button></div>
+    <textarea id="oq-matn" rows="6" placeholder="Tanlangan she'r shu yerda chiqadi. O'zingiz ham yozishingiz mumkin."></textarea>
   </div>
+  <div id="oq-oqi"></div>
   <div class="karta oq-yoz">
     <div id="oq-vaqt">00:00</div>
-    <canvas id="oq-tolqin" height="64"></canvas>
-    <button id="oq-mik" aria-label="Yozish"><i></i></button>
+    <canvas id="oq-tolqin" height="44"></canvas>
+    <div class="oq-tugs"><button class="oq-kichik" id="oq-pauza">⏸ Pauza</button><button id="oq-mik" aria-label="Yozish"><i></i></button><button class="oq-kichik oq-ok" id="oq-ok">✅ Tayyor</button></div>
     <p class="izoh" id="oq-izoh">Yozish uchun qizil tugmani bosing</p>
-    <button class="oq-kichik" id="oq-pauza" style="display:none">⏸ Pauza</button>
     <audio id="oq-eshit" controls style="display:none"></audio>
     <button class="oq-kichik" id="oq-qayta" style="display:none">🔄 Qayta yozish</button>
-    <label class="oq-kichik" id="oq-fayl-l">📁 Tayyor yozuvni tanlash<input type="file" id="oq-fayl" accept="audio/*" hidden></label>
+    <label class="oq-kichik oq-fayl" id="oq-fayl-l">📁 Telefondagi yozuvni tanlash<input type="file" id="oq-fayl" accept="audio/*,video/*"></label>
   </div>
   <div id="oq-sozlar" style="display:none">
     <div class="karta">
       <div class="yorliq">She'r nomi</div>
       <input type="text" id="oq-nom" maxlength="60" placeholder="Masalan: Ukam bo'ladi">
       <div class="yorliq" style="margin-top:14px">Fon musiqa</div>
-      <select id="oq-fon"></select>
+      <div class="oq-fonq"><select id="oq-fon"></select><button id="oq-fon-t" style="display:none" aria-label="Eshitib ko'rish"><span class="pk-i">🎧</span></button></div>
+      <div class="ak-bar" id="oq-fon-b"><i></i></div>
     </div>
     <button class="karta exo" id="oq-exo" role="switch" aria-checked="false"><span class="exo-i">✨</span><span class="exo-m"><b>Qaytuvchi exo</b></span><i class="exo-k"></i></button>
   </div>
@@ -1175,7 +1185,7 @@ function ochish(id) {
   if (['profil', 'olmos', 'aiMontaj', 'slaydshou'].includes(id) && typeof olmosYukla === 'function') olmosYukla();
   if ((id === 'musiqalarim' || id === 'aiMontaj') && typeof umumiyYukla === 'function' && !musYuk && Date.now() - umumiyVaqt > 3000) umumiyYukla();
   if (id === 'olmos') { const kut = (OLM.tolovlar || []).find(t => t.holat === 'kutilmoqda'); $('#o-kut').onclick = kut ? () => { ochish('tolov'); tolovKutish(kut.id); $('#t-paket').innerHTML = `<span class="olm-p-i">💎</span><div><b>${kut.olmos} olmos</b><small>To'lov #${kut.id}</small></div>`; } : null; }
-  if (joriy === 'sherOqi' && id !== 'sherOqi' && typeof oqToxtat === 'function') oqToxtat();
+  if (joriy === 'sherOqi' && !['sherOqi', 'sherTanlash'].includes(id) && typeof oqToxtat === 'function') oqToxtat();
   joriy = id; window.scrollTo(0, 0);
   if (id === 'sherOqi') oqChiz();
   if (id === 'profil') profilChiz();
@@ -2045,7 +2055,8 @@ function saChiz() {
 // --- audio montaj uchun she'r tanlash: toifalar yoki izlash ---
 let stToifa = null, stRejim = 'toifa', stSher = null;
 const stHammasi = () => SHERLAR.flatMap(t => sherlarim.filter(x => x.c === t.id).map(x => ({ t, sh: x, k: 'o:' + x.i })).concat(sherTayyor(t).map(sh => ({ t, sh, k: 'b:' + sherKalit(t, sh) }))));
-function stOch(rejim) {
+function stOch(rejim, qayerdan = 'aiMontaj') {
+  ota.sherTanlash = qayerdan;
   stRejim = rejim; stToifa = null; $('#st-inp').value = '';
   $('#st-izla').classList.toggle('ochiq', rejim === 'izla'); ochish('sherTanlash'); stChiz();
   if (rejim === 'izla') $('#st-inp').focus();
@@ -2060,7 +2071,7 @@ function stQator(y, sozlar) {
     s.split(/(\s+)/).forEach(z => { const n = qidirNormal(z); if (n && sozlar.some(w => n.includes(w))) { const m = document.createElement('mark'); m.textContent = z; el.appendChild(m); } else el.appendChild(document.createTextNode(z)); }); };
   yoz(b.querySelector('b'), y.sh.t); b.querySelector('small').textContent = y.t.n;
   yoz(b.querySelector('p'), satr.slice(k, k + 2).join('\n'));
-  b.onclick = () => { stSher = y; stTanChiz(); ochish('aiMontaj'); $('#st-tan').scrollIntoView({ block: 'center' }); if (tg && tg.HapticFeedback) tg.HapticFeedback.selectionChanged && tg.HapticFeedback.selectionChanged(); };
+  b.onclick = () => { if (ota.sherTanlash === 'sherOqi') return oqSher(y); stSher = y; stTanChiz(); ochish('aiMontaj'); $('#st-tan').scrollIntoView({ block: 'center' }); if (tg && tg.HapticFeedback) tg.HapticFeedback.selectionChanged && tg.HapticFeedback.selectionChanged(); };
   return b;
 }
 function stChiz() {
@@ -3012,28 +3023,31 @@ function oqKor() { $('#m-oqish').style.display = OLM.admin || umumiy.admin ? '' 
 function oqVaqt() { return oqYig + (oqRec && oqRec.state === 'recording' ? (Date.now() - oqT0) / 1000 : 0); }
 function oqChiz() {
   const yoz = !!oqRec, bor = !!oqBlob && !yoz;
-  $('#sherOqi').classList.toggle('yozilmoqda', yoz); $('#sherOqi').classList.toggle('matnsiz', !$('#oq-matn').value.trim()); $('#oq-mik').classList.toggle('yoz', yoz);
+  $('#sherOqi').classList.toggle('yozilmoqda', yoz);
+  if (yoz) $('#oq-oqi').textContent = $('#oq-matn').value.trim() || "She'rni yoddan o'qing…"; $('#oq-mik').classList.toggle('yoz', yoz);
   $('#oq-mik').style.display = bor ? 'none' : ''; $('#oq-tolqin').style.display = yoz ? 'block' : 'none';
-  $('#oq-pauza').style.display = yoz ? '' : 'none'; $('#oq-pauza').textContent = yoz && oqRec.state === 'paused' ? '▶ Davom etish' : '⏸ Pauza';
+  $('#oq-pauza').style.display = $('#oq-ok').style.display = yoz ? '' : 'none'; $('#oq-pauza').textContent = yoz && oqRec.state === 'paused' ? '▶ Davom' : '⏸ Pauza';
   $('#oq-eshit').style.display = $('#oq-qayta').style.display = $('#oq-sozlar').style.display = bor ? '' : 'none';
   $('#oq-fayl-l').style.display = yoz || bor ? 'none' : '';
   $('#oq-montaj').disabled = !bor;
-  $('#oq-izoh').textContent = yoz ? (oqRec.state === 'paused' ? "Pauza. Davom etish yoki to'xtatish mumkin" : "Yozilmoqda… tugatish uchun qizil tugmani bosing")
+  $('#oq-izoh').textContent = yoz ? (oqRec.state === 'paused' ? "Pauza. Davom eting yoki «Tayyor»ni bosing" : "Yozilmoqda… tugatish uchun «Tayyor»ni bosing")
     : bor ? "Eshitib ko'ring. Yoqsa, pastdagi tugma bilan montaj qiling" : "Yozish uchun qizil tugmani bosing. Tinch joyda, telefonni og'izdan 15–20 sm uzoqda tuting";
   if (!yoz && !bor) $('#oq-vaqt').textContent = '00:00';
   const f = $('#oq-fon'), t = f.value, r = [...umumiy.fonlar, ...kutubxona.filter(x => x.t === 'fon' && !umumiy.fonlar.some(y => y.f === x.f))];
   f.innerHTML = ''; [["", "🎲 Avto (ta'sirli musiqa)"], ['yoq', '🚫 Musiqasiz']].concat(r.map(x => [x.f, '🎵 ' + toza(x.n)])).forEach(([v, n]) => f.add(new Option(n, v))); f.value = t; if (f.selectedIndex < 0) f.value = '';
+  oqFonTugma();
 }
 function oqTolqin(an) {
   const c = $('#oq-tolqin'), g = c.getContext('2d'), d = new Uint8Array(an.fftSize); oqIz = [];
+  let soat = '';
   (function chiz() {
     if (!oqRec) return;
     if (oqRec.state === 'recording') { an.getByteTimeDomainData(d); let m = 0; for (const v of d) m = Math.max(m, Math.abs(v - 128)); oqIz.push(m / 128); }
-    const w = c.width = c.clientWidth || 300, h = c.height, n = Math.floor(w / 5); oqIz = oqIz.slice(-n);
+    const kw = c.clientWidth || 300; if (c.width !== kw) c.width = kw; const h = c.height, n = Math.floor(kw / 5); oqIz = oqIz.slice(-n); g.clearRect(0, 0, kw, h);
     oqIz.forEach((v, i) => { const b = Math.max(3, Math.min(1, v * 1.6) * h); g.fillStyle = v > .97 ? '#ff5a5a' : '#ffb3cf'; g.fillRect(i * 5, (h - b) / 2, 3, b); });
-    $('#oq-vaqt').textContent = pleerVaqt(oqVaqt());
+    const v = pleerVaqt(oqVaqt()); if (v !== soat) $('#oq-vaqt').textContent = soat = v;
     if (oqVaqt() >= OQ_MAX) return oqToxtat();
-    oqTimer = setTimeout(chiz, 60);
+    oqTimer = setTimeout(chiz, 100);
   })();
 }
 async function oqBoshla() {
@@ -3049,7 +3063,9 @@ async function oqBoshla() {
   const tur = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t)) || '';
   const bol = [], rec = new MediaRecorder(oqOqim, Object.assign({ audioBitsPerSecond: 192000 }, tur ? { mimeType: tur } : {}));
   rec.ondataavailable = e => { if (e.data && e.data.size) bol.push(e.data); };
+  let bitdi = false;
   rec.onstop = () => {
+    if (bitdi) return; bitdi = true;
     clearTimeout(oqTimer); oqRec = null;
     if (oqOqim) oqOqim.getTracks().forEach(t => t.stop()); oqOqim = null;
     if (oqCtx) oqCtx.close().catch(() => {}); oqCtx = null;
@@ -3066,7 +3082,26 @@ async function oqBoshla() {
   if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
   oqChiz();
 }
-function oqToxtat() { if (!oqRec || oqRec.state === 'inactive') return; oqYig = oqVaqt(); oqRec.stop(); }
+function oqToxtat() {
+  const r = oqRec; if (!r) return;
+  oqYig = oqVaqt(); oqT0 = Date.now();
+  try { if (r.state !== 'inactive') r.stop(); } catch (e) {}
+  setTimeout(() => { if (oqRec === r) r.onstop(); }, 1200);      // ba'zi telefonlarda «to'xtadi» xabari kelmay qoladi
+}
+// she'r tanlash: ilovadagi toifalar va izlash oynasi shu bo'lim uchun ham ishlaydi
+function oqSher(y) { $('#oq-matn').value = y.sh.m; $('#oq-nom').value = y.sh.t; oqBalandlik(); ochish('sherOqi'); }
+function oqBalandlik() { const m = $('#oq-matn'); m.style.height = 'auto'; m.style.height = Math.min(420, Math.max(150, m.scrollHeight + 4)) + 'px'; }
+$('#oq-matn').addEventListener('input', oqBalandlik);
+$('#oq-toifa').onclick = () => { stToifa = null; stOch('toifa', 'sherOqi'); };
+$('#oq-izla').onclick = () => stOch('izla', 'sherOqi');
+$('#oq-ok').onclick = () => oqToxtat();
+// tanlangan fon musiqani eshitib ko'rish
+const oqFonX = () => { const f = $('#oq-fon').value; return [...umumiy.fonlar, ...kutubxona].find(x => x.f === f); };
+function oqFonTugma() {
+  const x = oqFonX(), b = $('#oq-fon-t'); b.style.display = x && x.s ? '' : 'none'; $('#oq-fon-b').dataset.pbar = x ? 'mus:' + x.f : '-';
+  if (x) ijroTugma(b, 'mus:' + x.f, () => eshitUrl(x.f, x.s), '🎧'); ijroBelgila();
+}
+$('#oq-fon').onchange = () => { const chaldi = !pleer.paused; pleer.pause(); oqFonTugma(); const x = oqFonX(); if (chaldi && x && x.s) ijro('mus:' + x.f, eshitUrl(x.f, x.s)); };
 function oqOl(f) { oqBlob = f; if (oqUrl) URL.revokeObjectURL(oqUrl); oqUrl = URL.createObjectURL(f); $('#oq-eshit').src = oqUrl; }
 $('#oq-mik').onclick = () => oqRec ? oqToxtat() : oqBoshla();
 $('#oq-pauza').onclick = () => { if (!oqRec) return; if (oqRec.state === 'recording') { oqYig = oqVaqt(); oqRec.pause(); } else { oqT0 = Date.now(); oqRec.resume(); } oqChiz(); };
