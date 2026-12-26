@@ -389,10 +389,80 @@ def yolak_qosh(manba, jami, sifat, out, jarayon=None):
         raise RuntimeError(err[-200:])
 
 
-# «Exo va nafislik»: ovozning o'zi tiniq qoladi (guldurak pasayadi, aniqlik va yumshoq tekislik qo'shiladi),
-# zal aks-sadosi va so'nib boruvchi exo esa alohida yo'lak bo'lib ostidan qo'shiladi.
-NAFIS = ("highpass=f=75,equalizer=f=280:t=q:w=1:g=-2,equalizer=f=3400:t=q:w=1:g=1.5,treble=g=2:f=9000,"
-         "acompressor=threshold=0.09:ratio=2:attack=15:release=180:knee=6")
+# ---------------- Ovozga studiya ishlovi ----------------
+# Namuna: professional montajchi qilgan tabrikning o'lchovi. Pastki tovushlar to'laroq, 2-3 kHz (quloqqa qattiq joyi) yumshoqroq,
+# yuqorisi tiniq; balandlik ~ -13 LUFS, cho'qqilar cheklangan. Yozuvning o'z tembri ham o'lchanib, namunaga yaqinlashtiriladi.
+STUDIYA_LUFS = -13.5
+TEMBR = [  # (chastota chegarasi dan, gacha, namuna yozuvning spektri dB, tuzatish dB: siqishdan keyin montajchinikidek chiqadigan qilib o'lchangan)
+    (60, 90, -14.1, -0.4), (90, 130, -15.4, 0.0), (130, 190, -3.0, 0.0), (190, 280, 8.0, 0.3), (280, 400, 2.4, 0.0), (400, 570, 5.0, 0.2),
+    (570, 800, 3.6, 0.4), (800, 1150, -2.1, 0.0), (1150, 1650, -4.0, -1.4), (1650, 2350, -2.4, -3.9), (2350, 3350, -7.6, -4.5),
+    (3350, 4800, -16.4, -2.7), (4800, 6800, -25.0, 0.0), (6800, 9700, -30.5, 1.8), (9700, 13500, -30.4, 1.6), (13500, 18000, -36.3, 1.2)]
+
+
+def ovoz_tahlil(pcm_fayl, SR=44100):
+    """Nutqning balandligi (dB), pauzadagi shovqin (dB) va tembri (TEMBR oraliqlari bo'yicha dB)."""
+    import numpy as np
+    x = np.memmap(pcm_fayl, np.int16, "r")
+    N = 4096
+    m = len(x) // N
+    e = np.array([float((x[i * N:(i + 1) * N].astype(np.float32) ** 2).mean()) for i in range(m)]) / 32768 ** 2 + 1e-12
+    bor = e[e > 1e-9]                                  # butunlay raqamli jimlik hisobga olinmaydi
+    if len(bor) < 10:
+        return None
+    kuchli = np.where(e > np.percentile(bor, 95) / 100)[0]
+    jim = e[e < np.percentile(bor, 95) / 1000]
+    qadam = max(1, len(kuchli) // 1500)
+    oyna, S = np.hanning(N), np.zeros(N // 2 + 1)
+    for i in kuchli[::qadam]:
+        S += np.abs(np.fft.rfft(x[i * N:(i + 1) * N] / 32768 * oyna)) ** 2
+    f = np.fft.rfftfreq(N, 1 / SR)
+    t = [10 * float(np.log10(S[(f >= a) & (f < b)].mean() + 1e-12)) for a, b, *_ in TEMBR]
+    orta = sum(t[5:10]) / 5
+    shovqin = 10 * float(np.log10(np.median(jim))) if len(jim) >= 5 else 10 * float(np.log10(np.percentile(bor, 3)))
+    return 10 * float(np.log10(np.percentile(bor, 80))), shovqin, [v - orta for v in t]
+
+
+def tembr_filtri(tembr, toza=True):
+    """Yozuv tembridan namunadagi tembrga olib boradigan ekvalayzer."""
+    nuqta = []
+    for (a, b, namuna, odam), v in zip(TEMBR, tembr):
+        farq = namuna - v
+        if a < 350:                                    # pastki tovushlar har kimda har xil (erkak, ayol) — ozgina tuzatiladi
+            g = odam + max(-2.5, min(2.5, 0.25 * farq))
+        else:
+            g = odam + max(-5.0, min(5.0 if toza or a < 4800 else 0.0, 0.6 * farq))
+        nuqta.append(f"entry({(a * b) ** 0.5:.0f},{max(-6.0, min(8.0 if toza else 4.0, g)):.1f})")
+    return "firequalizer=gain_entry='" + ";".join(nuqta) + "':delay=0.02:zero_phase=on"
+
+
+async def studiya(ovoz, papka, fmt):
+    """Ovozni professional tabrikdek qiladi -> (tayyorlangan fayl, yakuniy filtr). Bo'lmasa (None, filtr) — asl ovoz ishlatiladi."""
+    try:
+        xom, tayyor = os.path.join(papka, "studiya.pcm"), os.path.join(papka, "studiya.wav")
+        kod, _ = await ishga(["-i", ovoz, "-vn", "-ac", "1", "-ar", "44100", "-f", "s16le", xom])
+        t = await asyncio.to_thread(ovoz_tahlil, xom) if kod == 0 else None
+        if os.path.exists(xom):
+            os.remove(xom)
+        if t:
+            daraja, shovqin, tembr = t
+            snr = daraja - shovqin
+            z = [fmt, "highpass=f=65"]
+            if snr < 38:                               # shovqin haqiqatan bor bo'lsagina, o'lchangan darajasida va yengil tozalanadi
+                z.append(f"afftdn=nf={max(-80.0, min(-22.0, shovqin)):.0f}:nr={10 if snr < 28 else 6}")
+            z += [tembr_filtri(tembr, snr >= 38), f"volume={max(-20.0, min(40.0, -20 - daraja)):.2f}dB",
+                  "acompressor=threshold=-19dB:ratio=2:attack=8:release=140:knee=6"]
+            _, err = await ishga(["-i", ovoz, "-vn", "-af", ",".join(z) + ",ebur128=framelog=quiet", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", tayyor])
+            i = re.search(r"I:\s+(-?[\d.]+) LUFS", err[err.rfind("Summary:"):])
+            if i and float(i[1]) > -60 and os.path.exists(tayyor):
+                log.info("Studiya: nutq %.1f dB, shovqin %.1f dB, tembr %s, I=%s", daraja, shovqin, [round(v, 1) for v in tembr], i[1])
+                return tayyor, f"{fmt},atrim=start=0.024,asetpts=PTS-STARTPTS,volume={max(-20.0, min(20.0, STUDIYA_LUFS - float(i[1]))):.2f}dB,alimiter=limit=0.84:attack=4:release=70:level=disabled"
+    except Exception:
+        log.exception("Studiya ishlovi")
+    I, choqqi = await balandlik(ovoz, fmt)
+    return None, f"{fmt},volume={max(-20.0, min(24.0, STUDIYA_LUFS - I)) if I is not None else 0.0:.2f}dB,alimiter=limit=0.84:attack=4:release=70:level=disabled"
+
+
+# «Exo va nafislik»: ovozning o'zi tiniq qoladi, zal aks-sadosi va so'nib boruvchi exo esa alohida yo'lak bo'lib ostidan qo'shiladi.
 EXO_KUCH = 0.34                          # aks-sado balandligi ovozga nisbatan (~ -9 dB)
 
 
@@ -528,7 +598,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     qoshiq     — qo'shiq fayli, None, yoki async fn(toifa, tahlil) -> (fayl, nom) — AI aniqlagan toifa bo'yicha tanlash
     chegara_fn — async (ovoz_path, dur, jarayon) -> {"qismlar": [{tur, bosh}], izoh, toifa} | None (vaqtlar aniq, so'z chegarasida)
     jarayon    — fn(foiz, matn) — bajarilish foizi
-    sozlama    — {"fon": past|orta|baland, "qoshiq_max": soniya, "tozala": bool, "exo": bool}
+    sozlama    — {"fon": past|orta|baland, "qoshiq_max": soniya, "exo": bool}
     """
     soz = sozlama or {}
     j = jarayon or (lambda f, m: None)
@@ -542,7 +612,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     if not musiqalar:
         raise MontajXato("Avval «Mening profilim → Fon musiqalarim» bo'limiga fon musiqa yuklang.")
     fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
-    olchov = asyncio.create_task(balandlik(ovoz, fmt + ("," + NAFIS if soz.get("exo") else "")))     # AI kutilayotgan paytda o'lchab qo'yiladi
+    ishlov = asyncio.create_task(studiya(ovoz, papka, fmt))      # AI kutilayotgan paytda ovozga ishlov beriladi
     izoh, usul, toifa, t = "", "pauza", "", None
     chegaralar, turlar = [], ["tabrik"]
     if chegara_fn:
@@ -619,17 +689,11 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         if b_dur < 1:
             raise MontajXato("Boshlang'ich musiqa juda qisqa yoki bo'sh. Sozlamalarda boshqasini yuklang.")
 
-    tozalash = "afftdn=nf=-28:nr=12," if soz.get("tozala") else ""
-    if soz.get("exo"):
-        tozalash += NAFIS + ","
-    # Ovoz sifati o'zgarmaydi: kesish, siqish, avtomatik tekislash yo'q — butun yozuvga bitta o'zgarmas balandlik beriladi,
-    # musiqa va qo'shiq esa ovozga moslanadi
-    j(47, "Ovoz balandligi o'lchanmoqda")
-    I, choqqi = await olchov
-    kuch = max(-20.0, min(-16 - I, -1.5 - choqqi, 24.0)) if I is not None else 0.0
-    moslik = max(0.4, min(1.3, 10 ** ((I + kuch + 16) / 20))) if I is not None else 1.0
+    j(47, "Ovozga studiya ishlovi berilmoqda")
+    ishlangan, filtr0 = await ishlov
+    moslik = 10 ** ((STUDIYA_LUFS + 16) / 20)          # musiqa va qo'shiq ovoz balandligiga moslanadi
     # Har bir yo'lak alohida, birin-ketin tayyorlanadi va diskda turadi: [(ffmpeg kirishi, filtr, boshlanishi, balandligi)]
-    yolaklar = [(["-i", ovoz], f"{fmt},{tozalash}volume={kuch:.2f}dB", L, 1.0)]
+    yolaklar = [(["-i", ishlangan or ovoz], filtr0, L, 1.0)]
     G = round(SOZ_FON.get(soz.get("fon"), SOZ_FON["orta"]) * moslik, 4)       # musiqa balandligi: butun davomida bir tekis
     for i, (a, b) in enumerate(qismlar):
         # keyingi musiqa aynan chegarada (oldingi qismning oxirgi so'zidan keyin) kiradi, oldingisi shu payt so'nadi
@@ -661,6 +725,8 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
             if kod != 0 or not os.path.exists(xom):
                 raise MontajXato("Montaj bajarilmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
             manba.append((xom, boshi, bal))
+            if i == 0 and ishlangan:
+                os.remove(ishlangan)                   # diskda joy band qilmasin
             if i == 0 and soz.get("exo"):
                 j(52, "Ovozga exo va nafislik berilmoqda")
                 try:
@@ -682,7 +748,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         j(95, "Boshlang'ich musiqa ulanmoqda")
         b_mp3, royxat, birga = (os.path.join(papka, x) for x in ("bosh_q.mp3", "bosh_r.txt", "tabrik_birga.mp3"))
         fo = min(1.5, b_dur / 3)
-        kod, err = await ishga(["-i", boshlangich, "-vn", "-af", f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100,afade=t=out:st={b_dur - fo:.3f}:d={fo:.3f}",
+        kod, err = await ishga(["-i", boshlangich, "-vn", "-af", f"loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100,afade=t=out:st={b_dur - fo:.3f}:d={fo:.3f}",
                                 "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", sifat, "-map_metadata", "-1", b_mp3], timeout=600)
         if kod == 0:
             with open(royxat, "w") as f:
