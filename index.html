@@ -582,6 +582,9 @@
   .mq{padding:14px 16px}
   .mq>b{display:block;font-size:18px;overflow-wrap:anywhere}
   .mq .ak-bar{margin:9px 0 0}
+  .pl-vaqt{display:flex;justify-content:space-between;width:100%;flex-basis:100%;margin:5px 0 0;font-size:13.5px;font-weight:600;line-height:1.2;color:#e3edff;font-variant-numeric:tabular-nums}
+  .pk .pl-vaqt{width:auto;margin:-3px 12px 9px}
+  .ss-m{flex-wrap:wrap}.ss-m .pl-vaqt{flex:0 0 100%;margin:-6px 0 3px}
   .mq-t{display:flex;gap:9px;margin-top:12px;position:relative}
   .mq-t button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-height:42px;padding:8px 6px;border-radius:13px;border:2px solid rgba(170,225,255,.8);color:#fff;font:700 14px system-ui,-apple-system,Roboto,sans-serif;
     background:linear-gradient(180deg,#3a9bf0,#1560cf 50%,#0f4fb6);box-shadow:0 3px 6px rgba(5,15,70,.4),inset 0 0 6px rgba(170,225,255,.45)}
@@ -1635,12 +1638,24 @@ function ijroBelgila() {
     if (e.tagName === 'BUTTON' && e.lastChild.nodeType === 3) e.lastChild.textContent = oyn ? 'Pauza' : 'Tinglash';
   });
   document.querySelectorAll('[data-pbar]').forEach(e => {
-    const men = e.dataset.pbar === pleerKim && pleer.duration;
-    e.style.display = e.dataset.pbar === pleerKim && pleer.currentTime > 0 ? 'block' : 'none';
-    if (men) e.firstElementChild.style.width = (pleer.currentTime / pleer.duration * 100) + '%';
+    const men = !!pleerKim && e.dataset.pbar === pleerKim, uz = men ? pleerUzun() : 0;
+    e.style.display = men ? 'block' : 'none';
+    if (men) e.firstElementChild.style.width = (uz ? Math.min(100, pleer.currentTime / uz * 100) : 0) + '%';
+    // chapda — o'tgan vaqt, o'ngda — umumiy vaqt
+    let v = e.nextElementSibling;
+    if (!v || !v.classList.contains('pl-vaqt')) { if (!men) return; v = document.createElement('div'); v.className = 'pl-vaqt'; v.innerHTML = '<span></span><span></span>'; e.after(v); }
+    v.style.display = men ? 'flex' : 'none';
+    if (men) { v.firstChild.textContent = pleerVaqt(pleer.currentTime); v.lastChild.textContent = uz ? pleerVaqt(uz) : '--:--'; }
   });
 }
-['play', 'pause', 'ended', 'timeupdate', 'waiting', 'playing'].forEach(h => pleer.addEventListener(h, ijroBelgila));
+function pleerVaqt(t) { t = Math.max(0, Math.floor(t || 0)); return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); }
+function pleerUzun() {      // umumiy vaqt: bazada yozilgani, bo'lmasa — faylning o'zidan
+  const f = pleerKim.startsWith('mus:') ? pleerKim.slice(4) : '';
+  const x = pleerKim === 'bosh' ? soz.bosh : f ? [...umumiy.fonlar, ...umumiy.qoshiqlar, ...kutubxona].find(y => y.f === f && +y.d > 0) : null;
+  const d = +(x && x.d) || (isFinite(pleer.duration) ? pleer.duration : 0) || 0;
+  return d && Math.max(d, pleer.currentTime);
+}
+['loadedmetadata', 'durationchange', 'play', 'pause', 'ended', 'timeupdate', 'waiting', 'playing'].forEach(h => pleer.addEventListener(h, ijroBelgila));
 function ijro(kalit, url) {
   if (pleerKim === kalit && pleer.src) { pleer.paused ? pleer.play().catch(() => {}) : pleer.pause(); return; }
   pleer.pause(); pleerKim = kalit; pleer.src = url; pleer.play().catch(() => { pleerKim = ''; ijroBelgila(); }); ijroBelgila();
