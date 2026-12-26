@@ -47,7 +47,7 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
 # Tabrikni tahlil qiladigan modellar: eng kuchlisidan boshlab, javob bermasa — keyingisi
 # Bepul rejada har bir modelning kunlik limiti alohida (kuchlilari ~20, yengillari ~500), shuning uchun:
-#   kuchli modellar — har montajda faqat BITTA asosiy tahlil uchun; qolgan aniqlashtirishlar — yengil modellarda.
+#   tahlilni faqat kuchli modellar qiladi; yengillari — zaxira, kuchlilarning kunlik limiti tugagandagina.
 # Pullik rejada Render'ga GEMINI_PULLIK=1 qo'yilsa, hamma ishni kuchli modellar qiladi.
 def _royxat(nom, asl):
     return list(dict.fromkeys(x.strip() for x in (os.environ.get(nom, "") + "," + asl).split(",") if x.strip()))
@@ -678,7 +678,7 @@ async def av_tugadi(app, chat, user):
     pr = await B.profil_ol(uid)
     p = {"ovoz_f": r["av"]["f"], "ovoz_s": imzo(r["av"]["f"]), "nom": r["av"]["nom"], "qoshiq_rejim": "avto",
          "fonlar": pr.get("fonlar") or [], "qoshiqlar": pr.get("qoshiqlar") or [], "rasmlar": [{"f": f, "s": imzo(f)} for f in rasmlar],
-         "sozlama": {k: pr.get(k) for k in ("fon", "qoshiq_max", "tozala", "matn", "bosh", "ijrochi", "muqova")}}
+         "sozlama": {k: pr.get(k) for k in ("fon", "qoshiq_max", "tozala", "exo", "matn", "bosh", "ijrochi", "muqova")}}
     j = await ai_ish(app, user, p, tempfile.mkdtemp(prefix="av_"))
     if not j["ok"]:
         r.update(faol=True, ishda=False)               # rasmlar saqlanib turadi: olmos olib, qayta bosish mumkin
@@ -1581,18 +1581,15 @@ def qoldiq(m, asl):
 
 def limit_hisob():
     """-> (kuchli model bilan yana nechta tabrik, undan keyin yengil model bilan yana nechta)."""
-    s, q = ai_sarf(), {m: qoldiq(m, 20) for m in KUCHLI}
-    kuchli, jami = sum(q.values()), sum(s.get(m, 0) for m in KUCHLI)
-    yengil = qoldiq(YENGIL[0], 500)
+    ai_sarf()
+    kuchli, yengil = sum(qoldiq(m, 20) for m in KUCHLI), qoldiq(YENGIL[0], 500)
     nutq = qoldiq(NUTQ_MODEL, 10 ** 6) if NUTQ_MODEL in LIMIT or DAM.get(NUTQ_MODEL, 0) > time.time() else 10 ** 6
     n = m = 0
-    while kuchli >= 1 and yengil >= 1 and n < 1000:
-        a = min(kuchli, 3 if jami < 16 else 1)             # kun boshida aniqlashtirishlar ham kuchli modelda
-        kuchli -= a; jami += a
-        yengil -= (1 if a == 3 else 4) + (0 if nutq >= 2 else 3); nutq -= 2
+    while kuchli >= 1 and n < 1000:                        # bitta tabrikka 1 ta asosiy so'rov, noaniq joyi bo'lsa yana 1-2 ta
+        kuchli -= 1.5; yengil -= 1 + (0 if nutq >= 2 else 3); nutq -= 2
         n += 1
     while yengil >= 6 and m < 1000:
-        yengil -= 5 + (0 if nutq >= 2 else 3); nutq -= 2; m += 1
+        yengil -= 4 + (0 if nutq >= 2 else 3); nutq -= 2; m += 1
     return n, m
 
 
@@ -1709,11 +1706,9 @@ async def sarf_tikla():
         SARF["n"] += int(x.get("n") or 0)
 
 
-def yengil_navbat():
-    """Yordamchi so'rovlar uchun modellar: kun boshida (kuchlilar hali bo'sh) yoki pullik rejada — kuchlisi, aks holda limiti katta yengillari."""
-    if PULLIK or sum(ai_sarf().get(m, 0) for m in KUCHLI) < 16:
-        return TAHLIL_MODELLAR
-    return list(dict.fromkeys(YENGIL + TAHLIL_MODELLAR))
+def kuchli_bor():
+    """Kuchli AI limiti hali tugamaganmi (birorta modelda joy bormi)."""
+    return any(DAM.get(m, 0) <= time.time() for m in KUCHLI)
 
 
 def ai_xato(model, matn):
@@ -1792,10 +1787,10 @@ async def gemini_post(s, model, body, timeout):
     return None
 
 
-async def gemini_json(s, modellar, parts, timeout=240, chuqur="high"):
-    """Modellarni kuchlisidan boshlab sinaydi -> (json, model) yoki (None, "")."""
+async def gemini_json(s, modellar, parts, timeout=240, chuqur="high", tez=False):
+    """Modellarni kuchlisidan boshlab sinaydi -> (json, model) yoki (None, ""). tez — faqat bir aylanish, kutmasdan."""
     asosiy = list(modellar)
-    navbat = asosiy + ["+"] + asosiy
+    navbat = list(asosiy) if tez else asosiy + ["+"] + asosiy
     while navbat:
         model = navbat.pop(0)
         if model == "+":                           # hammasi band/limitda: avval zaxira modellar, keyin biroz kutib yana bir aylanish
@@ -2279,7 +2274,18 @@ def gemini_chegara_fn(s):
 
     async def tahlil(path, dur, holat, b64, pcm, sozlar, usul, ai):
         async def sora(*a, **k):
-            j, m = await gemini_json(s, *a, **k) if ai else (None, "")
+            """Kuchli AI limiti tugamaguncha faqat kuchlisi ishlaydi (band bo'lsa, kutib qayta so'raladi). Yengili — zaxira: limit tugagandagina."""
+            j, m = None, ""
+            for urinish in range(3 if ai else 0):
+                if not kuchli_bor():
+                    break
+                if urinish:
+                    await asyncio.sleep(20)
+                j, m = await gemini_json(s, KUCHLI, *a, tez=True, **k)
+                if j:
+                    break
+            if ai and not j:
+                j, m = await gemini_json(s, TAHLIL_MODELLAR, *a, **k)
             for kalit in ("sherlar", "belgilar"):       # ro'yxat o'rnida boshqa narsa kelsa
                 if j and not isinstance(j.get(kalit), list):
                     j[kalit] = []
@@ -2294,7 +2300,7 @@ def gemini_chegara_fn(s):
             return next(k + 1 for k, r in enumerate(satr) if i in r)
         belgi_m = ", ".join(f"line {satri(i)} («{b}»)" for _, i, b in belgilar[:8]) or "-"
         holat(26, "Sun'iy intellekt so'zlarni tahlil qilmoqda")
-        j, model = await sora(TAHLIL_MODELLAR, [{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+        j, model = await sora([{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
                                                           {"text": PROMPT.format(matn=matn, dur=dur, belgi=belgi_m)}])
         # --- 2-qism: tabrik ---
         if j:
@@ -2306,7 +2312,7 @@ def gemini_chegara_fn(s):
                 # aytilgan belgi yo'q yoki AI boshqa joyni ko'rsatyapti — matn mazmuni bo'yicha alohida aniqlaymiz
                 holat(28, "Tabrik boshlangan joy aniqlanmoqda")
                 o = min(dur, max(75.0, (sozlar[tab][1] if tab is not None else 0) + 40, (sozlar[kuchli[1]][1] if kuchli else 0) + 40), 420.0)
-                jt, _m = await sora(yengil_navbat(), [
+                jt, _m = await sora([
                     {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, 0.0, o)).decode()}},
                     {"text": TABRIK_PROMPT.format(o=o, taxmin=satri(tab) if tab is not None else "-", belgi=belgi_m, matn="\n".join(
                         q for q, r in zip(matn.split("\n"), satr) if sozlar[r[0]][1] < o))}])
@@ -2357,7 +2363,7 @@ def gemini_chegara_fn(s):
             await M.ishga(["-ss", f"{max(0.0, quyi - 1):.2f}", "-i", path, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", qism], timeout=300)
             with open(qism, "rb") as f:
                 b64q = base64.b64encode(f.read()).decode()
-            js, m2 = await sora(yengil_navbat(), [
+            js, m2 = await sora([
                 {"text": f"The audio below starts at second {max(0.0, quyi - 1):.0f} of the recording; transcript times count from the recording's beginning."},
                 {"inline_data": {"mime_type": "audio/mp3", "data": b64q}},
                 {"text": SHER_IZLA_PROMPT.format(matn=matn, boshi=satri(tab) if tab is not None else 1,
@@ -2382,11 +2388,15 @@ def gemini_chegara_fn(s):
             sher = min(i for b0, i in vazn if b0 >= kuchli - 2)
             izlar.append(f"vazn va qofiya bo'yicha topildi: {sozlar[sher][1]:.0f}-soniya")
         if sher is not None and j:
-            for _ in range(2):
+            # she'r joyi vazn-qofiya bilan aynan mos kelsa, qayta so'ralmaydi (kuchli AI limiti ko'proq tabrikka yetadi)
+            aniq = bool(vazn) and vazn[0][0] >= 6 and any(abs(sozlar[i][1] - sozlar[sher][1]) <= 1 for b, i in vazn if b >= vazn[0][0] - 2)
+            if aniq:
+                izlar.append("she'r joyi vazn va qofiya bilan tasdiqlandi")
+            for _ in range(0 if aniq or (model not in YENGIL and not kuchli_bor()) else 2):
                 holat(31, "She'r boshlangan joy aniqlanmoqda")
                 a, o = max(0.0, quyi - 1, sozlar[sher][1] - 60), min(dur, sozlar[sher][1] + 30)
                 shu = [k for k, r in enumerate(satr) if sozlar[r[0]][1] >= a - 0.1 and sozlar[r[-1]][2] <= o + 0.1]
-                js, _m = await sora(yengil_navbat(), [
+                js, _m = await sora([
                     {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, a, o)).decode()}},
                     {"text": SHER_PROMPT.format(a=a, o=o, taxmin=satri(sher), matn="\n".join(
                         f"[{k + 1}] ({sozlar[satr[k][0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in satr[k]) for k in shu))}])
@@ -2441,7 +2451,7 @@ def gemini_chegara_fn(s):
         if kim_ziddiyat(jk, aytilgan):
             holat(33, "Tabrik kimga atalgani aniqlanmoqda")
             oldingi = f"A first quick look gave kimdan={jk.get('kimdan')}, kimga={jk.get('kimga')}; it is doubtful, verify it." if j else ""
-            j2, _ = await sora(yengil_navbat(), [{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+            j2, _ = await sora([{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
                                                            {"text": KIM_PROMPT.format(matn=matn, oldingi=oldingi)}])
             if j2 and str(j2.get("kimga", "")).strip().lower() in KIMGA_NOMI:
                 jk = j2
@@ -2972,7 +2982,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         jarayon(10, "Ovoz tayyorlanmoqda")
         out, info = await M.ai_tabrik(ovoz, paths, qoshiq_fn, papka, chegara, jarayon=jarayon,
                                       sozlama={"fon": sozlama.get("fon"), "qoshiq_max": int(sozlama.get("qoshiq_max") or 240),
-                                               "tozala": bool(sozlama.get("tozala"))}, boshlangich=bosh_yol)
+                                               "tozala": bool(sozlama.get("tozala")), "exo": bool(sozlama.get("exo"))}, boshlangich=bosh_yol)
         if info["usul"] == "ai" and info.get("model"):
             ai_sarf()
             SARF["n"] += 1
@@ -3581,7 +3591,7 @@ async def api_sozlama(request):
         return web.json_response({"ok": False})
     x = d.get("soz") if isinstance(d.get("soz"), dict) else {}
     pr = {"matn": str(x.get("matn") or "")[:5000], "ijrochi": str(x.get("ijrochi") or "")[:60], "fon": str(x.get("fon") or "orta")[:10],
-          "qoshiq_max": int(soniya(x.get("qoshiq_max"), 240) or 240), "tozala": bool(x.get("tozala")),
+          "qoshiq_max": int(soniya(x.get("qoshiq_max"), 240) or 240), "tozala": bool(x.get("tozala")), "exo": bool(x.get("exo")),
           "bosh": x["bosh"] if imzo_togri(x.get("bosh")) else None, "muqova": x["muqova"] if imzo_togri(x.get("muqova")) else None,
           "fonlar": [{"f": str(y["f"]), "n": str(y.get("n") or "")[:60], "k": str(y.get("k") or "")} for y in (d.get("fonlar") or [])[:60] if isinstance(y, dict) and y.get("f")],
           "qoshiqlar": [{"f": str(y["f"]), "n": str(y.get("n") or "")[:60], "c": str(y.get("c") or "")} for y in (d.get("qoshiqlar") or [])[:150] if isinstance(y, dict) and y.get("f")]}

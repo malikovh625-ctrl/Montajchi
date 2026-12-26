@@ -389,6 +389,63 @@ def yolak_qosh(manba, jami, sifat, out, jarayon=None):
         raise RuntimeError(err[-200:])
 
 
+# «Exo va nafislik»: ovozning o'zi tiniq qoladi (guldurak pasayadi, aniqlik va yumshoq tekislik qo'shiladi),
+# zal aks-sadosi va so'nib boruvchi exo esa alohida yo'lak bo'lib ostidan qo'shiladi.
+NAFIS = ("highpass=f=75,equalizer=f=280:t=q:w=1:g=-2,equalizer=f=3400:t=q:w=1:g=1.5,treble=g=2:f=9000,"
+         "acompressor=threshold=0.09:ratio=2:attack=15:release=180:knee=6")
+EXO_KUCH = 0.34                          # aks-sado balandligi ovozga nisbatan (~ -9 dB)
+
+
+def exo_zal(SR=44100):
+    """Katta zal aks-sadosi (2.2 s) + chap-o'ngdan almashib so'nadigan 3 ta exo -> impuls (n, 2)."""
+    import numpy as np
+    n, g = int(2.4 * SR), np.random.default_rng(7)
+    t = np.arange(n) / SR
+    chast = np.fft.rfftfreq(n, 1 / SR)
+    zal = np.zeros((n, 2))
+    for k in range(2):
+        for a, o, rt in ((180, 900, 2.2), (900, 3000, 1.9), (3000, 7500, 1.1)):      # yuqori tovushlar tezroq so'nadi — tabiiy zal
+            q = np.fft.rfft(g.standard_normal(n))
+            q[(chast < a) | (chast >= o)] = 0
+            zal[:, k] += np.fft.irfft(q, n) * 10 ** (-3 * t / rt)
+    kirish = np.clip((t - 0.028) / 0.03, 0, 1)                                        # so'z avval toza eshitiladi, aks-sado sal keyin
+    zal *= kirish[:, None]
+    zal /= np.sqrt((zal ** 2).sum(0))
+    exo = np.zeros((n, 2))
+    for vaqt_, bal, chap, ong in ((0.30, 1.0, 1.0, 0.55), (0.60, 0.5, 0.55, 1.0), (0.90, 0.25, 1.0, 0.55)):
+        m = int(0.004 * SR)                                                           # yumshoq (keskin emas) qaytish
+        x = np.hanning(m); x /= np.sqrt((x ** 2).sum()) * 3.2
+        i = int(vaqt_ * SR)
+        exo[i:i + m, 0] += x * bal * chap
+        exo[i:i + m, 1] += x * bal * ong
+    return (zal * 0.8 + exo).astype(np.float32)
+
+
+def exo_yolak(ovoz_pcm, chiqish):
+    """Tayyor ovoz yo'lagidan (s16 stereo) faqat aks-sado yo'lagini yasaydi -> qo'shiladigan balandlik. Bo'laklab ishlaydi: xotira kam ketadi."""
+    import numpy as np
+    zal = exo_zal()
+    Z, N = len(zal), 1 << 18
+    H = N - Z + 1
+    q = np.fft.rfft(zal, N, axis=0)
+    chast = np.fft.rfftfreq(N, 1 / 44100)
+    q *= ((1 / (1 + (160 / np.maximum(chast, 1)) ** 4)) * (1 / (1 + (chast / 6500) ** 4)))[:, None]     # guldurak va vishillash qaytmasin
+    dum, quruq, ho_l, soni = np.zeros((Z - 1, 2)), 0.0, 0.0, 0
+    with open(ovoz_pcm, "rb") as f, open(chiqish, "wb") as o:
+        while True:
+            x = np.frombuffer(f.read(H * 4), np.int16).reshape(-1, 2).astype(np.float32).mean(1)
+            if not len(x):
+                break
+            y = np.fft.irfft(np.fft.rfft(x, N)[:, None] * q, N, axis=0)
+            y[:Z - 1] += dum
+            dum = y[len(x):len(x) + Z - 1].copy()
+            y = y[:len(x)] * 0.5
+            quruq += float((x.astype(np.float64) ** 2).sum()); ho_l += float((y ** 2).sum()) / 2; soni += len(x)
+            o.write(np.clip(y, -32767, 32767).astype(np.int16).tobytes())
+        o.write(np.clip(dum * 0.5, -32767, 32767).astype(np.int16).tobytes())
+    return EXO_KUCH * min(4.0, (quruq / ho_l) ** 0.5) if ho_l > 0 else 0.0
+
+
 def gap_boshlari(pcm):
     """Kamida 0.25 s jimlikdan keyin nutq boshlangan lahzalar (soniya)."""
     import numpy as np
@@ -470,7 +527,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     qoshiq     — qo'shiq fayli, None, yoki async fn(toifa, tahlil) -> (fayl, nom) — AI aniqlagan toifa bo'yicha tanlash
     chegara_fn — async (ovoz_path, dur, jarayon) -> {"qismlar": [{tur, bosh}], izoh, toifa} | None (vaqtlar aniq, so'z chegarasida)
     jarayon    — fn(foiz, matn) — bajarilish foizi
-    sozlama    — {"fon": past|orta|baland, "qoshiq_max": soniya, "tozala": bool}
+    sozlama    — {"fon": past|orta|baland, "qoshiq_max": soniya, "tozala": bool, "exo": bool}
     """
     soz = sozlama or {}
     j = jarayon or (lambda f, m: None)
@@ -557,10 +614,12 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
 
     fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
     tozalash = "afftdn=nf=-28:nr=12," if soz.get("tozala") else ""
+    if soz.get("exo"):
+        tozalash += NAFIS + ","
     # Ovoz sifati o'zgarmaydi: kesish, siqish, avtomatik tekislash yo'q — butun yozuvga bitta o'zgarmas balandlik beriladi,
     # musiqa va qo'shiq esa ovozga moslanadi
     j(47, "Ovoz balandligi o'lchanmoqda")
-    I, choqqi = await balandlik(ovoz, fmt)
+    I, choqqi = await balandlik(ovoz, fmt + ("," + NAFIS if soz.get("exo") else ""))
     kuch = max(-20.0, min(-16 - I, -1.5 - choqqi, 24.0)) if I is not None else 0.0
     moslik = max(0.4, min(1.3, 10 ** ((I + kuch + 16) / 20))) if I is not None else 1.0
     # Har bir yo'lak alohida, birin-ketin tayyorlanadi va diskda turadi: [(ffmpeg kirishi, filtr, boshlanishi, balandligi)]
@@ -596,6 +655,13 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
             if kod != 0 or not os.path.exists(xom):
                 raise MontajXato("Montaj bajarilmadi.\n" + "\n".join(err.strip().splitlines()[-3:])[-300:])
             manba.append((xom, boshi, bal))
+            if i == 0 and soz.get("exo"):
+                j(52, "Ovozga exo va nafislik berilmoqda")
+                try:
+                    aks = os.path.join(papka, "exo.pcm")
+                    manba.append((aks, boshi, await asyncio.to_thread(exo_yolak, xom, aks)))
+                except Exception:                      # exo chiqmasa ham montaj to'xtamasin
+                    log.exception("Exo")
         try:
             await asyncio.to_thread(yolak_qosh, manba, jami, sifat, out, lambda p: j(78 + int(p * 17), "Musiqalar ovozga qo'shilmoqda"))
         except Exception as e:
