@@ -574,12 +574,12 @@ def nutq_boshi(pcm, t, oldingi_oxiri):
     if len(e) < 100:
         return t
     e = np.convolve(e, np.ones(3) / 3, "same")
-    chegara = np.percentile(e, 90) - 17                # nutq balandligidan 17 dB past — nafas, shovqin, aks-sado
+    chegara = np.percentile(e, 90) - 20                # nutq balandligidan 20 dB past (mayin aytilgan so'z ham nutq) — nafas, shovqin, aks-sado
     nutq = e >= chegara
     i = int(t * 50)
     if nutq[i:i + 10].mean() >= 0.5:                   # shu lahzada chindan gapirilyapti
         return t
-    for k in range(i, min(len(e) - 10, i + 300)):      # keyingi 6 soniyada nutq boshlanadigan joy
+    for k in range(i, min(len(e) - 10, i + 200)):      # keyingi 4 soniyada nutq boshlanadigan joy
         if nutq[k] and nutq[k:k + 10].mean() >= 0.6:
             return max(t, k * 0.02)
     return t

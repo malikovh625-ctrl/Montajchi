@@ -1328,8 +1328,9 @@ The recording has up to three parts, always in this order:
    to the person being congratulated. The handover sentence still belongs to part 1.
    Do not mistake the presenter's own first "Assalomu alaykum" for the beginning of part 2.
    Decide in this order: (a) a handover phrase such as "boshladim / maylimi / eshittirsam bo'ladimi / diqqat bilan tinglang / quloq soling / eshiting"
-   -> part 2 is the first word of the new sentence after it (skip a short "ha, mayli" reply); if several such phrases occur, the last one before the
-   greeting counts; (b) a second "Assalomu alaykum", "Salom" or similar opening word addressed to the congratulated person -> part 2 is that word; (c) if neither exists,
+   -> part 2 is the first word of the new sentence after it (skip a short "ha, mayli" reply); if several such phrases occur, take the
+   FIRST one after which the presenter no longer introduces (no more "kim nomidan", names of sender and receiver). Everything after it - a name, an
+   "Assalomu alaykum", praise, memories, an epigraph - already belongs to part 2; do NOT wait for a later salom or for the word "tabriklayman"; (b) a second "Assalomu alaykum", "Salom" or similar opening word addressed to the congratulated person -> part 2 is that word; (c) if neither exists,
    use the MEANING of the text: part 2 starts at the first sentence spoken directly to the congratulated person (his or her name or
    "onajonim, opajonim, do'stim...", "sizni ... bilan tabriklayman", wishes), after the presenter's greetings, names and "kim nomidan" are over.
    Lines that contain such phrases, found by a word search (may be wrong or empty): {belgi}
@@ -1407,7 +1408,8 @@ Go through the lines one by one and mark each as K (introduction) or T (the gree
  - K: hello to listeners, small talk, the presenter's name, names of sender and receiver in the third person, the occasion, and handover phrases
    ("boshladim", "maylimi", "eshittirsam bo'ladimi", "diqqat bilan tinglang", "quloq soling", "tinglang", "eshiting", "o'qib eshittiraman") and replies to them;
  - T: speech addressed to the congratulated person ("aziz onajonim", "sizni ... tabriklayman"), praise, wishes, memories, or a new "Assalomu alaykum" to him or her.
-The answer is the first T line after which the introduction does not return. Most recordings have NO special starting phrase: then decide only by meaning.
+The answer is the first T line after which the introduction does not return. Being late is as bad as being early: do not skip an address by name, a salom to
+the person or praise that comes before the sentence with "tabriklayman" - all of that is T. After a handover phrase the very next sentence is already T. Most recordings have NO special starting phrase: then decide only by meaning.
 If the recording opens straight with a hello to the congratulated person, that hello and "how are you" part is K as well, and the answer is the first
 sentence of congratulation, praise or wishes after it. Answer line 1 only if the very first words already are the congratulation itself.
 A first estimate was line {taxmin}; it may be wrong. Lines with typical starting phrases: {belgi}
@@ -1423,11 +1425,12 @@ Work through the transcript line by line, in order:
 1. For every line decide by its TEXT whether it is prose (N) or verse (S). Verse: measured lines of close length (usually 7-11 syllables,
    sometimes 14-16) whose endings rhyme inside a group of four (2-4, 1-4, 1-2-4, 1-2/3-4, 1-3/2-4). Transcript lines are pauses, not verse lines:
    re-split the words into equal verse lines before judging. Confirm with the audio (even rhythm, recitation tone).
-2. Take the block of S lines and go BACK from it: does the line before it have the same length and rhythm, or rhyme with the block? Then it is also S.
-   Repeat until a line is clearly prose. The FIRST quatrain often opens with an address ("Onajonim, mehribonim...") and is still verse.
-3. The answer is the first word of the first S line. Do not answer with the second quatrain: being late is a worse mistake than being one line early.
+2. Take the block of S lines and check its first quatrain: four lines of equal length AND rhyme. A line before the block is S only if it has the same number
+   of syllables AND completes a rhymed group of four together with its neighbours. A warm or rhythmic wish or an address in ordinary speech is N.
+   The first quatrain may open with an address ("Onajonim, mehribonim...") only if that line itself fits the measure and the rhyme group.
+3. The answer is the first word of the first S line: not the second quatrain, and not the prose sentence before the poem. Too early and too late are equally bad.
 Prose wishes with similar endings are not a poem. A sentence announcing the poem ("ushbu she'rni sizga bag'ishlayman") is prose; the poem starts right after it.
-A first estimate was line {taxmin}; it is often TOO LATE.
+A first estimate was line {taxmin}; it may be too early or too late.
 Answer JSON only: {{"belgilar": [{{"satr": <line number>, "tur": "N" | "S"}}], "tortlik": ["<4 lines of the first quatrain>"], "qofiya": "<scheme, e.g. 2-4>",
   "satr": <line number where the poem's first word is, or null if there is no poem here>, "boshi": "<first 3-5 words of the poem, copied from the transcript>"}}"""
 
@@ -1449,6 +1452,14 @@ Only lines from {boshi} on can contain the poem.
 Answer JSON only: {{"nomzodlar": [{{"satr": <line>, "tortlik": ["<4 verse lines>"], "qofiya": "<scheme>", "ball": <0-100>}}],
   "satr": <line number of the poem's first word in the best candidate, or null if nobody recites verse anywhere>,
   "boshi": "<first 3-5 words of the poem, copied from the transcript>", "ehtimol": <0-100>}}"""
+
+TASDIQ_PROMPT = """Fragment ({a:.0f}-{o:.0f} s) of a recorded Uzbek greeting. A POEM certainly is being recited from line {b}. Question: do the lines from {x} up to the
+one before {b} already belong to the poem, or are they still ordinary prose (address, wishes, an announcement)?
+Transcript: [line number] (time) text
+{matn}
+Split the words of lines {x}..{b} into verse lines: they are verse only if they have the same number of syllables as the poem after them AND rhyme in groups of
+four, and are recited with the same rhythm. If in doubt, answer "N".
+Answer JSON only: {{"tur": "S" | "N", "sabab": "<short>"}}"""
 
 BOLAK_PROMPT = """These are {n} consecutive fragments of ONE recorded Uzbek greeting, each preceded by its number.
 Write down exactly what is said in each fragment in Uzbek Latin script. Do not translate, summarise or move words between fragments.
@@ -2033,8 +2044,13 @@ def belgi_top(sozlar, satr):
     for kuch, m in sorted(topildi, key=lambda x: x[1].start()):
         i, oxir = joy[m.start()], joy[m.end() - 1]
         keyin = next((x for x in salom if oxir < x <= oxir + 18 and sozlar[x][1] - sozlar[oxir][2] <= 12), None)
+        # salom belgidan ancha keyin kelsa ham tabrik belgining o'zidan boshlanadi; faqat orada hali tanishuv davom etsa — salomdan
+        orada = B.normal(" ".join(x[0] for x in sozlar[oxir + 1:keyin])) if keyin is not None else ""
+        yaqin = keyin is not None and (keyin - oxir <= 5 and sozlar[keyin][1] - sozlar[oxir][2] <= 4 or TANISH_SOZ.search(orada))
         if keyin is not None:
-            kuch, k = 3, keyin
+            kuch = 3
+        if yaqin:
+            k = keyin
         else:
             k, r = oxir + 1, qator[oxir]
             for q in ([x for x in r if x > oxir], qator.get(r[-1] + 1, [])):  # «...tinglang bo'lmasa», «Ha, mayli» — yangi gap undan keyin
@@ -2054,10 +2070,10 @@ def belgi_top(sozlar, satr):
 def belgi_mos(belgilar, sozlar, tab):
     """AI ko'rsatgan joy yonidagi aytilgan belgi (bo'lsa) — tabrik aynan o'shandan boshlanadi."""
     t = sozlar[tab][1]
-    oraliq = {3: (-8, 15), 2: (-8, 8), 1.5: (-5, 8), 1: (-5, 2.5)}
+    oraliq = {3: (-18, 10), 2: (-14, 6), 1.5: (-8, 5), 1: (-6, 2.5)}
     yaqin = [x for x in belgilar if oraliq[x[0]][0] <= sozlar[x[1]][1] - t <= oraliq[x[0]][1]]
     if salommi(sozlar, tab):                           # AI salomni ko'rsatdi: faqat undan keyingi, topshirishdan so'nggi salom kuchliroq
-        yaqin = [x for x in yaqin if x[1] == tab or (x[0] >= 3 and x[1] > tab)]
+        yaqin = [x for x in yaqin if x[1] == tab or x[0] >= 3 or (x[0] >= 2 and x[1] < tab)]
     return max(yaqin, key=lambda x: (x[0], -abs(sozlar[x[1]][1] - t))) if yaqin else None
 
 
@@ -2501,7 +2517,7 @@ def gemini_chegara_fn(s):
                 js, _m = await sora([
                     {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, a, o)).decode()}},
                     {"text": SHER_PROMPT.format(a=a, o=o, taxmin=satri(sher), matn="\n".join(
-                        f"[{k + 1}] ({sozlar[satr[k][0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in satr[k]) for k in shu))}], chuqur="low")
+                        f"[{k + 1}] ({sozlar[satr[k][0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in satr[k]) for k in shu))}])
                 if js and js.get("satr"):
                     yangi = soz_top(sozlar, satr, js["satr"], str(js.get("boshi", "")))
                     # satrma-satr belgilar: tanlangan satrdan oldin uzluksiz «S» bo'lsa, she'r o'shandan boshlangan
@@ -2538,6 +2554,16 @@ def gemini_chegara_fn(s):
                 izlar.append(f"she'r taxminan olindi ({'AI nomzodi' if taxmin_sher else 'vazn' if vazn else 'bitta to‘rtlik'}): {sozlar[i][1]:.0f}-soniya")
         if sher is not None:
             oldin, sabab = sher_orqaga(sozlar, satr, sher, quyi, vazn, erkin)
+            if mos(oldin) and oldin < sher and not erkin:      # she'rni AI topgan, qoida esa oldinroqni aytyapti: AI tasdiqlasagina siljitamiz
+                a, o = max(0.0, sozlar[oldin][1] - 6), min(dur, sozlar[sher][1] + 15)
+                shu = [k for k, q in enumerate(satr) if a - 0.1 <= sozlar[q[0]][1] <= o]
+                js, _m = await sora([
+                    {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, a, o)).decode()}},
+                    {"text": TASDIQ_PROMPT.format(a=a, o=o, b=satri(sher), x=satri(oldin), matn="\n".join(
+                        f"[{k + 1}] ({sozlar[satr[k][0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in satr[k]) for k in shu))}], chuqur="low") if kuchli_bor() else (None, "")
+                if str((js or {}).get("tur", "")).strip().upper()[:1] != "S":
+                    izlar.append(f"{sozlar[oldin][1]:.1f}-soniyadagi gaplar hali she'r emas, joyi o'zgartirilmadi")
+                    oldin = sher
             if mos(oldin) and oldin < sher:
                 izlar.append(f"she'r oldinroq boshlangan ({sabab}): {sozlar[oldin][1]:.1f}-soniya")
                 sher = oldin
