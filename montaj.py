@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -566,7 +567,7 @@ async def musiqa_kirishi(path):
     return round(t, 2) if 0.3 < t <= 45 else 0.0
 
 
-def nutq_boshi(pcm, t, oldingi_oxiri):
+def nutq_boshi(pcm, t, keyingi=None):
     """Matndagi so'z vaqti pauza ustiga tushib qolgan bo'lsa (nutq modeli so'zni pauzadan boshlab cho'zib yuboradi), so'z haqiqatda
     yangraydigan lahzani topadi. Musiqa pauza boshida emas, aynan yangi gap oldidan almashishi uchun."""
     import numpy as np
@@ -574,21 +575,22 @@ def nutq_boshi(pcm, t, oldingi_oxiri):
     if len(e) < 100:
         return t
     e = np.convolve(e, np.ones(3) / 3, "same")
-    chegara = np.percentile(e, 90) - 20                # nutq balandligidan 20 dB past (mayin aytilgan so'z ham nutq) — nafas, shovqin, aks-sado
+    chegara = np.percentile(e, 90) - 17                # nutq balandligidan 17 dB past — nafas, shovqin, aks-sado
     nutq = e >= chegara
     i = int(t * 50)
     if nutq[i:i + 10].mean() >= 0.5:                   # shu lahzada chindan gapirilyapti
         return t
     for k in range(i, min(len(e) - 10, i + 200)):      # keyingi 4 soniyada nutq boshlanadigan joy
         if nutq[k] and nutq[k:k + 10].mean() >= 0.6:
-            return max(t, k * 0.02)
+            # matndagi keyingi so'zdan ham o'tib ketgan bo'lsa — bu pauza emas, sekin aytilgan so'z: joyi o'zgarmaydi
+            return max(t, k * 0.02) if keyingi is None or k * 0.02 <= keyingi + 0.3 else t
     return t
 
 
-def almashish(pcm, oldingi_oxiri, soz_boshi):
+def almashish(pcm, oldingi_oxiri, soz_boshi, keyingi=None):
     """Musiqa almashadigan aniq lahza: oldingi so'z tugagan, yangi qismning birinchi so'zi hali boshlanmagan joy."""
     import numpy as np
-    soz_boshi = nutq_boshi(pcm, soz_boshi, oldingi_oxiri)
+    soz_boshi = nutq_boshi(pcm, soz_boshi, keyingi)
     quyi, yuqori = max(oldingi_oxiri - 0.1, soz_boshi - 0.6, 0.0), soz_boshi + 0.1
     i, k = int(quyi * 50), int(yuqori * 50) + 1
     e = _kuch(pcm[i * 320:k * 320])
@@ -961,7 +963,40 @@ MAVZU_NOMI = {"siren": "💜 Oq siren", "pushtisiren": "💜 Pushti siren", "dal
               "qizil": "🌹 Qizil gul", "yashil": "🌿 Yashil bahor"}
 
 
-async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="oltin", max_mb=46, fps=24, jarayon=None, v_kbps=None):
+EFFEKTLAR = ["pushti", "kapalak_nur", "atirgul", "kapalak_rang", "mayin", "lenta"]
+KIRISHLAR = ["surilish", "tirqish", "suratlar", "kollaj", "shisha", "lentalar", 0, 1, 2, 3, 4, 5]
+
+
+def video_rejasi(birinchi_fon, tarix):
+    """Yangi video uchun fon, effekt va rasm animatsiyalari tartibi. tarix — shu odamning oldingi videolari (oxirgisi birinchi):
+    ko'p variantdan ularga eng kam o'xshagani olinadi, shuning uchun ikki video ketma-ketligi bir xil chiqmaydi."""
+    def oxshash(a, b):
+        ball = 0
+        for x, vazn in (("fon", 2), ("ef", 2), ("uslub", 3)):
+            p, q = a[x], b.get(x) or []
+            ball += vazn * sum((4 if i == 0 else 2 if i < 4 else 1) for i, (m, n) in enumerate(zip(p, q)) if m == n)      # o'sha o'rinda o'shaning o'zi
+            juft = set(zip(q, q[1:]))
+            ball += vazn * 2 * sum(j in juft for j in zip(p, p[1:]))                                                     # bir xil juftlik ketma-ket
+        return ball + 3 * len(set(zip(a["fon"], a["ef"])) & set(zip(b.get("fon") or [], b.get("ef") or [])))
+
+    eng = None
+    for _ in range(300):
+        u = random.sample(KIRISHLAR, len(KIRISHLAR))
+        if any(len({isinstance(z, str) for z in u[i:i + 3]}) == 1 for i in range(len(u) - 2)):       # yangi va oddiy kirishlar aralash tursin
+            continue
+        a = {"fon": [birinchi_fon] + random.sample([x for x in FONLAR if x != birinchi_fon], len(FONLAR) - 1),
+             "ef": random.sample(EFFEKTLAR, len(EFFEKTLAR)), "uslub": u, "urug": random.randrange(1, 10 ** 6)}
+        ball = sum(oxshash(a, b) / (1 + k) for k, b in enumerate(tarix))
+        if tarix and any(a[x][0] == (tarix[0].get(x) or [None])[0] for x in ("ef", "uslub")):
+            ball += 1000                                   # oldingi video bilan boshlanishi hech qachon bir xil bo'lmasin
+        if eng is None or ball < eng[0]:
+            eng = (ball, a)
+        if not ball:
+            break
+    return eng[1]
+
+
+async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="oltin", max_mb=46, fps=24, jarayon=None, v_kbps=None, reja=None):
     """Namunadagidek: animatsion fon + uchib kiruvchi ramkali rasmlar + yaltiroq zarralar."""
     if not rasmlar:
         raise MontajXato("Kamida 1 ta rasm yuklang.")
@@ -986,7 +1021,7 @@ async def kartochkali_slaydshou(rasmlar, audio, papka, nisbat="9:16", mavzu="olt
         with open(ish, "w") as f:
             json.dump({"rasm_yollari": [os.path.abspath(x) for x in rasmlar], "audio": os.path.abspath(audio), "chiqish": os.path.abspath(out),
                        "A": A, "W": W, "H": H, "mavzu": mavzu, "fps": fps, "v_kbps": v_kbps, "ffmpeg": FFMPEG,
-                       "tartib": tartib, "D": D, "OVERLAP": O}, f)
+                       "tartib": tartib, "D": D, "OVERLAP": O, "reja": reja}, f)
         p = await asyncio.create_subprocess_exec(sys.executable, os.path.abspath(AN_FAYL), ish, stdout=asyncio.subprocess.PIPE,
                                                  stderr=asyncio.subprocess.PIPE, preexec_fn=past(15))
 

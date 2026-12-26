@@ -1694,7 +1694,8 @@ def stat_matn():
 async def sarf_saqla():
     """Bugungi sarf yangilanishdan keyin ham esda qolsin."""
     try:
-        await B.profil_qoy(0, {"sarf": {"kun": SARF["kun"], "s": dict(SARF["s"]), "n": SARF["n"], "limit": dict(LIMIT)}, "stat": json.loads(json.dumps(STAT)), "jami": json.loads(json.dumps(JAMI))})
+        await B.profil_qoy(0, {"sarf": {"kun": SARF["kun"], "s": dict(SARF["s"]), "n": SARF["n"], "limit": dict(LIMIT)}, "stat": json.loads(json.dumps(STAT)), "jami": json.loads(json.dumps(JAMI)),
+                              "reja": json.loads(json.dumps(VIDEO_TARIX))})
     except Exception:
         log.exception("AI sarfi")
 
@@ -1702,6 +1703,8 @@ async def sarf_saqla():
 async def sarf_tikla():
     p = await B.profil_ol(0)
     x = p.get("sarf") or {}
+    for u, k in (p.get("reja") or {}).items():
+        VIDEO_TARIX.setdefault(u, k)
     for u, k in (p.get("jami") or {}).items():
         y = JAMI.setdefault(u, {"a": 0, "v": 0, "av": 0})
         for t in ("a", "v", "av"):
@@ -2447,7 +2450,7 @@ def gemini_chegara_fn(s):
             d = M.vaqt_surilishi([t for t in gaplar if abs(t - sozlar[i][1]) <= 75], ovoz_boshi)
             if d:
                 izlar.append(f"{sozlar[i][1]:.1f}-soniyada matn vaqti {d:+.2f} s tuzatildi")
-            return M.almashish(pcm, sozlar[i - 1][2] + d, sozlar[i][1] + d)
+            return M.almashish(pcm, sozlar[i - 1][2] + d, sozlar[i][1] + d, sozlar[i + 1][1] + d if i + 1 < len(sozlar) else None)
         kirish = tab is not None and sozlar[tab][1] - sozlar[0][1] >= 2.5       # tabrikdan oldin tanishuv bormi
         qismlar = [{"tur": "tanishuv" if kirish or (tab is None and j is None) else "tabrik", "bosh": 0.0}]
         if kirish:
@@ -3248,11 +3251,12 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
             mb_r = [r for r in await asyncio.gather(*(bir(i, y) for i, y in enumerate(rasmlar))) if r] + [{"f": x["f"], "s": x["s"]} for x in rasm_tg]
             if mb_audio:
                 rec["manba"] = {"audio": mb_audio, "rasmlar": mb_r, "nisbat": "9:16", "uslub": "kartochka", "mavzu": mavzu}
-        mavzu = keyingi_fon(user["id"])
+        reja = keyingi_reja(user["id"])
+        mavzu = reja["fon"][0]
         manba_ishi = asyncio.create_task(manba())
         try:
             v_kbps = M.siqish_bitreyt(A, VIDEO_MAX_MB - 12) if M.video_taxmin(len(yollar), A)["eng_katta"] > VIDEO_MAX_MB else None
-            video, info = await M.kartochkali_slaydshou(yollar, audio, papka, "9:16", mavzu, v_kbps=v_kbps,
+            video, info = await M.kartochkali_slaydshou(yollar, audio, papka, "9:16", mavzu, v_kbps=v_kbps, reja=reja,
                                                         jarayon=lambda u: rec.update(foiz=int(46 + 52 * u), bosqich="Video chizilmoqda"))
         finally:
             try:
@@ -3298,6 +3302,19 @@ def keyingi_fon(uid):
     while len(FON_NAVBATI) > 5000:
         FON_NAVBATI.pop(next(iter(FON_NAVBATI)))
     return qolgan[0]
+
+
+VIDEO_TARIX = {}        # uid -> oxirgi videolarining rejalari (yangilanishdan keyin ham saqlanadi)
+
+
+def keyingi_reja(uid):
+    """Yangi videoning fon, effekt va animatsiyalar ketma-ketligi: oldingi videolarinikidan boshqacha."""
+    tarix = VIDEO_TARIX.pop(str(uid), [])
+    r = M.video_rejasi(keyingi_fon(uid) if not tarix or uid in FON_NAVBATI else random.choice([x for x in M.FONLAR if x not in {t["fon"][0] for t in tarix[:3]}]), tarix)
+    VIDEO_TARIX[str(uid)] = [r] + tarix[:4]
+    while len(VIDEO_TARIX) > 300:
+        VIDEO_TARIX.pop(next(iter(VIDEO_TARIX)))
+    return r
 
 
 async def api_slaydshou(request):
@@ -3439,9 +3456,10 @@ async def ss_ish(app, user, p, papka, audio, rasmlar, davom=None):
             out, info = await M.slaydshou(rasmlar_, a, papka, nisbat)
             qosh = "🎞 Klassik"
         else:
-            mavzu_ = keyingi_fon(user["id"])
+            reja = keyingi_reja(user["id"])
+            mavzu_ = reja["fon"][0]
             out, info = await M.kartochkali_slaydshou(rasmlar_, a, papka, nisbat, mavzu_,
-                                                      jarayon=lambda p: jarayon(8 + p * 90, "Video chizilmoqda"), v_kbps=v_kbps)
+                                                      jarayon=lambda p: jarayon(8 + p * 90, "Video chizilmoqda"), v_kbps=v_kbps, reja=reja)
             qosh = info.get("mavzu", "")
         out = nomli_nusxa(out, p.get("nom") or "Tabrik video")
         if ish in ISHLAR:

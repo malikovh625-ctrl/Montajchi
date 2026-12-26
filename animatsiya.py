@@ -838,6 +838,27 @@ def sahna_reja(jami, qadam):
     return b[:-1]
 
 
+def reja_ol(berilgan, hammasi):
+    """Berilgan tartibdan faqat borlari, yetishmaganlari oxiriga tasodifiy qo'shiladi."""
+    r = [x for x in dict.fromkeys(berilgan or []) if x in hammasi]
+    qolgan = [x for x in hammasi if x not in r]
+    return r + random.sample(qolgan, len(qolgan))
+
+
+def ketma_ket(tartib, son, urug):
+    """Tartibni kerakli uzunlikka cho'zadi: har aylanada qaytadan aralashadi, bir xili hech qachon yonma-yon kelmaydi (oxiri va boshi ham)."""
+    r, g = list(tartib), random.Random(urug)
+    while len(r) < son:
+        x = g.sample(tartib, len(tartib))
+        if len(x) > 1 and x[0] == r[-1]:
+            x.append(x.pop(0))
+        r += x
+    r = r[:son]
+    if son > 2 and r[-1] == r[0]:
+        r[-1] = next((x for x in tartib if x not in (r[0], r[-2])), r[-1])
+    return r
+
+
 # ---------------------------------------------------------------- asosiy
 def _kodlovchi(ffmpeg, W, H, fps, v_kbps, chiqish, kesim):
     """kesim — bo'laklar boshlanadigan kadrlar: har bir slayd alohida fayl bo'lib chiqadi (bitta kodlashda)."""
@@ -858,7 +879,7 @@ PRESET = "veryfast"
 
 
 def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=2500, ffmpeg="ffmpeg",
-           tartib=None, D=None, OVERLAP=0.45, jarayon=None):
+           tartib=None, D=None, OVERLAP=0.45, jarayon=None, reja=None):
     """Slaydlar bo'yicha bo'laklar chiziladi, bir xil bo'laklar qayta ishlatiladi, oxirida qayta kodlamasdan ulanadi.
     Bloklovchi funksiya — alohida jarayonda chaqiring."""
     cv2.setNumThreads(1)
@@ -892,7 +913,7 @@ def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=
     takror = n > nr and all(x == i % nr for i, x in enumerate(tartib))
     if rasmli:
         return _render_yangi(rasm_yollari, audio, chiqish, A, W, H, mavzu, fps, v_kbps, ffmpeg, tartib, n, Sf, D0, jami, takror, ramkalar, r_tartib,
-                             bor_fon, effektli, box_w, box_h, jarayon)
+                             bor_fon, effektli, box_w, box_h, jarayon, reja or {})
     davr_sl = None
     if takror and n > 1:
         c = nr * nm // math.gcd(nr, nm)
@@ -944,7 +965,7 @@ def render(rasm_yollari, audio, chiqish, A, W, H, mavzu="oltin", fps=24, v_kbps=
 
 
 def _render_yangi(rasm_yollari, audio, chiqish, A, W, H, mavzu, fps, v_kbps, ffmpeg, tartib, n, Sf, D0, jami, takror, ramkalar, r_tartib,
-                  bor_fon, effektli, box_w, box_h, jarayon):
+                  bor_fon, effektli, box_w, box_h, jarayon, reja):
     """12 xil kirish (6 yangi + 6 avvalgi), bir xil tugash, har 10-15 soniyada yangi fon + yangi effekt."""
     qadam, nr = Sf / fps, len(rasm_yollari)
     davr_sl = None
@@ -956,17 +977,13 @@ def _render_yangi(rasm_yollari, audio, chiqish, A, W, H, mavzu, fps, v_kbps, ffm
     T = c * qadam if davr_sl else A                                  # bir aylana uzunligi
     boshlar = sahna_reja(T, qadam)
     ns = len(boshlar)
-    boshqa = [x for x in bor_fon if x != mavzu]
-    random.shuffle(boshqa)
-    f_tartib, e_tartib = [mavzu] + boshqa, random.sample(Effekt.TURLAR, len(Effekt.TURLAR))
-    s_fon = [f_tartib[i % len(f_tartib)] for i in range(ns)]
-    s_ef = [e_tartib[i % len(e_tartib)] for i in range(ns)]
-    if ns > 2:                                                       # aylana boshiga qaytganda ham fon/effekt ikki marta ketma-ket kelmasin
-        if s_fon[-1] == s_fon[0]:
-            s_fon[-1] = next(x for x in f_tartib if x not in (s_fon[0], s_fon[-2]))
-        if s_ef[-1] == s_ef[0]:
-            s_ef[-1] = next(x for x in e_tartib if x not in (s_ef[0], s_ef[-2]))
-    yangi, eski = random.sample(Slayd.YANGI, 6), random.sample(range(6), 6)
+    # reja — bot tuzgan tartib (shu odamning oldingi videolarinikiga o'xshamaydi); bo'lmasa tasodifiy
+    urug = int(reja.get("urug") or random.randrange(1, 10 ** 6))
+    f_tartib = [mavzu] + reja_ol(reja.get("fon"), [x for x in bor_fon if x != mavzu])
+    e_tartib = reja_ol(reja.get("ef"), Effekt.TURLAR)
+    u_tartib = reja_ol(reja.get("uslub"), Slayd.YANGI + list(range(6)))
+    r_tartib = reja_ol(reja.get("ramka"), r_tartib)
+    s_fon, s_ef, s_us = (ketma_ket(x, k, urug + j) for j, (x, k) in enumerate(((f_tartib, ns), (e_tartib, ns), (u_tartib, c))))
     QOR = 0.66                                                       # rasm tugaganda sahna qancha qorayadi
     KO = 1.0                                                         # fon va effekt almashishi (soniya)
     kesh, sk = {}, {}
@@ -976,7 +993,7 @@ def _render_yangi(rasm_yollari, audio, chiqish, A, W, H, mavzu, fps, v_kbps, ffm
             for x in list(sk):
                 if x not in ((i - 1) % ns, i):
                     del sk[x]
-            sk[i] = Sahna(rasmli_fon(s_fon[i], W, H), s_ef[i] if effektli else None, W, H, 101 + i)
+            sk[i] = Sahna(rasmli_fon(s_fon[i], W, H), s_ef[i] if effektli else None, W, H, urug * 31 + i)
             Effekt._asos.clear()
             xotira_bosh()
         return sk[i]
@@ -999,11 +1016,10 @@ def _render_yangi(rasm_yollari, audio, chiqish, A, W, H, mavzu, fps, v_kbps, ffm
             kk = min(1.0, 1280 / max(h0, w0))
             if kk < 1:
                 im = cv2.resize(im, (int(w0 * kk), int(h0 * kk)), interpolation=cv2.INTER_AREA)
-            uslub = yangi[q // 2 % 6] if q % 2 == 0 else eski[q // 2 % 6]
             uzun = D0 if k < n - 1 else A - k * qadam
             kart = ramkalar.karta(im, box_w, box_h, r_tartib[q % len(r_tartib)])
             ramkalar.kesh.clear()
-            kesh[k] = Slayd(im, kart, k * qadam, uzun, uslub, W, H)
+            kesh[k] = Slayd(im, kart, k * qadam, uzun, s_us[q], W, H)
             del im, kart
             xotira_bosh()
         return kesh[k]
