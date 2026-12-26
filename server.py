@@ -1058,7 +1058,7 @@ async def navbatda(app, user_id, ish_fn, papka, ish, yolak, navbat_f):
         if not fid:
             raise M.MontajXato("Faylni yuborib bo'lmadi.")
         rec["mid"] = mid + await qoldiq_yubor(s, user_id, qoldiq)
-        rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=toliq, foiz=100)
+        rec.update(holat="tayyor", f=fid if fid != "ok" else "", turi=turi, izoh=toliq, foiz=100, ketdi=round((time.time() - rec["vaqt"]) / 60, 1))
     except M.MontajXato as e:
         if rec.get("_topshir"):
             return
@@ -1757,7 +1757,7 @@ async def zaxira_modellar(s):
     return ZAXIRA_MODEL["l"]
 
 
-async def gemini_post(s, model, body, timeout):
+async def gemini_post(s, model, body, timeout, qayta=True):
     """Bitta so'rov. Band/limit bo'lsa (429, 5xx) bir marta kutib qayta uriniladi. Xato bo'lsa — None."""
     sarf = ai_sarf()
     if DAM.get(model, 0) > time.time():
@@ -1782,7 +1782,7 @@ async def gemini_post(s, model, body, timeout):
                 return None
             if kod == 404 or (kod in (400, 403) and re.search(r"not (found|supported|available)|unsupported|billing|free tier", str(d), re.I)):
                 DAM[model] = time.time() + 6 * 3600      # bu model kalitga ochiq emas — har safar urinib vaqt ketkazmaymiz
-            if kod not in (429, 500, 502, 503) or urinish:
+            if kod not in (429, 500, 502, 503) or urinish or not qayta:
                 return None
             await asyncio.sleep(6)
         except Exception as e:
@@ -1810,7 +1810,7 @@ async def gemini_json(s, modellar, parts, timeout=240, chuqur="high", tez=False)
         gc = {"responseMimeType": "application/json"}
         if "2.5" not in model:
             gc["thinkingConfig"] = {"thinkingLevel": chuqur}
-        d = await gemini_post(s, model, {"contents": [{"parts": parts}], "generationConfig": gc}, timeout)
+        d = await gemini_post(s, model, {"contents": [{"parts": parts}], "generationConfig": gc}, timeout, qayta=not tez)
         if not d:
             continue
         m = gemini_matn(d)
@@ -1821,6 +1821,28 @@ async def gemini_json(s, modellar, parts, timeout=240, chuqur="high", tez=False)
         except ValueError:
             log.warning("Gemini %s: JSON emas: %s", model, m[:200])
     return None, ""
+
+
+KECHIKDI = 60          # soniya: kuchli model shuncha vaqtda javob bermasa, yonidan keyingi kuchli model ham ishga tushadi
+
+
+async def gemini_poyga(s, modellar, parts, timeout=200, chuqur="high"):
+    """Birinchi model so'raladi; band bo'lsa — darrov, sekin bo'lsa — KECHIKDI soniyadan keyin keyingisi ham qo'shiladi. Kim birinchi javob bersa, o'shaniki."""
+    navbat, ishlar = [m for m in modellar if DAM.get(m, 0) <= time.time()], set()
+    try:
+        while navbat or ishlar:
+            if navbat:
+                ishlar.add(asyncio.create_task(gemini_json(s, [navbat.pop(0)], parts, timeout, chuqur, tez=True)))
+            tayyor, ishlar = await asyncio.wait(ishlar, timeout=KECHIKDI if navbat else None, return_when=asyncio.FIRST_COMPLETED)
+            for t in tayyor:
+                if t.exception():
+                    log.warning("Gemini: %r", t.exception())
+                elif t.result()[0]:
+                    return t.result()
+        return None, ""
+    finally:
+        for t in ishlar:
+            t.cancel()
 
 
 def soniya(x, yoq=None):
@@ -2285,8 +2307,8 @@ def gemini_chegara_fn(s):
                 if not kuchli_bor():
                     break
                 if urinish:
-                    await asyncio.sleep(20)
-                j, m = await gemini_json(s, KUCHLI, *a, tez=True, **k)
+                    await asyncio.sleep(8 * urinish)
+                j, m = await gemini_poyga(s, KUCHLI, *a, **k)
                 if j:
                     break
             if ai and not j:
@@ -2307,6 +2329,15 @@ def gemini_chegara_fn(s):
         holat(26, "Sun'iy intellekt so'zlarni tahlil qilmoqda")
         j, model = await sora([{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
                                                           {"text": PROMPT.format(matn=matn, dur=dur, belgi=belgi_m)}])
+        # kimdan-kimga shubhali bo'lsa, qayta so'rov hoziroq, qolgan aniqlashtirishlar bilan bir vaqtda ketadi
+        toliq = " ".join(x[0] for x in sozlar)
+        aytilgan = kimdan_sozdan(toliq)
+        jk = {k: (str(v) if k in ("kimga", "kimdan", "ishonch") else v) for k, v in (j or {}).items()}
+        kim_ish = None
+        if kim_ziddiyat(jk, aytilgan):
+            oldingi = f"A first quick look gave kimdan={jk.get('kimdan')}, kimga={jk.get('kimga')}; it is doubtful, verify it." if j else ""
+            kim_ish = asyncio.create_task(sora([{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+                                                {"text": KIM_PROMPT.format(matn=matn, oldingi=oldingi)}], chuqur="low"))
         # --- 2-qism: tabrik ---
         if j:
             t = j.get("tabrik") if isinstance(j.get("tabrik"), dict) else None
@@ -2404,7 +2435,7 @@ def gemini_chegara_fn(s):
                 js, _m = await sora([
                     {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, a, o)).decode()}},
                     {"text": SHER_PROMPT.format(a=a, o=o, taxmin=satri(sher), matn="\n".join(
-                        f"[{k + 1}] ({sozlar[satr[k][0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in satr[k]) for k in shu))}])
+                        f"[{k + 1}] ({sozlar[satr[k][0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in satr[k]) for k in shu))}], chuqur="low")
                 if js and js.get("satr"):
                     yangi = soz_top(sozlar, satr, js["satr"], str(js.get("boshi", "")))
                     # satrma-satr belgilar: tanlangan satrdan oldin uzluksiz «S» bo'lsa, she'r o'shandan boshlangan
@@ -2450,14 +2481,9 @@ def gemini_chegara_fn(s):
         log.info("AI (%s) qismlar=%s topshirish=%r sherlar=%s", model or "qoida", [(q["tur"], round(q["bosh"], 2)) for q in qismlar],
                  (j or {}).get("topshirish"), (j or {}).get("sherlar"))
         # --- kimdan va kimga: qo'shiq toifasi shunga qarab tanlanadi ---
-        jk = {k: (str(v) if k in ("kimga", "kimdan", "ishonch") else v) for k, v in (j or {}).items()}
-        toliq = " ".join(x[0] for x in sozlar)
-        aytilgan = kimdan_sozdan(toliq)
-        if kim_ziddiyat(jk, aytilgan):
+        if kim_ish:
             holat(33, "Tabrik kimga atalgani aniqlanmoqda")
-            oldingi = f"A first quick look gave kimdan={jk.get('kimdan')}, kimga={jk.get('kimga')}; it is doubtful, verify it." if j else ""
-            j2, _ = await sora([{"inline_data": {"mime_type": "audio/mp3", "data": b64}},
-                                                           {"text": KIM_PROMPT.format(matn=matn, oldingi=oldingi)}])
+            j2, _ = await kim_ish
             if j2 and str(j2.get("kimga", "")).strip().lower() in KIMGA_NOMI:
                 jk = j2
             elif str(jk.get("kimdan")) in KIMDAN_KIMGA and jk.get("kimga") not in KIMDAN_KIMGA[str(jk["kimdan"])]:
@@ -3011,6 +3037,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
 
     def jarayon(foiz, matn):
         if ish in ISHLAR:
+            bosqich_vaqti(ISHLAR[ish], matn)
             ISHLAR[ish].update(foiz=int(foiz * 0.45 if videoli else foiz), bosqich=matn)
 
     chegara_asl, chegara = gemini_chegara_fn(s), None
@@ -3080,7 +3107,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
                 sabab.append(f"• Bazada {len(hammasi)} ta fon musiqa bor, kamida 3 ta har xil musiqa kerak.")
             await tg(s, "sendMessage", chat_id=user["id"], text="ℹ️ Montaj haqida (faqat sizga ko'rinadi):\n" + "\n".join(sabab))
         if admin(user["id"]):
-            TAFSILOT[user["id"]] = hisobot + "\n\n📜 AI tahlili:\n" + "\n".join("• " + x for x in info.get("sher_izoh") or ["tahlil bo'lmadi"]) + (
+            TAFSILOT[user["id"]] = hisobot + "\n\n" + vaqtlar_matn(ISHLAR.get(ish) or {"vaqt": time.time()}) + "\n\n📜 AI tahlili:\n" + "\n".join("• " + x for x in info.get("sher_izoh") or ["tahlil bo'lmadi"]) + (
                 "\n\n⚠️ AI xatolari:\n" + "\n".join(f"{a}: {b}" for a, b in (AI_XATO.get() or [])[:8]) if AI_XATO.get() else "") + (
                 f"\n\n🤖 {info.get('model') or 'AI javob bermadi'}\n\n📝 AI eshitgan matn (soniyasi bilan):\n{info.get('matn') or '-'}")
         log.info("%s", hisobot)                # qismlar va qo'shiq tafsiloti faqat Render logida
@@ -4028,6 +4055,26 @@ async def zaxira_aylanma(s):
 ISH_TURI = {"a": "🎙 Audio", "v": "🎬 Video", "av": "🎞 Audio + video"}
 
 
+def bosqich_vaqti(rec, matn):
+    """Har bir bosqich necha soniya olganini yozib boradi (bot egasi /tafsilot bilan ko'radi)."""
+    v = rec.setdefault("_vaqtlar", [])
+    if not v or v[-1][0] != matn:
+        v.append((matn, time.time()))
+
+
+def vaqtlar_matn(rec):
+    v = rec.get("_vaqtlar") or []
+    if not v:
+        return ""
+    oxir = [t for _, t in v[1:]] + [time.time()]
+    q = {}
+    for (m, a), b in zip(v, oxir):
+        q[m] = q.get(m, 0) + b - a
+    t0 = rec.get("_t0") or v[0][1]
+    return (f"⏱ Jami {(time.time() - t0) / 60:.1f} daqiqa" + (f", navbatda {(t0 - rec['vaqt']) / 60:.1f} daqiqa" if t0 - rec["vaqt"] > 5 else "") + "\n"
+            + "\n".join(f"• {m}: {round(x)} s" for m, x in sorted(q.items(), key=lambda z: -z[1]) if x >= 2))
+
+
 def ishlar_matn():
     """Bot egasi uchun (/ishlar): hozir kimning qanday montaji bajarilyapti, kim navbatda va oxirgi tugaganlari."""
     def bosh(r):
@@ -4052,7 +4099,7 @@ def ishlar_matn():
     tugagan = [r for r in hammasi if r.get("holat") in ("tayyor", "xato") and r.get("montaj")][-10:][::-1]
     if tugagan:
         q += ["", "🕘 Oxirgi buyurtmalar"]
-        q += [f"{'✅' if r['holat'] == 'tayyor' else '❌'} {soat(r['vaqt'])} · {bosh(r)}" + (f"\n     Sababi: {str(r.get('xato') or '')[:90]}" if r["holat"] == "xato" else "") for r in tugagan]
+        q += [f"{'✅' if r['holat'] == 'tayyor' else '❌'} {soat(r['vaqt'])} · {bosh(r)}" + (f" · {r['ketdi']:g} daqiqada" if r.get("ketdi") else "") + (f"\n     Sababi: {str(r.get('xato') or '')[:90]}" if r["holat"] == "xato" else "") for r in tugagan]
     return "\n".join(q)[:4000]
 
 

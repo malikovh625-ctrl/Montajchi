@@ -430,7 +430,8 @@ def exo_yolak(ovoz_pcm, chiqish):
     q = np.fft.rfft(zal, N, axis=0)
     chast = np.fft.rfftfreq(N, 1 / 44100)
     q *= ((1 / (1 + (160 / np.maximum(chast, 1)) ** 4)) * (1 / (1 + (chast / 6500) ** 4)))[:, None]     # guldurak va vishillash qaytmasin
-    dum, quruq, ho_l, soni = np.zeros((Z - 1, 2)), 0.0, 0.0, 0
+    q = q.astype(np.complex64)                        # yarim aniqlik yetarli va ikki barobar tez
+    dum, quruq, ho_l, soni = np.zeros((Z - 1, 2), np.float32), 0.0, 0.0, 0
     with open(ovoz_pcm, "rb") as f, open(chiqish, "wb") as o:
         while True:
             x = np.frombuffer(f.read(H * 4), np.int16).reshape(-1, 2).astype(np.float32).mean(1)
@@ -540,6 +541,8 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         raise MontajXato("Ovoz juda qisqa. Kamida 6 soniyalik tabrik yuklang.")
     if not musiqalar:
         raise MontajXato("Avval «Mening profilim → Fon musiqalarim» bo'limiga fon musiqa yuklang.")
+    fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
+    olchov = asyncio.create_task(balandlik(ovoz, fmt + ("," + NAFIS if soz.get("exo") else "")))     # AI kutilayotgan paytda o'lchab qo'yiladi
     izoh, usul, toifa, t = "", "pauza", "", None
     chegaralar, turlar = [], ["tabrik"]
     if chegara_fn:
@@ -616,14 +619,13 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         if b_dur < 1:
             raise MontajXato("Boshlang'ich musiqa juda qisqa yoki bo'sh. Sozlamalarda boshqasini yuklang.")
 
-    fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
     tozalash = "afftdn=nf=-28:nr=12," if soz.get("tozala") else ""
     if soz.get("exo"):
         tozalash += NAFIS + ","
     # Ovoz sifati o'zgarmaydi: kesish, siqish, avtomatik tekislash yo'q — butun yozuvga bitta o'zgarmas balandlik beriladi,
     # musiqa va qo'shiq esa ovozga moslanadi
     j(47, "Ovoz balandligi o'lchanmoqda")
-    I, choqqi = await balandlik(ovoz, fmt + ("," + NAFIS if soz.get("exo") else ""))
+    I, choqqi = await olchov
     kuch = max(-20.0, min(-16 - I, -1.5 - choqqi, 24.0)) if I is not None else 0.0
     moslik = max(0.4, min(1.3, 10 ** ((I + kuch + 16) / 20))) if I is not None else 1.0
     # Har bir yo'lak alohida, birin-ketin tayyorlanadi va diskda turadi: [(ffmpeg kirishi, filtr, boshlanishi, balandligi)]
@@ -701,8 +703,8 @@ async def jimlikni_kes(kirish, chiqish, max_sek=420):
     """Musiqaning boshidagi va oxiridagi jimlikni kesadi (eng ko'pi max_sek soniya)."""
     af = ("silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse,"
           "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse")
-    kod, _ = await ishga(["-t", str(max_sek), "-i", kirish, "-vn", "-af", af,
-                          "-c:a", "aac", "-b:a", "192k", chiqish], timeout=300)
+    chiqish = os.path.splitext(chiqish)[0] + ".wav"        # siqilmagan oraliq fayl: tez tayyor bo'ladi va sifati yo'qolmaydi
+    kod, _ = await ishga(["-t", str(max_sek), "-i", kirish, "-vn", "-af", af, "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", chiqish], timeout=300)
     if kod == 0 and os.path.exists(chiqish) and os.path.getsize(chiqish) > 1000:
         return chiqish
     return kirish
