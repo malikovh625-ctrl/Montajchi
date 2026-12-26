@@ -2854,6 +2854,52 @@ async def api_ai_montaj(request):
     return web.json_response(j)
 
 
+# Bot egasining qoidalari: «Fon Music N» faqat belgilangan qismga yoki faqat belgilangan odamga atalgan tabrikka qo'yiladi.
+# Ro'yxatda yo'q musiqalar hamma joyga qo'yilishi mumkin. qism: tabrik — 2-qism, sher — 3-qism (tilak — AI ishlamagandagi 3-qism).
+FON_QOIDA = {26: {"qism": ("tabrik", "sher", "tilak")}, 19: {"qism": ("tabrik", "sher", "tilak")}, 20: {"qism": ("sher",)},
+             7: {"kimga": "ona"}, 42: {"kimga": "dada"}}
+FON_RAQAM = re.compile(r"\bfon ?(?:music|musiqa|musika|muzika|muzyka) ?0*(\d+)\b")
+
+
+def fon_qoidasi(x):
+    """Musiqa nomidagi raqam bo'yicha qoida: «Fon Music 26.mp3» -> FON_QOIDA[26] yoki {}."""
+    m = FON_RAQAM.search(B.normal(x.get("n") or ""))
+    return FON_QOIDA.get(int(m[1]), {}) if m else {}
+
+
+def fon_tanla(fonlar, turlar, toifa):
+    """Har bir qismga fon musiqa: 1-qismga kayfiyatli, qolganiga ta'sirli; qoidasi borlari faqat o'z joyiga; takrorlanmaydi."""
+    kim, natija, bor = (toifa or "").split("_")[0], [], set()
+    for i, tur in enumerate(turlar):
+        mumkin = []
+        for x in fonlar:
+            q = fon_qoidasi(x)
+            if ("qism" not in q or (i > 0 and tur in q["qism"])) and ("kimga" not in q or q["kimga"] == kim):
+                mumkin.append(x)
+        mumkin = mumkin or [x for x in fonlar if not fon_qoidasi(x)] or fonlar      # boshqa musiqa umuman bo'lmasa — montaj to'xtamasin
+        yangi = [x for x in mumkin if x["f"] not in bor]
+        if i == 0:
+            mos = [x for x in yangi if x.get("k") == "kayfiyatli"]
+        else:
+            mos = [x for x in yangi if x.get("k") != "kayfiyatli" or "qism" in fon_qoidasi(x)]
+        x = random.choice(mos or yangi or [x for x in mumkin if x["f"] != natija[-1]["f"]] or mumkin)
+        natija.append(x)
+        bor.add(x["f"])
+    return natija
+
+
+def fon_qoida_matn(fonlar):
+    """/baza uchun: qoidasi bor musiqalar bazada topildimi."""
+    bor = {}
+    for x in fonlar:
+        m = FON_RAQAM.search(B.normal(x.get("n") or ""))
+        if m:
+            bor[int(m[1])] = bor.get(int(m[1]), 0) + 1
+    izoh = {"ona": "faqat onaga", "dada": "faqat otaga"}
+    return "\n".join(f"{'✅' if n in bor else '❌ topilmadi:'} Fon Music {n} — " + (izoh[q["kimga"]] if "kimga" in q else "faqat she'r qismi" if q["qism"] == ("sher",) else "2- yoki 3-qism")
+                     for n, q in sorted(FON_QOIDA.items()))
+
+
 async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
     """Audio montaj ishini ochadi (ilovadan ham, bot chatidan ham). Rasm bo'lsa — montaj ustiga video ham yasaladi,
     bitta tayyor video yuboriladi. rasmlar — yuklangan fayllar, p["rasmlar"] — botga yuborilganlar [{f, s}]. -> javob (dict)"""
@@ -2889,15 +2935,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         log.exception("AI montaj")
         return rad("Yuklashda xato.")
 
-    # 1-qism (tanishuv) — kayfiyat ulashadigan musiqa; 2- va 3-qism — ta'sirli musiqalar
-    kayf = [x for x in fonlar if x.get("k") == "kayfiyatli"]
-    tasir = [x for x in fonlar if x.get("k") != "kayfiyatli"]
-    birinchi = random.choice(kayf or fonlar)
-    qolgan = [x for x in tasir if x is not birinchi] or [x for x in fonlar if x is not birinchi] or [birinchi]
-    random.shuffle(qolgan)
-    if len(qolgan) < 2:                       # ta'sirli musiqa yetmasa — boshqa kayfiyatlilaridan to'ldiramiz
-        qolgan += random.sample(k2 := [x for x in fonlar if x is not birinchi and x not in qolgan], min(len(k2), 2 - len(qolgan)))
-    tanlov = [birinchi] + qolgan[:2]          # tanishuv + tabrik + she'r uchun alohida musiqa
+    tanlov = []                               # montajda ishlatilgan musiqalar (AI tahlilidan keyin tanlanadi)
     rejim = p.get("qoshiq_rejim") or ("avto" if p.get("qoshiq", True) else "yoq")
     tanlangan = p.get("tanlangan") if isinstance(p.get("tanlangan"), dict) else None
     # o'z kutubxonasidagi qo'shiq imzosiz keladi — file_id faqat shu botniki bo'lishi mumkin, xavfsiz
@@ -2994,8 +3032,13 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         mb = None if videoli else {"f": ovoz_tg, "s": imzo(ovoz_tg)} if ovoz_tg else await manba_saqla(s, user["id"], ovoz, (fayllar[0][1] if fayllar else "ovoz.m4a"))
         if mb and ish in ISHLAR:
             ISHLAR[ish]["manba"] = {"ovoz": mb}
-        jarayon(4, "Fon musiqalar yuklanmoqda")
-        paths = [await tg_yukla(s, x["f"], papka, f"fon{i}") for i, x in enumerate(tanlov)]
+        async def fon_fn(toifa, turlar):
+            """Har bir qismga qoidaga mos musiqa -> (fayllar, qismlarning fayl raqamlari)."""
+            har_qism = fon_tanla(fonlar, turlar, toifa)
+            tanlov[:] = list({x["f"]: x for x in har_qism}.values())
+            log.info("Fon musiqalar: toifa=%s, %s", toifa or "-", ", ".join(f"{t}={x.get('n')}" for t, x in zip(turlar, har_qism)))
+            fl = [x["f"] for x in tanlov]
+            return [await tg_yukla(s, f, papka, f"fon{i}") for i, f in enumerate(fl)], [fl.index(x["f"]) for x in har_qism]
         bosh_yol = None
         if bosh_m:
             try:
@@ -3004,7 +3047,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
                 raise M.MontajXato("Boshlang'ich musiqani olib bo'lmadi. Sozlamalarda uni o'chirib, qaytadan yuklang.")
         AI_XATO.set([])
         jarayon(10, "Ovoz tayyorlanmoqda")
-        out, info = await M.ai_tabrik(ovoz, paths, qoshiq_fn, papka, chegara, jarayon=jarayon,
+        out, info = await M.ai_tabrik(ovoz, fon_fn, qoshiq_fn, papka, chegara, jarayon=jarayon,
                                       sozlama={"fon": sozlama.get("fon"), "qoshiq_max": int(sozlama.get("qoshiq_max") or 240),
                                                "tozala": bool(sozlama.get("tozala")), "exo": bool(sozlama.get("exo"))}, boshlangich=bosh_yol)
         if info["usul"] == "ai" and info.get("model"):
@@ -3026,13 +3069,14 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         hisobot += ("\n🧠 " + info["izoh"]) if info["usul"] == "ai" and info["izoh"] else \
                    {"ai": "", "xato": "\n⚠️ Sun'iy intellekt hozir javob bermadi, musiqalar nutqdagi pauzalar bo'yicha qo'yildi"}.get(
                        info["usul"], "\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi")
-        if len({t["f"] for t in tanlov}) < 3:
+        kerak = min(3, len(info["qismlar"]))
+        if len({t["f"] for t in tanlov}) < kerak:
             hisobot += f"\n⚠️ Botda atigi {len(fonlar)} xil fon musiqa bor. Uch qismda uch xil musiqa uchun kamida 3 ta kerak."
         turli = len({t["f"] for t in tanlov})
-        if admin(user["id"]) and (info["usul"] != "ai" or turli < 3 or not info.get("model")):       # sababini darrov aytamiz
+        if admin(user["id"]) and (info["usul"] != "ai" or turli < kerak or not info.get("model")):       # sababini darrov aytamiz
             sabab = ([f"• AI: {ai_xato_izoh() or 'javob bermadi'}. Musiqalar " + ("matndagi so'zlar" if info["usul"] == "ai" else "pauzalar") + " bo'yicha qo'yildi."]
                      if info["usul"] != "ai" or not info.get("model") else [])
-            if turli < 3:
+            if turli < kerak:
                 sabab.append(f"• Bazada {len(hammasi)} ta fon musiqa bor, kamida 3 ta har xil musiqa kerak.")
             await tg(s, "sendMessage", chat_id=user["id"], text="ℹ️ Montaj haqida (faqat sizga ko'rinadi):\n" + "\n".join(sabab))
         if admin(user["id"]):
@@ -4013,7 +4057,8 @@ def ishlar_matn():
 
 
 async def baza_holati():
-    fon, qosh = len(await B.fon_royxat()), await B.soni()
+    fonlar, qosh = await B.fon_royxat(), await B.soni()
+    fon = len(fonlar)
     tv = await B.tavsiflar()
     eshitdi = sum(1 for x in await B.qoshiq_royxat(2000) if x["f"] in tv)
     if B.postgresmi():
@@ -4028,7 +4073,7 @@ async def baza_holati():
     sf = ai_sarf()
     ai = "\n\n🤖 AI so'rovlari bugun (13:00 da yangilanadi): " + (", ".join(
         f"{m.replace('gemini-', '')} — {n}" + (" (limit tugagan)" if DAM.get(m, 0) > time.time() else "") for m, n in sorted(sf.items(), key=lambda x: -x[1])) or "0")
-    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta (AI tinglab chiqqani: {eshitdi} ta)\n🎼 Fon musiqalar: {fon} ta\n\nSaqlanish joyi: {joy}\n\n📦 50 MB dan katta fayllar: {katta}\n\n⚙️ Server: {CPU:g} CPU, {XOTIRA:.0f} MB\n{band}"
+    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta (AI tinglab chiqqani: {eshitdi} ta)\n🎼 Fon musiqalar: {fon} ta\n{fon_qoida_matn(fonlar)}\n\nSaqlanish joyi: {joy}\n\n📦 50 MB dan katta fayllar: {katta}\n\n⚙️ Server: {CPU:g} CPU, {XOTIRA:.0f} MB\n{band}"
             + ai
             + (f"\n\n⚠️ DATABASE_URL ulanmadi: {B.DB_XATO}" if B.DB_XATO else ""))
 

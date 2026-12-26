@@ -523,7 +523,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     """
     boshlangich — boshlang'ich musiqa: tabrikdan (va uning musiqali kirishidan) oldin to'liq chalinadi
     ovoz       — yozilgan tabrik (audio yoki video)
-    musiqalar  — fon musiqalar: [0] — tanishuv uchun (kayfiyatli), qolganlari keyingi qismlarga navbat bilan
+    musiqalar  — async fn(toifa, qism turlari) -> (fayllar, har bir qismga fayl raqami) yoki tayyor ro'yxat: [0] — tanishuv uchun (kayfiyatli), qolganlari keyingi qismlarga navbat bilan
     qoshiq     — qo'shiq fayli, None, yoki async fn(toifa, tahlil) -> (fayl, nom) — AI aniqlagan toifa bo'yicha tanlash
     chegara_fn — async (ovoz_path, dur, jarayon) -> {"qismlar": [{tur, bosh}], izoh, toifa} | None (vaqtlar aniq, so'z chegarasida)
     jarayon    — fn(foiz, matn) — bajarilish foizi
@@ -582,13 +582,17 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     qismlar = [(nuqtalar[i], nuqtalar[i + 1]) for i in range(len(nuqtalar) - 1)]
     N = len(qismlar)
     # har bir qismga musiqa: 1-qism — kayfiyatli (ro'yxat boshida), qolganlari navbat bilan, yonma-yon takrorlanmasin
-    tanlov = [0]
-    qolgan = list(range(1, len(musiqalar))) or [0]
-    for i in range(1, N):
-        k = qolgan[(i - 1) % len(qolgan)]
-        if k == tanlov[-1] and len(musiqalar) > 1:
-            k = next(x for x in range(len(musiqalar)) if x != tanlov[-1])
-        tanlov.append(k)
+    if callable(musiqalar):                # musiqa har bir qism turi va tabrik kimga atalganiga qarab tanlanadi
+        j(43, "Fon musiqalar tanlanmoqda")
+        musiqalar, tanlov = await musiqalar(toifa, [turlar[i] if i < len(turlar) else "tabrik" for i in range(N)])
+    else:
+        tanlov = [0]
+        qolgan = list(range(1, len(musiqalar))) or [0]
+        for i in range(1, N):
+            k = qolgan[(i - 1) % len(qolgan)]
+            if k == tanlov[-1] and len(musiqalar) > 1:
+                k = next(x for x in range(len(musiqalar)) if x != tanlov[-1])
+            tanlov.append(k)
 
     # musiqalar boshidagi/oxiridagi jimlikni olib tashlaymiz — o'tishda "teshik" qolmasin
     j(45, "Fon musiqalar tayyorlanmoqda")
