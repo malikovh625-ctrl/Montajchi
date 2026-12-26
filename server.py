@@ -2208,7 +2208,55 @@ def vazn_sher(sozlar, boshidan=0, talab=5):
     return sorted(((b, i) for i, b in natija.items() if b >= talab), key=lambda x: (-x[0], x[1]))
 
 
-def tortlik_orqaga(sozlar, sher):
+def bitta_tortlik(sozlar, boshidan=0):
+    """Qisqa (4 misrali) she'r: bir xil bo'g'inli, qofiyadosh 4 misra, orasida pauzalar bilan -> so'z raqami yoki None."""
+    n, eng = len(sozlar), None
+    soz = [B.normal(x[0]).replace(" ", "") for x in sozlar]
+    bg = [bogin(x) for x in soz]
+    pz = [sozlar[i + 1][1] - sozlar[i][2] if i + 1 < n else 1.0 for i in range(n)]
+    x = qofiyadosh
+    for i in range(max(1, boshidan), n):
+        if pz[i - 1] < 0.12 and sozlar[i - 1][0][-1:] not in ".!?,;:":
+            continue
+        for m in (7, 8, 9, 10, 11, 12, 14, 15):
+            q, tin, farq, k = [], 0, 0, i
+            for _ in range(4):
+                jami, joy, bosh = 0, [], k
+                while k < n and jami <= m + 1:
+                    jami += bg[k]
+                    if abs(jami - m) <= 1:
+                        joy.append((min(pz[k], 0.6) - 0.1 * abs(jami - m), k, abs(jami - m)))
+                    k += 1
+                if not joy:
+                    break
+                _, o, f = max(joy)
+                q.append(" ".join(soz[bosh:o + 1])); tin += pz[o] >= 0.12; farq += f; k = o + 1
+            if len(q) < 4 or tin < 3:
+                continue
+            a, b, c, d = q
+            ball = max(3 * x(b, d) + x(a, c) + x(a, b), 2 * (x(a, b) and x(c, d)) + x(b, c), 2 * x(a, d)) + tin / 4 - farq / 4 + i / n
+            if ball >= 3.5 and (eng is None or ball > eng[0]):
+                eng = (ball, i)
+    return eng[1] if eng else None
+
+
+def uchinchi_joy(sozlar, satr, quyi, dur):
+    """She'r umuman topilmadi: 3-musiqa baribir kirsin — tabrikning oxirgi uchdan biridagi eng katta pauzadan keyingi gap boshi."""
+    oxir = sozlar[-1][2]
+    if oxir - quyi < 30:
+        return None
+    eng = None
+    for k in range(1, len(satr)):
+        i = satr[k][0]
+        t = (sozlar[i][1] - quyi) / (oxir - quyi)
+        if 0.45 <= t <= 0.8 and sozlar[i][1] < min(oxir - 8, dur - 4):
+            ball = min(sozlar[i][1] - sozlar[i - 1][2], 1.5) + 0.4 * (sozlar[i - 1][0][-1:] in ".!?") - abs(t - 0.62)
+            if eng is None or ball > eng[0]:
+                eng = (ball, i)
+    return eng[1] if eng else None
+
+
+def tortlik_orqaga(sozlar, sher, erkin=False):
     """Topilgan she'r boshidan oldingi 4 misra ham shu vaznda va qofiyadoshmi -> ularning birinchi so'zi (yoki None)."""
     n = len(sozlar)
     soz = [B.normal(x[0]).replace(" ", "") for x in sozlar]
@@ -2243,14 +2291,16 @@ def tortlik_orqaga(sozlar, sher):
         x = qofiyadosh
         qof = max(3 * x(b, d) + x(a, c) + x(a, b), 2 * (x(a, b) and x(c, d)), 2 * x(a, d), 2 * x(a, c))
         farq = sum(abs(q[1] - m) for q in old[0] + orq[0])
-        if (qof >= 2 and farq <= 9) or (qof == 1 and farq <= 5):
+        # erkin: she'rni AI emas, qoida topgan — qofiyasi eshitilmasa ham vazni aynan bir xil oldingi to'rtlik she'rniki
+        tekis = erkin and all(abs(q[1] - m) <= 1 for q in orq[0]) and sum(abs(q[1] - m) for q in orq[0]) <= 2 and sum(abs(q[1] - m) for q in old[0]) <= 2
+        if (qof >= 2 and farq <= 9) or (qof == 1 and farq <= 5) or tekis:
             ball = qof * 2 - farq * 0.5
             if eng is None or ball > eng[0]:
                 eng = (ball, orq[1][0])
     return eng[1] if eng else None
 
 
-def sher_orqaga(sozlar, satr, sher, quyi, vazn):
+def sher_orqaga(sozlar, satr, sher, quyi, vazn, erkin=False):
     """Topilgan joydan oldin ham she'r bormi: e'lon gapi yoki vazni va qofiyasi mos oldingi to'rtlik bo'lsa — she'r o'shandan boshlanadi."""
     k0 = next(k for k, q in enumerate(satr) if sher in q)
     t = sozlar[sher][1]
@@ -2267,7 +2317,7 @@ def sher_orqaga(sozlar, satr, sher, quyi, vazn):
             kuchli = max(oldin)[0]
             yangi = min(i for b, i in oldin if b >= kuchli - 1)
             continue
-        i = tortlik_orqaga(sozlar, yangi)
+        i = tortlik_orqaga(sozlar, yangi, erkin)
         if i is None or sozlar[i][1] <= quyi:
             break
         yangi = i
@@ -2392,6 +2442,8 @@ def gemini_chegara_fn(s):
         def mos(i):
             return i and quyi <= sozlar[i][1] < dur - 4
 
+        taxmin_sher = []
+
         async def sher_izla(nega):
             """Butun yozuvni faqat she'r uchun qayta tinglatish."""
             holat(29, "She'r qismi izlanmoqda")
@@ -2405,8 +2457,16 @@ def gemini_chegara_fn(s):
                 {"text": SHER_IZLA_PROMPT.format(matn=matn, boshi=satri(tab) if tab is not None else 1,
                                                  nomzod=", ".join(str(satri(i)) for _, i in vazn[:4]) or "-")}])
             i = None
-            if js and js.get("satr") and (soniya(js.get("ehtimol"), 50) or 0) >= 35:
+            if js and js.get("satr"):
                 i = soz_top(sozlar, satr, js["satr"], str(js.get("boshi", "")))
+                if mos(i):
+                    taxmin_sher.append(i)              # ishonchi past bo'lsa ham, boshqa hech narsa topilmasa kerak bo'ladi
+                if (soniya(js.get("ehtimol"), 50) or 0) < 35:
+                    i = None
+            for x in sorted([x for x in (js or {}).get("nomzodlar") or [] if isinstance(x, dict) and x.get("satr")], key=lambda x: -(soniya(x.get("ball"), 0) or 0)):
+                y = soz_top(sozlar, satr, x["satr"], str((x.get("tortlik") or [""])[0]) if isinstance(x.get("tortlik"), list) else "")
+                if mos(y):
+                    taxmin_sher.append(y)
             izlar.append(f"{nega} → qayta izlandi: " + (f"{sozlar[i][1]:.0f}-soniya, ishonch {js.get('ehtimol')}%" if i is not None else
                                                           "topilmadi" if js else "AI javob bermadi"))
             return i if mos(i) else None
@@ -2414,7 +2474,12 @@ def gemini_chegara_fn(s):
                      else "Tabrik boshi topilmadi")
         vazn = [x for x in await asyncio.to_thread(vazn_sher, sozlar, tab or 0) if mos(x[1])]
         sher = next((i for i in sorted(x for x in sherlar if x) if mos(i)), None)
-        izlandi = False
+        # tabrikning o'zi qisqa she'r bilan ochilib, asosiy she'r keyin kelsa — alohida musiqa o'sha keyingisiga
+        keyingi = [i for i in sorted(x for x in sherlar if x) if mos(i) and sozlar[i][1] - quyi >= 15]
+        if sher is not None and sozlar[sher][1] - quyi < 2.5 and keyingi:
+            sher = keyingi[0]
+            izlar.append("tabrik she'r bilan boshlangan, keyingi she'r olindi")
+        izlandi, erkin = False, not j
         if j:
             izlar.append("1-tahlil: " + (f"she'r {sozlar[sher][1]:.0f}-soniyada" if sher is not None else "she'r topilmadi"))
             if sher is None:
@@ -2422,6 +2487,7 @@ def gemini_chegara_fn(s):
         if sher is None and vazn and vazn[0][0] >= 6:      # AI topmadi/javob bermadi, vazn va qofiya esa aniq she'rni ko'rsatyapti
             kuchli = vazn[0][0]
             sher = min(i for b0, i in vazn if b0 >= kuchli - 2)
+            erkin = True
             izlar.append(f"vazn va qofiya bo'yicha topildi: {sozlar[sher][1]:.0f}-soniya")
         if sher is not None and j:
             # she'r joyi vazn-qofiya bilan aynan mos kelsa, qayta so'ralmaydi (kuchli AI limiti ko'proq tabrikka yetadi)
@@ -2465,8 +2531,13 @@ def gemini_chegara_fn(s):
                 if mos(satr[k + 1][0]) and SHER_ELONI.search(B.normal(" ".join(sozlar[i][0] for i in q))):
                     sher = satr[k + 1][0]
                     izlar.append("she'r e'lon qilingan gapdan keyin olindi")
+        if sher is None:                                   # hech biri aniq emas: ishonchi pastroq topilmalar
+            i = taxmin_sher[0] if taxmin_sher else vazn[0][1] if vazn else await asyncio.to_thread(bitta_tortlik, sozlar, (tab or 0) + 1)
+            if mos(i) and sozlar[i][1] - quyi >= 2.5:
+                sher, erkin = i, True
+                izlar.append(f"she'r taxminan olindi ({'AI nomzodi' if taxmin_sher else 'vazn' if vazn else 'bitta to‘rtlik'}): {sozlar[i][1]:.0f}-soniya")
         if sher is not None:
-            oldin, sabab = sher_orqaga(sozlar, satr, sher, quyi, vazn)
+            oldin, sabab = sher_orqaga(sozlar, satr, sher, quyi, vazn, erkin)
             if mos(oldin) and oldin < sher:
                 izlar.append(f"she'r oldinroq boshlangan ({sabab}): {sozlar[oldin][1]:.1f}-soniya")
                 sher = oldin
@@ -2477,7 +2548,12 @@ def gemini_chegara_fn(s):
                 qismlar[-1]["tur"] = "sher"
             else:
                 qismlar.append({"tur": "sher", "bosh": lahza(sher)})
-        izlar.append("Boshi: «" + " ".join(x[0] for x in sozlar[sher:sher + 10]) + "…»" if sher is not None else "She'r topilmadi, 3-musiqa qo'yilmadi")
+        else:
+            i = uchinchi_joy(sozlar, satr, quyi, dur)
+            if i is not None:
+                qismlar.append({"tur": "tilak", "bosh": lahza(i)})
+                izlar.append(f"she'r topilmadi: 3-musiqa tabrik oxiridagi pauzadan keyin qo'yildi, {sozlar[i][1]:.0f}-soniya")
+        izlar.append("Boshi: «" + " ".join(x[0] for x in sozlar[sher:sher + 10]) + "…»" if sher is not None else "She'r topilmadi" + ("" if len(qismlar) > 1 and qismlar[-1]["tur"] == "tilak" else ", 3-musiqa qo'yilmadi"))
         log.info("AI (%s) qismlar=%s topshirish=%r sherlar=%s", model or "qoida", [(q["tur"], round(q["bosh"], 2)) for q in qismlar],
                  (j or {}).get("topshirish"), (j or {}).get("sherlar"))
         # --- kimdan va kimga: qo'shiq toifasi shunga qarab tanlanadi ---
