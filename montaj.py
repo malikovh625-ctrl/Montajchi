@@ -548,7 +548,7 @@ def vaqt_surilishi(gaplar, boshlar):
 
 
 async def musiqa_kirishi(path):
-    """Musiqaning sokin kirishi qayerda tugaydi (soniya): 2- va 3-musiqa eshitilarli joyidan boshlanadi, kechikib qolgandek bo'lmaydi."""
+    """Musiqa to'liq yangray boshlaydigan joy (soniya): 2- va 3-musiqa sokin kirishidan emas, to'liq chalinadigan joyidan boshlanadi."""
     import numpy as np
     qisqa = path + ".bosh.wav"
     kod, _ = await ishga(["-t", "75", "-i", path, "-vn", "-ac", "1", "-ar", "16000", qisqa], timeout=120)
@@ -559,15 +559,37 @@ async def musiqa_kirishi(path):
     if len(e) < 1000:
         return 0.0
     e = 10 * np.log10(np.convolve(10 ** (e / 10), np.ones(25) / 25, "valid"))      # 0.5 soniyalik o'rtacha balandlik
-    yetdi = np.where(e >= np.percentile(e, 60) - 8)[0]
+    keyin = np.convolve(e, np.ones(300) / 300, "valid")            # keyingi 6 soniyaning o'rtachasi
+    m = np.percentile(e, 60)
+    yetdi = np.where((e[:len(keyin)] >= m - 5) & (keyin >= m - 5))[0]
     t = float(yetdi[0]) * 0.02 if len(yetdi) else 0.0
-    return round(t, 2) if 0.3 < t <= 30 else 0.0
+    return round(t, 2) if 0.3 < t <= 45 else 0.0
+
+
+def nutq_boshi(pcm, t, oldingi_oxiri):
+    """Matndagi so'z vaqti pauza ustiga tushib qolgan bo'lsa (nutq modeli so'zni pauzadan boshlab cho'zib yuboradi), so'z haqiqatda
+    yangraydigan lahzani topadi. Musiqa pauza boshida emas, aynan yangi gap oldidan almashishi uchun."""
+    import numpy as np
+    e = _kuch(pcm)
+    if len(e) < 100:
+        return t
+    e = np.convolve(e, np.ones(3) / 3, "same")
+    chegara = np.percentile(e, 90) - 17                # nutq balandligidan 17 dB past — nafas, shovqin, aks-sado
+    nutq = e >= chegara
+    i = int(t * 50)
+    if nutq[i:i + 10].mean() >= 0.5:                   # shu lahzada chindan gapirilyapti
+        return t
+    for k in range(i, min(len(e) - 10, i + 300)):      # keyingi 6 soniyada nutq boshlanadigan joy
+        if nutq[k] and nutq[k:k + 10].mean() >= 0.6:
+            return max(t, k * 0.02)
+    return t
 
 
 def almashish(pcm, oldingi_oxiri, soz_boshi):
     """Musiqa almashadigan aniq lahza: oldingi so'z tugagan, yangi qismning birinchi so'zi hali boshlanmagan joy."""
     import numpy as np
-    quyi, yuqori = max(oldingi_oxiri - 0.1, soz_boshi - 0.9, 0.0), soz_boshi + 0.1
+    soz_boshi = nutq_boshi(pcm, soz_boshi, oldingi_oxiri)
+    quyi, yuqori = max(oldingi_oxiri - 0.1, soz_boshi - 0.6, 0.0), soz_boshi + 0.1
     i, k = int(quyi * 50), int(yuqori * 50) + 1
     e = _kuch(pcm[i * 320:k * 320])
     if len(e) < 3:
@@ -587,6 +609,8 @@ async def balandlik(path, filtr):
 
 # Fon musiqa butun tabrik davomida bir tekis, ovozdan ~17 dB past («orta»),
 # gapirilganda ham, pauzada ham o'zgarmaydi (pasayib-ko'tarilmaydi).
+# Musiqaning past joylari ko'tariladi (12 dB gacha): butun qism davomida bir xil, to'liq eshitilib turadi.
+TEKIS = "dynaudnorm=f=500:g=15:p=0.9:m=4:r=0.12"
 SOZ_FON = {"past": 0.1, "orta": 0.14, "baland": 0.2}
 
 
@@ -703,7 +727,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         uzun = (b + (0 if oxirgi else X)) - bosh
         fo = (min(uzun, oxir - q_bosh) if qoshiq else 2.5) if oxirgi else X     # qo'shiq kirganda fon so'nadi
         yolaklar.append((["-stream_loop", "-1", "-i", tozalar[tanlov[i]]],
-                         f"{fmt},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,atrim={m0:.3f}:{m0 + uzun:.3f},asetpts=PTS-STARTPTS,"
+                         f"{fmt},{TEKIS},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,atrim={m0:.3f}:{m0 + uzun:.3f},asetpts=PTS-STARTPTS,"
                          f"afade=t=in:st=0:d={0.3 if i else 1.5}:curve=qsin,afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo:.3f}:curve=qsin", bosh, G))
     if qoshiq:
         # oxirgi so'zlar eshitilib turishi uchun qo'shiq pastroq kirib, ovoz tugagach to'liq kuchiga chiqadi
