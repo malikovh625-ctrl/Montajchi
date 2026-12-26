@@ -585,9 +585,9 @@ async def balandlik(path, filtr):
     return (float(i[1]), float(c[1])) if i and c and float(i[1]) > -60 else (None, None)
 
 
-# Fon musiqa butun tabrik davomida bir tekis, ovozdan ~20 dB past («orta»),
+# Fon musiqa butun tabrik davomida bir tekis, ovozdan ~17 dB past («orta»),
 # gapirilganda ham, pauzada ham o'zgarmaydi (pasayib-ko'tarilmaydi).
-SOZ_FON = {"past": 0.07, "orta": 0.1, "baland": 0.15}
+SOZ_FON = {"past": 0.1, "orta": 0.14, "baland": 0.2}
 
 
 async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=240, jarayon=None, sozlama=None, boshlangich=None):
