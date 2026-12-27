@@ -3308,7 +3308,7 @@ if (ovozTg) {
   ota.aiMontaj = 'bosh';
   ochish('aiMontaj');
   $('#ovoz-izoh').textContent = "Audio chatdan olindi ✔ She'rini tanlab, pastdagi «Montajni boshlash»ni bosing";
-}
+} else if (qp.get('bolim') === 'aiMontaj') { ota.aiMontaj = 'bosh'; ochish('aiMontaj'); }      // chatdan: katta faylni shu yerdan yuklash
 </script>
 </body>
 </html>

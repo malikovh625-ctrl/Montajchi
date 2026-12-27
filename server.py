@@ -8,6 +8,7 @@ Environment:
 import asyncio
 import hashlib
 import hmac
+import html
 import contextvars
 import json
 import logging
@@ -306,6 +307,100 @@ async def mt_yubor(user_id, path, turi, caption, nom, bz=None, holat=None):
     finally:
         if os.path.exists(kadr):
             os.remove(kadr)
+
+
+# ---------- 📥 Chatga yuborilgan 20 MB dan katta fayl: Telethon orqali olinadi ----------
+KATTA_KIRISH = 300 * 1024 * 1024        # chat orqali qabul qilinadigan eng katta fayl
+KATTA_OBJ, KATTA_ISH, KATTA_QULF = {}, {}, asyncio.Semaphore(1)
+
+
+async def _katta_ol(s, chat, mid, obj):
+    papka = tempfile.mkdtemp(prefix="katta_")
+    try:
+        async with KATTA_QULF:                         # katta fayllar bittalab: server xotirasi va diski to'lib qolmasin
+            c = await mt_mijoz()
+            if not c:
+                raise M.MontajXato("ulanmagan")
+            from telethon import types
+            x = await c.get_messages(types.InputPeerUser(int(chat), 0), ids=int(mid))
+            if not x or not x.media:
+                raise M.MontajXato("xabar topilmadi")
+            xom = os.path.join(papka, "xom")
+            with open(xom, "wb") as f:
+                await asyncio.wait_for(c.download_media(x, file=f), 900)
+            dur = (await M.malumot(xom)).get("dur") or 0
+            if dur < 1:
+                raise M.MontajXato("bu faylda ovoz topilmadi")
+            kbit = min(256, int(18.5 * 8192 / dur))    # Telegram botga 20 MB gacha beradi: shunga sig'adigan eng yuqori sifat
+            if kbit < 64:
+                raise M.MontajXato("juda uzun")
+            nom = fayl_nomi(obj.get("file_name") or obj.get("title") or "Ovoz", "Ovoz")
+            out = os.path.join(papka, "ovoz.m4a")
+            kod, _ = await M.ishga(["-i", xom, "-vn", "-map", "0:a:0", "-ar", "44100", "-c:a", "aac", "-b:a", f"{kbit}k", "-movflags", "+faststart", out])
+            if kod != 0 or not os.path.exists(out) or os.path.getsize(out) > TG_YUKLASH_MAX:
+                raise M.MontajXato("ovozini o'qib bo'lmadi")
+            os.remove(xom)
+            d = await tg_saqla(s, chat, out, nom + ".m4a")
+            if not d:
+                raise M.MontajXato("Telegram faylni saqlamadi")
+            return {"file_id": d["f"], "file_name": nom + ".m4a", "title": obj.get("title") or nom, "performer": obj.get("performer") or "",
+                    "mime_type": "audio/mp4", "duration": int(dur), "file_size": os.path.getsize(out)}
+    finally:
+        shutil.rmtree(papka, ignore_errors=True)
+
+
+async def kichik_obj(s, msg, obj):
+    """20 MB dan katta fayl bo'lsa, ovozini ajratib bot o'qiy oladigan nusxa qiladi. Bir xabar uchun bir marta bajariladi.
+    Bo'lmasa — MontajXato (matni sababi)."""
+    if (obj.get("file_size") or 0) <= TG_YUKLASH_MAX:
+        return obj
+    k = (msg["chat"]["id"], msg["message_id"])
+    if k in KATTA_OBJ:
+        return KATTA_OBJ[k]
+    if msg["chat"].get("type") != "private":
+        raise M.MontajXato("guruhda katta fayl olinmaydi")
+    if obj["file_size"] > KATTA_KIRISH:
+        raise M.MontajXato(f"{KATTA_KIRISH // 1048576} MB dan katta")
+    if k not in KATTA_ISH:
+        KATTA_ISH[k] = asyncio.get_running_loop().create_task(_katta_ol(s, k[0], k[1], obj))
+    try:
+        y = await asyncio.shield(KATTA_ISH[k])
+    except (M.MontajXato, asyncio.CancelledError):
+        raise
+    except Exception as e:
+        log.exception("Katta faylni olish")
+        raise M.MontajXato(f"Telegram'dan olib bo'lmadi ({type(e).__name__})")
+    finally:
+        if k in KATTA_ISH and KATTA_ISH[k].done():
+            KATTA_ISH.pop(k)
+    KATTA_OBJ[k] = y
+    while len(KATTA_OBJ) > 300:
+        KATTA_OBJ.pop(next(iter(KATTA_OBJ)))
+    return y
+
+
+async def katta_keldi(s, msg, obj):
+    """Chatga katta fayl keldi: kutish xabari -> tayyor bo'lgach odatdagi tugmalar; bo'lmasa — ilovadan yuklash tugmasi."""
+    chat = msg["chat"]["id"]
+    m = await tg(s, "sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"],
+                 text=f"⏳ Katta fayl qabul qilinmoqda ({obj['file_size'] / 1048576:.0f} MB). Biroz kuting…")
+    mid = (m.get("result") or {}).get("message_id")
+    try:
+        await kichik_obj(s, msg, obj)
+        if mid:
+            await tg(s, "deleteMessage", chat_id=chat, message_id=mid)
+        await fayl_keldi(s, msg, yigilgan=True)
+    except M.MontajXato as e:
+        if mid:
+            await tg(s, "deleteMessage", chat_id=chat, message_id=mid)
+        sabab = str(e)
+        if sabab == "ulanmagan":
+            sabab = _MT["sabab"]
+        tugma = {"text": "📁 Shu yerdan yuklash", "web_app": {"url": f"{URL}/?bolim=aiMontaj"}}
+        await tg(s, "sendMessage", chat_id=chat, reply_to_message_id=msg["message_id"], parse_mode="HTML",
+                 text="Bu faylni chatdan olib bo'lmadi.\nPastdagi tugmani bosib, <b>Audio yuklash</b> orqali yuklang (50 MB gacha) 👇"
+                      + (f"\n\nSababi: {html.escape(sabab)}" if admin((msg.get("from") or {}).get("id")) else ""),
+                 **({"reply_markup": {"inline_keyboard": [[tugma]]}} if msg["chat"].get("type") == "private" else {}))
 
 
 HAVOLA_RE = re.compile(r"/yukla/([0-9a-f]{24}\.(?:mp4|mp3|m4a))")
@@ -658,6 +753,10 @@ async def av_boshla(s, cq):
     if not obj:
         return await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="Audio topilmadi, uni qayta yuboring.", show_alert=True)
     await tg(s, "answerCallbackQuery", callback_query_id=cq["id"])
+    try:
+        obj = await kichik_obj(s, {"chat": msg["chat"], "message_id": asl.get("message_id")}, obj)
+    except M.MontajXato:
+        return await tg(s, "sendMessage", chat_id=chat, text="Audioni olib bo'lmadi, uni qayta yuboring.")
     BOT_RASM[uid] = {"faol": True, "rasmlar": [], "vaqt": time.time(),
                      "av": {"f": obj["file_id"], "nom": (obj.get("file_name") or obj.get("title") or "Tabrik")[:60]}}
     await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
@@ -785,12 +884,20 @@ async def yigin_tugadi(s, chat):
     l = YIGIN.pop(chat)["l"]
     if len(l) == 1:
         return await fayl_keldi(s, l[0], yigilgan=True)
-    objlar = [m.get("audio") or m.get("document") for m in sorted(l, key=lambda m: m["message_id"])]
-    katta = [o for o in objlar if (o.get("file_size") or 0) > TG_YUKLASH_MAX]
-    objlar = [o for o in objlar if o not in katta]
+    objlar, katta, kut = [], [], None
+    for m in sorted(l, key=lambda m: m["message_id"]):
+        o = m.get("audio") or m.get("document")
+        if (o.get("file_size") or 0) > TG_YUKLASH_MAX and not kut:
+            kut = ((await tg(s, "sendMessage", chat_id=chat, text="⏳ 20 MB dan katta fayllar qabul qilinmoqda. Biroz kuting…")).get("result") or {}).get("message_id")
+        try:
+            objlar.append(await kichik_obj(s, m, o))
+        except M.MontajXato as e:
+            katta.append((o, _MT["sabab"] if str(e) == "ulanmagan" else str(e)))
+    if kut:
+        await tg(s, "deleteMessage", chat_id=chat, message_id=kut)
     matn = ""
     if katta:
-        matn = "\n\n⚠️ 20 MB dan katta, saqlab bo'lmaydi:\n" + "\n".join("• " + qoshiq_nomi(o)[0][:50] for o in katta[:10])
+        matn = "\n\n⚠️ Katta fayl, saqlab bo'lmadi:\n" + "\n".join(f"• {qoshiq_nomi(o)[0][:50]} — {x}" for o, x in katta[:10])
     if not objlar:
         return await tg(s, "sendMessage", chat_id=chat, text=matn.strip())
     k = os.urandom(4).hex()
@@ -868,6 +975,10 @@ async def tugma_bosildi(s, cq):
         await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="Umumiy bazaga faqat bot egasi qo'sha oladi.")
         return
     try:
+        try:
+            obj = await kichik_obj(s, {"chat": msg["chat"], "message_id": asl.get("message_id")}, obj)
+        except M.MontajXato:
+            return await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="Faylni olib bo'lmadi, uni qayta yuboring.", show_alert=True)
         if data == "fon" or data.startswith("fk:"):
             if data == "fon":
                 await tg(s, "answerCallbackQuery", callback_query_id=cq["id"], text="⏳ Saqlanmoqda, kayfiyati aniqlanmoqda…")
@@ -1117,10 +1228,12 @@ async def fayl_keldi(s, msg, yigilgan=False):
         await tg(s, "sendMessage", chat_id=chat, text="Montaj uchun audio, ovozli xabar yoki video yuboring 🎙")
         return
     if (obj.get("file_size") or 0) > TG_YUKLASH_MAX:
-        await tg(s, "sendMessage", chat_id=chat, parse_mode="HTML",
-                 text="Bu fayl 20 MB dan katta — Telegram bot uni o'qiy olmaydi.\n"
-                      "Uni <b>Montajchi → Audio montaj → Audio yuklash</b> orqali yuboring (50 MB gacha).")
-        return
+        if (chat, msg["message_id"]) not in KATTA_OBJ:     # fonda: Telegram javobni uzoq kutsa, xabarni qayta yuboradi
+            t = asyncio.get_running_loop().create_task(katta_keldi(s, msg, obj))
+            FON_ISHLAR.add(t)
+            t.add_done_callback(FON_ISHLAR.discard)
+            return
+        obj = KATTA_OBJ[(chat, msg["message_id"])]
     f = obj["file_id"]
     from urllib.parse import quote
     url = f"{URL}/?ovoz={quote(f)}&s={imzo(f)}&n={quote(nom[:40])}"
@@ -4375,11 +4488,11 @@ async def baza_holati():
     else:
         joy = f"❌ Saqlanmayapti: {ZAX['xato'] or 'nomaʼlum sabab'}"
     band = " · ".join(f"{n}: {sum(NAVBAT[k].faol.values())}/{JOY[k]} ishlamoqda, {len(NAVBAT[k].kut)} kutmoqda" for k, n in (("audio", "🎙 audio"), ("video", "🎬 video")))
-    katta = "✅ chatga to'liq sifatda yuboriladi" if await mt_mijoz() else f"❌ faqat havola beriladi ({_MT['sabab'] or 'nomaʼlum'})"
+    katta = "✅ chatdan olinadi va chatga to'liq sifatda yuboriladi" if await mt_mijoz() else f"❌ chatdan olinmaydi, tayyori havola bilan beriladi ({_MT['sabab'] or 'nomaʼlum'})"
     sf = ai_sarf()
     ai = "\n\n🤖 AI so'rovlari bugun (13:00 da yangilanadi): " + (", ".join(
         f"{m.replace('gemini-', '')} — {n}" + (" (limit tugagan)" if DAM.get(m, 0) > time.time() else "") for m, n in sorted(sf.items(), key=lambda x: -x[1])) or "0")
-    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta (AI tinglab chiqqani: {eshitdi} ta)\n🎼 Fon musiqalar: {fon} ta\n⚡️ Tez montajga tayyorlangani: {len(KESH_ISH['tayyor'] & KESH_ISH.get('baza', set()))}/{fon + qosh}\n{fon_qoida_matn(fonlar)}\n\nSaqlanish joyi: {joy}\n\n📦 50 MB dan katta fayllar: {katta}\n\n⚙️ Server: {CPU:g} CPU, {XOTIRA:.0f} MB\n{band}"
+    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta (AI tinglab chiqqani: {eshitdi} ta)\n🎼 Fon musiqalar: {fon} ta\n⚡️ Tez montajga tayyorlangani: {len(KESH_ISH['tayyor'] & KESH_ISH.get('baza', set()))}/{fon + qosh}\n{fon_qoida_matn(fonlar)}\n\nSaqlanish joyi: {joy}\n\n📦 Katta fayllar (20 MB dan ortiq): {katta}\n\n⚙️ Server: {CPU:g} CPU, {XOTIRA:.0f} MB\n{band}"
             + ai
             + (f"\n\n⚠️ DATABASE_URL ulanmadi: {B.DB_XATO}" if B.DB_XATO else ""))
 
