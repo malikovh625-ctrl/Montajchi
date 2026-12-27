@@ -125,6 +125,24 @@
   #sherOqi.yozilmoqda #oq-matn-k{display:none}#sherOqi.yozilmoqda #oq-oqi{display:block}
   #sherOqi.yozilmoqda .oq-yoz{position:fixed;left:10px;right:10px;bottom:10px;margin:0;z-index:20;padding:10px 14px 12px;background:#132463;backdrop-filter:none;-webkit-backdrop-filter:none;animation:none}
   #sherOqi.yozilmoqda #oq-vaqt{font-size:28px}#sherOqi.yozilmoqda #oq-montaj{display:none}
+  /* shisha tugma: och hoshiya, ichida to'q chiziq, qiya yaltirash */
+  :is(#sherOqi,#tayyor) :is(.oq-kichik,.oq-tan button,#oq-fon-t,.asosiy,.ikkinchi){position:relative;isolation:isolate;overflow:visible;border:none;border-radius:999px;color:#fff;font-weight:700;
+    text-shadow:0 1px 2px rgba(8,16,60,.55);background:linear-gradient(112deg,#c3d1f3 0,#93a4dc 14%,#6c80c8 38%,#7186cf 62%,#a9baf0 86%,#c5d3fb);
+    box-shadow:0 4px 10px rgba(4,12,48,.45),0 0 5px rgba(150,175,250,.25);backdrop-filter:none;-webkit-backdrop-filter:none;animation:none;transition:transform .12s}
+  :is(#sherOqi,#tayyor) :is(.oq-kichik,.oq-tan button,#oq-fon-t,.asosiy,.ikkinchi)::before{content:"";position:absolute;inset:3.5px;z-index:-1;border-radius:999px;border:1.8px solid #24377d;opacity:1;animation:none;
+    background:linear-gradient(180deg,#30478f 0,#20347c 45%,#1f3580 72%,#33498c);box-shadow:inset 0 0 9px rgba(175,195,245,.6),inset 0 -5px 9px rgba(140,165,230,.3)}
+  :is(#sherOqi,#tayyor) :is(.oq-kichik,.oq-tan button,#oq-fon-t,.asosiy,.ikkinchi)::after{content:"";position:absolute;inset:5.5px;z-index:-1;border-radius:999px;border:none;opacity:1;animation:none;transform:none;pointer-events:none;
+    background:radial-gradient(ellipse 88% 132% at 12% -62%,rgba(205,216,245,.62) 0,rgba(170,186,228,.4) 70%,rgba(140,160,212,.27) 99%,transparent 100%)}
+  #tayyor :is(.asosiy,.ikkinchi)::after,#oq-montaj::after{background:radial-gradient(ellipse 78% 170% at 22% -92%,rgba(205,216,245,.62) 0,rgba(165,182,226,.4) 72%,rgba(130,152,208,.24) 99%,transparent 100%)!important}
+  :is(#sherOqi,#tayyor) :is(.oq-kichik,.oq-tan button,#oq-fon-t,.asosiy,.ikkinchi):active{transform:scale(.97)}
+  #sherOqi #oq-ok.oq-ok{background:linear-gradient(112deg,#c9f5da 0,#8fdcae 16%,#5bbd84 42%,#66c58d 64%,#a5ecc2 88%,#c4f6d8)}
+  #sherOqi #oq-ok.oq-ok::before{border-color:#1d7a45;background:linear-gradient(180deg,#3aa869 0,#219652 48%,#1f9552 72%,#46ad73);box-shadow:inset 0 0 9px rgba(200,250,220,.6),inset 0 -5px 9px rgba(170,240,200,.3)}
+  #sherOqi #oq-ok.oq-ok::after{background:radial-gradient(ellipse 88% 132% at 12% -62%,rgba(225,255,238,.62) 0,rgba(190,240,210,.42) 70%,rgba(160,225,185,.28) 99%,transparent 100%)}
+  #sherOqi :is(.oq-kichik,.oq-tan button){font-size:16px;padding:15px 20px}#sherOqi .oq-tan button{padding:15px 6px}#sherOqi .oq-tugs .oq-kichik{padding:16px 4px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+  #sherOqi .oq-tugs svg{width:18px;height:18px;flex:none;filter:drop-shadow(0 1px 1px rgba(8,16,60,.5))}
+  #tayyor :is(.asosiy,.ikkinchi){display:block;width:100%;padding:18px 16px;margin:0 0 13px;font-size:18.5px}
+  #oq-montaj{padding:18px 16px;font-size:18px}#oq-montaj:disabled{opacity:.5}
+  #sherOqi #oq-fon-t{width:62px;min-height:48px}
   .exo-i{font-size:19px;flex:none}.exo-m{flex:1;min-width:0}.exo-m b{display:block;font-size:15.5px}.exo-m small{display:none}
   .exo-k{flex:none;width:44px;height:25px;border-radius:13px;background:rgba(8,20,64,.75);border:2px solid rgba(200,225,255,.55);position:relative;transition:.2s}
   .exo-k::after{content:'';position:absolute;left:2px;top:2px;width:17px;height:17px;border-radius:50%;background:#cfe0ff;transition:.2s}
@@ -1029,7 +1047,7 @@
   <div class="karta oq-yoz">
     <div id="oq-vaqt">00:00</div>
     <canvas id="oq-tolqin" height="44"></canvas>
-    <div class="oq-tugs"><button class="oq-kichik" id="oq-pauza">⏸ Pauza</button><button id="oq-mik" aria-label="Yozish"><i></i></button><button class="oq-kichik oq-ok" id="oq-ok">✅ Tayyor</button></div>
+    <div class="oq-tugs"><button class="oq-kichik" id="oq-pauza">⏸ Pauza</button><button id="oq-mik" aria-label="Yozish"><i></i></button><button class="oq-kichik oq-ok" id="oq-ok"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 13 9 18.5 20.5 5.5"/></svg>Tayyor</button></div>
     <p class="izoh" id="oq-izoh">Yozish uchun qizil tugmani bosing</p>
     <audio id="oq-eshit" controls style="display:none"></audio>
     <button class="oq-kichik" id="oq-qayta" style="display:none">🔄 Qayta yozish</button>
@@ -1160,7 +1178,7 @@
 <section class="ekran" id="tayyor">
   <div class="markaz"><div class="katta">✅</div><h2>Qabul qilindi!</h2>
     <p id="tayyor-matn">Tayyor fayl bir necha daqiqada shu bot chatiga keladi.</p>
-    <button class="asosiy" id="chatga">💬 Chatga qaytish</button>
+    <button class="asosiy" id="chatga">⬅️ Orqaga</button>
     <button class="ikkinchi" id="ty-otish">📦 Tayyor montajlar</button>
     <button class="ikkinchi" id="yana">🔁 Yana montaj</button></div>
 </section>
@@ -1176,6 +1194,7 @@ let audiolar = [];
 const ota = { sherOqi: 'bosh', slaydshou: 'videoMenyu', tayyorlar: 'audioMenyu', musiqalarim: 'profil', musRoyxat: 'musiqalarim', aiMontaj: 'audioMenyu', tahrir: 'aiMontaj', sozlamalar: 'audioMenyu', audioMenyu: 'bosh', videoMenyu: 'bosh', profil: 'bosh', olmos: 'profil', tolov: 'olmos', sherlar: 'bosh', sherRoyxat: 'sherlar', sherAudio: 'sherRoyxat', sherTanlash: 'aiMontaj', audio: 'audioMenyu', musiqa: 'videoMenyu', format: 'videoMenyu', qirqish: 'videoMenyu', mp3: 'videoMenyu' };
 let joriy = 'bosh', musYuk = false;      // musYuk — musiqa yuklanyapti
 
+let yuborganJoy = 'bosh';
 function ochish(id) {
   if (typeof pleer !== 'undefined' && !pleer.paused) pleer.pause();
   $$('.ekran').forEach(e => e.classList.toggle('faol', e.id === id));
@@ -1185,6 +1204,7 @@ function ochish(id) {
   if (['profil', 'olmos', 'aiMontaj', 'slaydshou'].includes(id) && typeof olmosYukla === 'function') olmosYukla();
   if ((id === 'musiqalarim' || id === 'aiMontaj') && typeof umumiyYukla === 'function' && !musYuk && Date.now() - umumiyVaqt > 3000) umumiyYukla();
   if (id === 'olmos') { const kut = (OLM.tolovlar || []).find(t => t.holat === 'kutilmoqda'); $('#o-kut').onclick = kut ? () => { ochish('tolov'); tolovKutish(kut.id); $('#t-paket').innerHTML = `<span class="olm-p-i">💎</span><div><b>${kut.olmos} olmos</b><small>To'lov #${kut.id}</small></div>`; } : null; }
+  if (id === 'yuklash' && joriy !== 'yuklash' && joriy !== 'tayyor') yuborganJoy = joriy; else if (id === 'tayyor' && !['yuklash', 'tayyor'].includes(joriy)) yuborganJoy = joriy;
   if (joriy === 'sherOqi' && !['sherOqi', 'sherTanlash'].includes(id) && typeof oqToxtat === 'function') oqToxtat();
   joriy = id; window.scrollTo(0, 0);
   if (id === 'sherOqi') oqChiz();
@@ -1212,7 +1232,7 @@ $$('[data-ochish]').forEach(b => b.onclick = () => {
 });
 $('#yana').onclick = () => ochish('bosh');
 $('#ty-otish').onclick = () => { const v = (tayyorlar[0] && turiOl(tayyorlar[0]) === 'video'); tyFiltr = v ? 'video' : 'audio'; ota.tayyorlar = v ? 'videoMenyu' : 'audioMenyu'; ochish('tayyorlar'); };
-$('#chatga').onclick = () => tg ? tg.close() : ochish('bosh');
+$('#chatga').onclick = () => ochish(yuborganJoy);      // montaj qaysi bo'limdan yuborilgan bo'lsa, o'shanga
 
 function qirqishTur(tur) {
   ota.qirqish = tur === 'audio' ? 'audioMenyu' : 'videoMenyu';
@@ -3026,7 +3046,7 @@ function oqChiz() {
   $('#sherOqi').classList.toggle('yozilmoqda', yoz);
   if (yoz) $('#oq-oqi').textContent = $('#oq-matn').value.trim() || "She'rni yoddan o'qing…"; $('#oq-mik').classList.toggle('yoz', yoz);
   $('#oq-mik').style.display = bor ? 'none' : ''; $('#oq-tolqin').style.display = yoz ? 'block' : 'none';
-  $('#oq-pauza').style.display = $('#oq-ok').style.display = yoz ? '' : 'none'; $('#oq-pauza').textContent = yoz && oqRec.state === 'paused' ? '▶ Davom' : '⏸ Pauza';
+  $('#oq-pauza').style.display = $('#oq-ok').style.display = yoz ? '' : 'none'; $('#oq-pauza').innerHTML = yoz && oqRec.state === 'paused' ? '<svg viewBox="0 0 24 24" fill="#fff"><path d="M6 3.5v17l14-8.5z"/></svg>Davom' : '<svg viewBox="0 0 24 24" fill="#fff"><rect x="4" y="3" width="5.6" height="18" rx="1.6"/><rect x="14.4" y="3" width="5.6" height="18" rx="1.6"/></svg>Pauza';
   $('#oq-eshit').style.display = $('#oq-qayta').style.display = $('#oq-sozlar').style.display = bor ? '' : 'none';
   $('#oq-fayl-l').style.display = yoz || bor ? 'none' : '';
   $('#oq-montaj').disabled = !bor;
