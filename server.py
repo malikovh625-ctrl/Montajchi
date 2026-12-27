@@ -1151,7 +1151,7 @@ NOMLAR = {"qirqish": "✂️ Qirqildi", "mp3": "🎵 MP3 tayyor", "musiqa": "�
 
 
 async def sher_oqi_ish(app, ish, p, fayllar, papka):
-    """She'r o'qish (hozircha faqat bot egasiga): yozib olingan ovoz professional montaj qilinadi."""
+    """She'r o'qish: yozib olingan ovoz professional montaj qilinadi."""
     s = app["s"]
 
     def jarayon(foiz, matn):
@@ -3655,8 +3655,6 @@ async def api_montaj(request):
             raise web.HTTPUnauthorized(text="Ilovani Telegram bot ichidan oching.")
         if not fayllar:
             raise web.HTTPBadRequest(text="Fayl tanlanmadi.")
-        if maydon.get("amal") == "sherOqi" and not admin(user["id"]):
-            raise web.HTTPForbidden(text="Bu bo'lim hozircha yopiq.")
         p = json.loads(maydon.get("params") or "{}")
     except Exception as e:
         shutil.rmtree(papka, ignore_errors=True)
