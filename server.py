@@ -121,7 +121,7 @@ class Navbat:
 
 CPU, XOTIRA = M.server_kuchi()
 JOY = {"video": int(os.environ.get("VIDEO_JOY") or max(1, min(int(CPU), int((XOTIRA - 300) / 350)))),
-       "audio": int(os.environ.get("AUDIO_JOY") or max(2, min(int(CPU * 4), int((XOTIRA - 250) / 120), 12)))}
+       "audio": int(os.environ.get("AUDIO_JOY") or max(2, min(int(CPU * 8), int((XOTIRA - 250) / 65), 12)))}
 NAVBAT = {k: Navbat(v) for k, v in JOY.items()}
 
 SALOM = ("🎬 <b>Montajchi botga xush kelibsiz!</b>\n\n"
@@ -1164,7 +1164,7 @@ async def sher_oqi_ish(app, ish, p, fayllar, papka):
             fonlar = await B.fon_royxat()
             fon = fon_tanla(fonlar, ["tanishuv", "sher"], "")[1]["f"] if fonlar else ""
         if fon:
-            musiqa = await tg_yukla(s, fon, papka, "sher_fon")
+            musiqa = await musiqa_yukla(s, fon, papka, "sher_fon", "fon")
     out, info = await M.sher_oqi(fayllar[0], musiqa, papka, bool(p.get("exo")), jarayon)
     nom, bz = str(p.get("nom") or "").strip()[:60] or "She'r", bezak_sozlama(p.get("sozlama"))
     out, bezak = await bezak_qoll(s, out, papka, nom, bz)
@@ -1335,6 +1335,93 @@ async def tg_yukla(s, file_id, papka, nom):
             async for chunk in r.content.iter_chunked(1 << 16):
                 f.write(chunk)
     return path
+
+
+# ---------------- Tayyorlangan musiqalar (tez montaj) ----------------
+# Bot bo'sh turganda bazadagi musiqa va qo'shiqlar oldindan yuklab olinib, tekislab qo'yiladi (M.kesh_tayyorla).
+KESH_MAX = 1500 * 1024 * 1024
+KESH_ISH = {"kutmoqda": {}, "tayyor": set(), "jami": 0}        # kutmoqda: {(file_id, tur, max_sek): True} — hozirgina ishlatilganlari oldin
+
+
+async def musiqa_yukla(s, file_id, papka, nom, tur=None, max_sek=420):
+    """tg_yukla kabi, lekin musiqa fayli serverda saqlanadi: keyingi safar qayta yuklab olinmaydi."""
+    bosh = "m_" + hashlib.sha1(file_id.encode()).hexdigest()[:32]
+    if tur and (file_id, tur, max_sek) not in KESH_ISH["tayyor"] and len(KESH_ISH["kutmoqda"]) < 200:
+        KESH_ISH["kutmoqda"][(file_id, tur, max_sek)] = True
+    try:
+        for f in (os.listdir(M.KESH) if os.path.isdir(M.KESH) else []):
+            if f.startswith(bosh + "."):
+                y = os.path.join(papka, nom + os.path.splitext(f)[1])
+                shutil.copyfile(os.path.join(M.KESH, f), y)
+                os.utime(os.path.join(M.KESH, f))
+                return y
+    except OSError:
+        log.exception("Musiqa keshi")
+    y = await tg_yukla(s, file_id, papka, nom)
+    try:
+        os.makedirs(M.KESH, exist_ok=True)
+        q = os.path.join(M.KESH, bosh + os.path.splitext(y)[1])
+        shutil.copyfile(y, q + "~")
+        os.replace(q + "~", q)
+    except OSError:
+        log.exception("Musiqa keshi")
+    return y
+
+
+def kesh_hajm(tozala=True):
+    """Kesh hajmi; chegaradan oshsa, eng ko'p vaqt ishlatilmaganlari o'chiriladi -> (hajm, chegara)."""
+    if not os.path.isdir(M.KESH):
+        return 0, KESH_MAX
+    l = sorted((os.stat(p).st_mtime, os.path.getsize(p), p) for p in (os.path.join(M.KESH, f) for f in os.listdir(M.KESH)))
+    hajm = sum(x[1] for x in l)
+    chegara = min(KESH_MAX, int((shutil.disk_usage(M.KESH).free + hajm) * 0.4))
+    for _, h, p in l if tozala else []:
+        if hajm <= chegara:
+            break
+        os.remove(p)
+        hajm -= h
+        KESH_ISH["tayyor"].clear()                     # o'chirilgani keyin qayta tayyorlanishi mumkin
+    return hajm, chegara
+
+
+async def kesh_aylanma(app):
+    """Hech qanday montaj bo'lmayotganda musiqalarni bittalab tayyorlaydi (eng past ustuvorlikda)."""
+    M.USTUVOR.set(19)
+    await asyncio.sleep(60)
+    keyingi = 0
+    while True:
+        await asyncio.sleep(3)
+        try:
+            if any(n.band() for n in NAVBAT.values()):
+                await asyncio.sleep(10)
+                continue
+            if time.time() > keyingi:                  # baza ro'yxati vaqti-vaqti bilan yangilanadi (yangi qo'shilganlar uchun)
+                keyingi = time.time() + 600
+                baza = [(x["f"], "fon", 420) for x in await B.fon_royxat()] + [(x["f"], "qoshiq", 240) for x in await B.qoshiq_royxat(1000)]
+                KESH_ISH["jami"] = len(baza)
+                KESH_ISH["baza"] = set(baza)
+            yangi = next((x for x in KESH_ISH["kutmoqda"] if x not in KESH_ISH["tayyor"]), None)
+            hajm, chegara = kesh_hajm()
+            if not yangi and hajm < chegara * 0.9:     # joy to'lsa, bazaning qolgani faqat ishlatilganda tayyorlanadi
+                yangi = next((x for x in KESH_ISH.get("baza", ()) if x not in KESH_ISH["tayyor"]), None)
+            if not yangi:
+                await asyncio.sleep(30)
+                continue
+            KESH_ISH["kutmoqda"].pop(yangi, None)
+            KESH_ISH["tayyor"].add(yangi)              # ochilmaydigan fayl ustida aylanib qolmaslik uchun oldindan belgilanadi
+            papka = tempfile.mkdtemp(prefix="kesh_")
+            try:
+                y = await musiqa_yukla(app["s"], yangi[0], papka, "m")
+                await M.kesh_tayyorla(y, yangi[1], papka, yangi[2])
+            finally:
+                shutil.rmtree(papka, ignore_errors=True)
+        except asyncio.CancelledError:
+            raise
+        except M.MontajXato:
+            pass
+        except Exception:
+            log.exception("Musiqalarni tayyorlash")
+            await asyncio.sleep(60)
 
 
 # ---------------- AI: nutqni tushunib 3 qismga ajratish ----------------
@@ -3134,6 +3221,8 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         return {"ok": True, "navbat": 0, "ish": eski_ish, "eski": True, "video": videoli}
     manba_f = [("ovoz", *f[:2]) for f in fayllar[:1]] + [("rasm", x) for x in rasmlar]
 
+    q_max = int(sozlama.get("qoshiq_max") or 240)
+
     async def qoshiq_fn(toifa, tahlil=None):
         """AI aniqlagan toifadagi qo'shiq; u yerda bo'lmasa — «Tug'ilgan kun»; u ham bo'sh bo'lsa — toifasiz qo'shiq yoki Jamendo."""
         if rejim == "yoq":
@@ -3141,7 +3230,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         if rejim in ("tanlash", "yuklash"):
             if tanlangan.get("j"):
                 return await jamendo_yukla(s, jamendo_ochir(tanlangan["j"]), papka)
-            return await tg_yukla(s, tanlangan["f"], papka, "qoshiq"), tanlangan.get("nom") or "Tanlangan qo'shiq"
+            return await musiqa_yukla(s, tanlangan["f"], papka, "qoshiq", "qoshiq", q_max), tanlangan.get("nom") or "Tanlangan qo'shiq"
         # Tartib: har bir toifa uchun avval foydalanuvchining o'z qo'shiqlari, keyin umumiy baza (bot egasida ikkalasi birga).
         # Boshqa odamga atalgan qo'shiq (masalan, o'g'ilga «Ona uchun») hech qachon qo'yilmaydi.
         guruhlar = []                                  # [(qo'shiqlar, bo'lim)] — ustuvorlik bo'yicha
@@ -3177,7 +3266,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
                 x, sabab = await mos_qoshiq(s, user["id"], [q for q in royxat if q["f"] not in buzuq], bn or "toifasiz",
                                             None if buzuq else (tahlil or {}).get("matn"))
                 try:
-                    yol = await tg_yukla(s, x["f"], papka, "qoshiq")
+                    yol = await musiqa_yukla(s, x["f"], papka, "qoshiq", "qoshiq", q_max)
                 except M.MontajXato as e:
                     log.warning("Avto qo'shiq ochilmadi (%s): %s", x.get("nom"), e)
                     buzuq.add(x["f"]); xatolar += 1
@@ -3220,7 +3309,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
             tanlov[:] = list({x["f"]: x for x in har_qism}.values())
             log.info("Fon musiqalar: toifa=%s, %s", toifa or "-", ", ".join(f"{t}={x.get('n')}" for t, x in zip(turlar, har_qism)))
             fl = [x["f"] for x in tanlov]
-            return [await tg_yukla(s, f, papka, f"fon{i}") for i, f in enumerate(fl)], [fl.index(x["f"]) for x in har_qism]
+            return [await musiqa_yukla(s, f, papka, f"fon{i}", "fon") for i, f in enumerate(fl)], [fl.index(x["f"]) for x in har_qism]
         bosh_yol = None
         if bosh_m:
             try:
@@ -3230,7 +3319,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         AI_XATO.set([])
         jarayon(10, "Ovoz tayyorlanmoqda")
         out, info = await M.ai_tabrik(ovoz, fon_fn, qoshiq_fn, papka, chegara, jarayon=jarayon,
-                                      sozlama={"fon": sozlama.get("fon"), "qoshiq_max": int(sozlama.get("qoshiq_max") or 240),
+                                      sozlama={"fon": sozlama.get("fon"), "qoshiq_max": q_max,
                                                "tozala": bool(sozlama.get("tozala")), "exo": bool(sozlama.get("exo"))}, boshlangich=bosh_yol)
         if info["usul"] == "ai" and info.get("model"):
             ai_sarf()
@@ -4292,7 +4381,7 @@ async def baza_holati():
     sf = ai_sarf()
     ai = "\n\n🤖 AI so'rovlari bugun (13:00 da yangilanadi): " + (", ".join(
         f"{m.replace('gemini-', '')} — {n}" + (" (limit tugagan)" if DAM.get(m, 0) > time.time() else "") for m, n in sorted(sf.items(), key=lambda x: -x[1])) or "0")
-    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta (AI tinglab chiqqani: {eshitdi} ta)\n🎼 Fon musiqalar: {fon} ta\n{fon_qoida_matn(fonlar)}\n\nSaqlanish joyi: {joy}\n\n📦 50 MB dan katta fayllar: {katta}\n\n⚙️ Server: {CPU:g} CPU, {XOTIRA:.0f} MB\n{band}"
+    return (f"🗄 Baza holati\n\n🎤 Qo'shiqlar: {qosh} ta (AI tinglab chiqqani: {eshitdi} ta)\n🎼 Fon musiqalar: {fon} ta\n⚡️ Tez montajga tayyorlangani: {len(KESH_ISH['tayyor'] & KESH_ISH.get('baza', set()))}/{fon + qosh}\n{fon_qoida_matn(fonlar)}\n\nSaqlanish joyi: {joy}\n\n📦 50 MB dan katta fayllar: {katta}\n\n⚙️ Server: {CPU:g} CPU, {XOTIRA:.0f} MB\n{band}"
             + ai
             + (f"\n\n⚠️ DATABASE_URL ulanmadi: {B.DB_XATO}" if B.DB_XATO else ""))
 
@@ -4532,6 +4621,7 @@ async def boshlash(app):
     app["tavsif"] = asyncio.get_running_loop().create_task(tavsif_aylanma(app["s"]))
     app["zaxira"] = asyncio.get_running_loop().create_task(zaxira_aylanma(app["s"]))
     app["tozala"] = asyncio.get_running_loop().create_task(katta_tozala(app))
+    app["kesh"] = asyncio.get_running_loop().create_task(kesh_aylanma(app))
     # Telegram sozlamalari fonda bajariladi — port darhol ochiladi va Render deployni tugatadi
     app["sozlash"] = asyncio.get_running_loop().create_task(telegram_sozla(app))
 
@@ -4572,6 +4662,7 @@ async def _telegram_sozla(s):
 async def tugatish(app):
     app["zaxira"].cancel()
     app["tavsif"].cancel()
+    app["kesh"].cancel()
     try:
         await zaxira_yubor(app["s"])              # o'chishdan oldin oxirgi o'zgarishlar ham saqlansin
     except Exception:

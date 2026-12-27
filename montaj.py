@@ -1,5 +1,7 @@
 """ffmpeg bilan montaj amallari (faqat standart kutubxona)."""
 import asyncio
+import contextvars
+import hashlib
 import json
 import logging
 import os
@@ -55,6 +57,7 @@ def server_kuchi():
 
 # audio montajning og'ir (aralashtirish) qismi protsessor soniga qarab — xotira va protsessor yetishi uchun
 OGIR = asyncio.Semaphore(max(1, int(server_kuchi()[0])))
+ISHLOV = asyncio.Semaphore(max(2, int(server_kuchi()[0])))      # ovozga studiya ishlovi: AI kutilayotganda bajariladi
 
 
 def past(n):
@@ -80,10 +83,13 @@ def vaqt(s):
     return sek
 
 
+USTUVOR = contextvars.ContextVar("ustuvor", default=5)      # fondagi tayyorgarlik 19 bilan ishlaydi: montajlarga xalaqit bermaydi
+
+
 async def ishga(args, timeout=900):
     p = await asyncio.create_subprocess_exec(
         FFMPEG, "-hide_banner", "-y", *args,
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, preexec_fn=past(5))
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, preexec_fn=past(USTUVOR.get()))
     try:
         _, err = await asyncio.wait_for(p.communicate(), timeout)
     except asyncio.TimeoutError:
@@ -722,7 +728,10 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     if not musiqalar:
         raise MontajXato("Avval «Mening profilim → Fon musiqalarim» bo'limiga fon musiqa yuklang.")
     fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
-    ishlov = asyncio.create_task(studiya(ovoz, papka, fmt))      # AI kutilayotgan paytda ovozga ishlov beriladi
+    async def ishlov_fn():
+        async with ISHLOV:
+            return await studiya(ovoz, papka, fmt)
+    ishlov = asyncio.create_task(ishlov_fn())      # AI kutilayotgan paytda ovozga ishlov beriladi
     izoh, usul, toifa, t = "", "pauza", "", None
     chegaralar, turlar = [], ["tabrik"]
     if chegara_fn:
@@ -779,19 +788,27 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
 
     # musiqalar boshidagi/oxiridagi jimlikni olib tashlaymiz — o'tishda "teshik" qolmasin
     j(45, "Fon musiqalar tayyorlanmoqda")
-    tozalar = {}
+    tozalar, tayyor = {}, {}                           # tayyor — oldindan tekislab qo'yilganlari
     for k in sorted(set(tanlov)):
-        tozalar[k] = await jimlikni_kes(musiqalar[k], os.path.join(papka, f"toza{k}.m4a"))
+        tayyor[k] = kesh_ol(musiqalar[k], "fon")
+        tozalar[k] = tayyor[k][0] if tayyor[k] else await jimlikni_kes(musiqalar[k], os.path.join(papka, f"toza{k}.m4a"))
     sokin = {}
     for k in sorted(set(tanlov[1:])):
+        if tayyor[k]:
+            sokin[k] = tayyor[k][1]["kirish"]
+            continue
         try:
             sokin[k] = await musiqa_kirishi(tozalar[k])
         except Exception:
             log.exception("Musiqa kirishi")
     q_dur = 0.0
     if qoshiq:
-        qoshiq = await jimlikni_kes(qoshiq, os.path.join(papka, "toza_q.m4a"), max_sek=qoshiq_max)
-        q_dur = (await malumot(qoshiq))["dur"] or qoshiq_max
+        q_tayyor = kesh_ol(qoshiq, "qoshiq", qoshiq_max)
+        if q_tayyor:
+            qoshiq, q_dur = q_tayyor[0], q_tayyor[1]["dur"]
+        else:
+            qoshiq = await jimlikni_kes(qoshiq, os.path.join(papka, "toza_q.m4a"), max_sek=qoshiq_max)
+            q_dur = (await malumot(qoshiq))["dur"] or qoshiq_max
     b_dur = 0.0
     if boshlangich:
         boshlangich = await jimlikni_kes(boshlangich, os.path.join(papka, "toza_b.m4a"))
@@ -813,11 +830,11 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         uzun = (b + (0 if oxirgi else X)) - bosh
         fo = (min(uzun, oxir - q_bosh) if qoshiq else 2.5) if oxirgi else X     # qo'shiq kirganda fon so'nadi
         yolaklar.append((["-stream_loop", "-1", "-i", tozalar[tanlov[i]]],
-                         f"{fmt},{TEKIS},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,atrim={m0:.3f}:{m0 + uzun:.3f},asetpts=PTS-STARTPTS,"
+                         f"{fmt},{'' if tayyor[tanlov[i]] else KESH_FILTR['fon']() + ',aresample=44100,'}atrim={m0:.3f}:{m0 + uzun:.3f},asetpts=PTS-STARTPTS,"
                          f"afade=t=in:st=0:d={0.15 if i else 1.5}:curve=qsin,afade=t=out:st={max(0.0, uzun - fo):.3f}:d={fo:.3f}:curve=qsin", bosh, G))
     if qoshiq:
         # oxirgi so'zlar eshitilib turishi uchun qo'shiq pastroq kirib, ovoz tugagach to'liq kuchiga chiqadi
-        yolaklar.append((["-i", qoshiq], f"{fmt},loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100,volume={moslik:.3f},atrim=0:{q_dur:.3f},"
+        yolaklar.append((["-i", qoshiq], f"{fmt},{'' if q_tayyor else KESH_FILTR['qoshiq']() + ',aresample=44100,'}volume={moslik:.3f},atrim=0:{q_dur:.3f},"
                          f"asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, q_dur - 3):.3f}:d=3,"
                          f"volume='if(lt(t,{USTIDAN}),0.4,min(1,0.4+(t-{USTIDAN})*0.75))':eval=frame", q_bosh, 1.0))
     out = os.path.join(papka, "tabrik_montaj.mp3")
@@ -912,9 +929,10 @@ async def sher_oqi(ovoz, musiqa, papka, exo=False, jarayon=None):
         manba.append((z, L, await asyncio.to_thread(exo_yolak, v, z, bool(exo), EXO_KUCH if exo else 0.2)))
         if musiqa:
             j(55, "Fon musiqa moslanmoqda")
-            m = await jimlikni_kes(musiqa, os.path.join(papka, "sher_mus.wav"))
+            tayyor = kesh_ol(musiqa, "fon")
+            m = tayyor[0] if tayyor else await jimlikni_kes(musiqa, os.path.join(papka, "sher_mus.wav"))
             mp = os.path.join(papka, "mus.pcm")
-            fg = (f"[0:a]{fmt},{TEKIS},loudnorm=I=-16:TP=-2:LRA=11,aresample=44100,atrim=0:{jami:.3f},asetpts=PTS-STARTPTS,"
+            fg = (f"[0:a]{fmt},{'' if tayyor else KESH_FILTR['fon']() + ',aresample=44100,'}atrim=0:{jami:.3f},asetpts=PTS-STARTPTS,"
                   f"afade=t=in:d=1.2:curve=qsin,afade=t=out:st={jami - 4.2:.3f}:d=4.2:curve=qsin[m];"
                   f"[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo,adelay={int(L * 1000)}|{int(L * 1000)},apad[v];"
                   f"[m][v]sidechaincompress=threshold=0.03:ratio=2.2:attack=180:release=900:knee=6[o]")
@@ -929,15 +947,97 @@ async def sher_oqi(ovoz, musiqa, papka, exo=False, jarayon=None):
     return out, {"dur": jami}
 
 
+def _jimlik_wav(pcm, chiqish, SR=44100):
+    """Stereo s16 fayl -> boshi va oxiridagi jimligi (-45 dB dan past) kesilgan WAV. Butun musiqa xotiraga olinmaydi."""
+    import numpy as np
+    import wave
+    n, D = os.path.getsize(pcm) // 4, SR // 50
+    if n < SR:
+        return False
+    x, chek = np.memmap(pcm, np.int16, "r", shape=(n, 2)), (32768 * 10 ** (-45 / 20)) ** 2
+    bor = []
+    for a in range(0, n - D + 1, D * 500):
+        y = np.asarray(x[a:min(n, a + D * 500)], np.float32)
+        y = y[:len(y) // D * D].reshape(-1, D, 2)
+        bor.append((y ** 2).mean(1).max(1) > chek)
+    i = np.flatnonzero(np.concatenate(bor))
+    if not len(i):
+        return False
+    a, b = max(0, i[0] * D - SR // 20), min(n, (i[-1] + 1) * D + SR // 20)
+    with wave.open(chiqish, "wb") as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
+        for k in range(a, b, SR * 10):
+            w.writeframes(np.asarray(x[k:min(b, k + SR * 10)]).tobytes())
+    return True
+
+
 async def jimlikni_kes(kirish, chiqish, max_sek=420):
     """Musiqaning boshidagi va oxiridagi jimlikni kesadi (eng ko'pi max_sek soniya)."""
-    af = ("silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse,"
-          "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse")
     chiqish = os.path.splitext(chiqish)[0] + ".wav"        # siqilmagan oraliq fayl: tez tayyor bo'ladi va sifati yo'qolmaydi
-    kod, _ = await ishga(["-t", str(max_sek), "-i", kirish, "-vn", "-af", af, "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", chiqish], timeout=300)
-    if kod == 0 and os.path.exists(chiqish) and os.path.getsize(chiqish) > 1000:
-        return chiqish
+    xom = chiqish + ".xom"
+    try:
+        kod, _ = await ishga(["-t", str(max_sek), "-i", kirish, "-vn", "-ar", "44100", "-ac", "2", "-f", "s16le", xom], timeout=300)
+        if kod == 0 and os.path.exists(xom) and await asyncio.to_thread(_jimlik_wav, xom, chiqish):
+            return chiqish
+    except MontajXato:
+        raise
+    except Exception:
+        log.exception("Jimlikni kesish")
+    finally:
+        if os.path.exists(xom):
+            os.remove(xom)
     return kirish
+
+
+# ---------------- Tayyorlangan musiqalar ----------------
+# Musiqa va qo'shiqni tekislash montajdagi eng og'ir ish edi va har safar qaytadan qilinardi. Endi natijasi (aynan o'sha filtrlar
+# bilan, sifati yo'qolmaydigan FLAC) serverda saqlanadi: keyingi montajlar uni tayyor holda oladi.
+KESH = os.environ.get("KESH_PAPKA", "/tmp/montajchi_kesh")
+KESH_FILTR = {"fon": lambda: f"{TEKIS},loudnorm=I=-16:TP=-2:LRA=11", "qoshiq": lambda: "loudnorm=I=-15:TP=-1.5:LRA=11"}
+
+
+def _kesh_yol(path, tur, max_sek):
+    h = hashlib.sha1(f"1|{tur}|{int(max_sek)}|{KESH_FILTR[tur]()}|".encode())
+    with open(path, "rb") as f:
+        while q := f.read(1 << 20):
+            h.update(q)
+    return os.path.join(KESH, "t_" + h.hexdigest()[:32])
+
+
+def kesh_ol(path, tur, max_sek=420):
+    """Tayyorlangan musiqa -> (flac yo'li, {"dur", "kirish"}) yoki None."""
+    try:
+        y = _kesh_yol(path, tur, max_sek)
+        if not os.path.exists(y + ".flac"):
+            return None
+        with open(y + ".json", encoding="utf-8") as f:
+            m = json.load(f)
+        os.utime(y + ".flac")                          # yaqinda ishlatilgani oxirida o'chiriladi
+        return y + ".flac", m
+    except Exception:
+        return None
+
+
+async def kesh_tayyorla(path, tur, papka, max_sek=420):
+    """Musiqani oldindan tayyorlab qo'yadi -> True, agar yangi tayyorlangan bo'lsa."""
+    y = _kesh_yol(path, tur, max_sek)
+    if os.path.exists(y + ".flac"):
+        return False
+    os.makedirs(KESH, exist_ok=True)
+    toza = await jimlikni_kes(path, os.path.join(papka, "kesh.wav"), max_sek)
+    m = {"dur": (await malumot(toza))["dur"], "kirish": await musiqa_kirishi(toza) if tur == "fon" else 0.0}
+    vaqtincha = os.path.join(papka, "kesh.flac")
+    kod, _ = await ishga(["-i", toza, "-vn", "-af", f"aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,{KESH_FILTR[tur]()},aresample=44100",
+                          "-ar", "44100", "-ac", "2", "-sample_fmt", "s16", "-c:a", "flac", "-compression_level", "2", vaqtincha])
+    if toza != path:
+        os.remove(toza)
+    if kod != 0 or not m["dur"] or not os.path.exists(vaqtincha):
+        return False
+    with open(y + ".json", "w", encoding="utf-8") as f:
+        json.dump(m, f)
+    shutil.move(vaqtincha, y + ".yarim")
+    os.replace(y + ".yarim", y + ".flac")
+    return True
 
 
 def vaqt_yoz(s):
