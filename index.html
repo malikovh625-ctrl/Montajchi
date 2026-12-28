@@ -1072,7 +1072,7 @@
       <div class="oq-fonq"><select id="oq-fon"></select><button id="oq-fon-t" style="display:none" aria-label="Eshitib ko'rish"><span class="pk-i">🎧</span></button></div>
       <div class="ak-bar" id="oq-fon-b"><i></i></div>
     </div>
-    <button class="karta exo yoq" id="oq-exo" role="switch" aria-checked="true"><span class="exo-i">✨</span><span class="exo-m"><b>Har 2 qatorda aks-sado</b></span><i class="exo-k"></i></button>
+    <button class="karta exo" id="oq-exo" role="switch" aria-checked="false"><span class="exo-i">✨</span><span class="exo-m"><b>Qaytuvchi exo</b></span><i class="exo-k"></i></button>
   </div>
   <div class="ogoh"></div>
   <button class="asosiy" id="oq-montaj" disabled>🎚 Professional montaj qilish</button>
@@ -3161,7 +3161,7 @@ $('#tl-saqla').onclick = async () => {
 $('#tahrir-orqa').onclick = () => { if (tlSrc) $('#tl-play').click(); ochish('aiMontaj'); };
 
 // ---------- she'r o'qish: yozib olish ----------
-let oqRec = null, oqOqim = null, oqBlob = null, oqUrl = '', oqT0 = 0, oqYig = 0, oqTimer = null, oqCtx = null, oqExo = true, oqQulf = null, oqIz = [];
+let oqRec = null, oqOqim = null, oqBlob = null, oqUrl = '', oqT0 = 0, oqYig = 0, oqTimer = null, oqCtx = null, oqExo = false, oqQulf = null, oqIz = [];
 const OQ_MAX = 600;
 function oqVaqt() { return oqYig + (oqRec && oqRec.state === 'recording' ? (Date.now() - oqT0) / 1000 : 0); }
 function oqChiz() {
@@ -3174,7 +3174,7 @@ function oqChiz() {
   $('#oq-fayl-l').style.display = yoz || bor ? 'none' : '';
   $('#oq-montaj').disabled = !bor;
   $('#oq-izoh').textContent = yoz ? (oqRec.state === 'paused' ? "Pauza. Davom eting yoki «Tayyor»ni bosing" : "Yozilmoqda… tugatish uchun «Tayyor»ni bosing")
-    : bor ? "Eshitib ko'ring. Yoqsa, pastdagi tugma bilan montaj qiling" : "Yozish uchun qizil tugmani bosing. Tinch joyda, telefonni og'izdan 15–20 sm uzoqda tuting. Har qatordan keyin yarim soniya to'xtang";
+    : bor ? "Eshitib ko'ring. Yoqsa, pastdagi tugma bilan montaj qiling" : "Yozish uchun qizil tugmani bosing. Tinch joyda, telefonni og'izdan 15–20 sm uzoqda tuting";
   if (!yoz && !bor) $('#oq-vaqt').textContent = '00:00';
   const f = $('#oq-fon'), t = f.value, r = [...umumiy.fonlar, ...kutubxona.filter(x => x.t === 'fon' && !umumiy.fonlar.some(y => y.f === x.f))];
   f.innerHTML = ''; [["", "🎲 Avto (ta'sirli musiqa)"], ['yoq', '🚫 Musiqasiz']].concat(r.map(x => [x.f, '🎵 ' + toza(x.n)])).forEach(([v, n]) => f.add(new Option(n, v))); f.value = t; if (f.selectedIndex < 0) f.value = '';
@@ -3257,7 +3257,7 @@ $('#oq-montaj').onclick = () => {
   $('#oq-eshit').pause();
   const nom = $('#oq-nom').value.trim() || "She'r";
   yuborish('sherOqi', [new File([oqBlob], nom.replace(/[\\/:*?"<>|]/g, '') + '.' + oqBlob.name.split('.').pop(), { type: oqBlob.type })],
-    { nom, fon: $('#oq-fon').value, exo: oqExo, matn: $('#oq-matn').value.slice(0, 6000), sozlama: { ijrochi: soz.ijrochi || '', muqova: soz.muqova || null } });
+    { nom, fon: $('#oq-fon').value, exo: oqExo, sozlama: { ijrochi: soz.ijrochi || '', muqova: soz.muqova || null } });
 };
 olmosYukla();
 

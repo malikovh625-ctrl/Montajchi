@@ -892,373 +892,8 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
                  "toifa": toifa, "q_nom": q_nom, **{k: (t or {}).get(k) for k in ("sher_izoh", "matn", "model")}}
 
 
-# ---------------- Shirali ovoz (tajribali boshlovchi uslubi) ----------------
-# Bot egasi tanlagan namuna: nafas va ortiqcha pauzalar olinadi, tembr boshlovchinikiga keltiriladi, yuqori tiniqlik tiklanadi.
-SH_HZ = [63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500]
-SH_NISHON = [-16, -3.5, 4, 5.5, 4.5, 5, 5.5, 3.5, 3.5, 3, 1, -0.5, -1.5, -2, -1, -2, -3.5, -5, -5.5, -8, -10, -13, -15, -18.5]     # dB, 400-3000 Hz ga nisbatan
-
-
-def matn_qatorlari(matn):
-    """She'r matni -> [(bo'g'inlar soni, bandning nechanchi qatori)]: bo'sh qator yangi bandni boshlaydi."""
-    natija, joy = [], 0
-    for q in str(matn or "").replace("\r", "").split("\n"):
-        n = len(re.findall(r"[aeiouаеёиоуўэюяы]", q.lower()))
-        if n < 2:                                      # bo'sh qator, raqam, yulduzcha
-            joy = 0 if not q.strip() else joy
-            continue
-        natija.append((n, joy))
-        joy += 1
-    return natija
-
-
-def _matnga_moslash(qat, chok, nutq_yig):
-    """Matndagi N qatorni ovozdagi choklarga (pauza yoki so'z orasi) eng mos taqsimlaydi -> chok raqamlari yoki None.
-    chok: [(oldingisi tugagan kadr, keyingisi boshlangan kadr)]; nutq_yig[k] — k-kadrgacha sof nutq (kadr)."""
-    N, C = len(qat), len(chok)
-    jami, bogin = float(nutq_yig[-1]), sum(n for n, _ in qat)
-    if N < 2 or C < N - 1 or not 2.2 <= bogin / (jami / 100) <= 8:
-        return None                                    # matn boshqa she'rniki yoki to'liq o'qilmagan
-    joy = [0.0] + [float(nutq_yig[a]) for a, _ in chok] + [jami]
-    kut = [jami * n / bogin for n, _ in qat]
-    oldin = {0: (0.0, ())}
-    for i in range(N):
-        yangi = {}
-        for j, (narx, yol) in oldin.items():
-            for k in ([C + 1] if i == N - 1 else range(j + 1, C + 1)):
-                h = (joy[k] - joy[j]) / kut[i]
-                if h > 1.9:
-                    if i < N - 1:
-                        break
-                    continue
-                if h < 0.5:
-                    continue
-                pauza = 0.0 if k == C + 1 else min(60, chok[k - 1][1] - chok[k - 1][0]) / 100
-                v = narx + 5 * (h - 1) ** 2 - 2.2 * pauza
-                if k not in yangi or v < yangi[k][0]:
-                    yangi[k] = (v, yol + (k - 1,))
-        oldin = yangi
-    if C + 1 not in oldin:
-        return None
-    return oldin[C + 1][1][:-1]
-
-
-def sher_qatorlari(x, SR=44100, matn=None):
-    """O'qilgan yozuv -> qatorlar [(boshi, oxiri)] soniyada. Nafas, chertki va shitirlash qator deb olinmaydi."""
-    import numpy as np
-    D, N = SR // 100, 2048
-    n = max(0, (len(x) - N) // D)
-    if n < 60:
-        return []
-    e, ohang, oyna = np.empty(n), np.empty(n), np.hanning(N)
-    aw = np.fft.irfft(np.abs(np.fft.rfft(oyna, 4096)) ** 2)
-    kech = np.arange(SR // 400, SR // 70)
-    mos = aw[0] / aw[kech]
-    for a in range(0, n, 256):                         # har 10 ms: balandlik va ohangdorlik (unli tovush bormi)
-        k = np.arange(a, min(n, a + 256))
-        y = np.asarray(x[k[0] * D:k[-1] * D + N], np.float32) / 32768
-        y = np.lib.stride_tricks.sliding_window_view(y, N)[::D][:len(k)]
-        e[k] = 10 * np.log10((y[:, N // 2 - D:N // 2 + D] ** 2).mean(1) + 1e-10)
-        c = np.fft.irfft(np.abs(np.fft.rfft(y * oyna, 4096)) ** 2)
-        ohang[k] = (c[:, kech] * mos).max(1) / (c[:, 0] + 1e-9)
-    e = np.convolve(e, np.ones(3) / 3, "same")
-    bal = np.percentile(e[e > np.percentile(e, 50)], 80)
-    yug, l, saq, oldin = [], [], [], None              # yug — orasida 0.07 s ham jimlik yo'q bo'laklar
-    for i in np.flatnonzero(e > bal - 24):
-        if yug and i - yug[-1][1] < 7:
-            yug[-1][1] = i + 1
-        else:
-            yug.append([i, i + 1])
-    for a, b in yug:
-        # so'z yo'qolishidan ko'ra nafas qolgani yaxshi: faqat aniq nafas/chertki tashlanadi (unlisi yo'q, qisqa, atrofi jim)
-        unli, uz = (ohang[a:b] > 0.7).sum() >= 3, b - a
-        portlash = oldin is not None and a - oldin <= 16 and 5 <= uz <= 20            # so'z oxiridagi «k, q, t»
-        if not (unli or portlash or uz > 65 or (uz > 20 and np.median(e[a:b]) > bal - 8)):
-            continue
-        saq.append([a, b])
-        if l and a - l[-1][1] < 18:
-            l[-1][1] = b
-        else:
-            l.append([a, b])
-        oldin = b if unli or uz > 65 else None
-    l = [q for q in l if (ohang[q[0]:q[1]] > 0.7).sum() >= 5 and (e[q[0]:q[1]] > bal - 14).sum() >= 8]
-    if not l:
-        return []
-    # so'z oralari: pauzasiz o'qilganda ham qator shu yerdan bo'linadi (ovoz ikki yonidan keskin past joy)
-    saq = [q for q in saq if l[0][0] <= q[0] and q[1] <= l[-1][1]]
-    atom = []
-    for a, b in saq:
-        bosh = a
-        for m in range(a + 25, b - 25):
-            if e[m] < bal - 11 and m - bosh >= 25 and e[m] == e[m - 6:m + 7].min() and e[m - 14:m].max() > e[m] + 9 and e[m + 1:m + 15].max() > e[m] + 9:
-                atom.append([bosh, m])
-                bosh = m + 1
-        atom.append([bosh, b])
-    chok = [(p[1], q[0]) for p, q in zip(atom, atom[1:])]
-    nutq_yig = np.zeros(n + 1)
-    for a, b in atom:
-        nutq_yig[a:b] = 1
-    nutq_yig = np.concatenate([[0], np.cumsum(nutq_yig)])
-    mos = _matnga_moslash(matn, chok, nutq_yig) if matn else None
-    if mos is not None:
-        ch = [atom[0][0]] + [chok[c][1] for c in mos]
-        l = [[a, b] for a, b in zip(ch, [chok[c][0] for c in mos] + [atom[-1][1]])]
-    else:
-        while len(l) > 1:                              # qisqa bo'lak (bitta so'z) — yonidagi yaqinroq qatorning davomi
-            uz = [b - a for a, b in l]
-            i = min(range(len(l)), key=lambda q: uz[q])
-            chap = l[i][0] - l[i - 1][1] if i else 1e9
-            ong = l[i + 1][0] - l[i][1] if i < len(l) - 1 else 1e9
-            k = i if ong <= chap else i - 1
-            if uz[i] >= 110 or min(chap, ong) > 90 or l[k + 1][1] - l[k][0] > 480:
-                break
-            l[k:k + 2] = [[l[k][0], l[k + 1][1]]]
-        orta, q = float(np.median([b - a for a, b in l])), 0
-        orta = min(orta, 330.0) if len(l) > 2 else 260.0
-        while q < len(l):                              # qo'shilib ketgan ikki qator o'rtasidagi eng uzun to'xtashdan ajratiladi
-            a, b = l[q]
-            ich = [(d - c, c, d) for c, d in chok if a + 0.33 * (b - a) < c and d < b - 0.33 * (b - a)]
-            if b - a > max(1.65 * orta, 330) and ich:
-                yaxshi = max(ich, key=lambda z: min(z[0], 25) - 40 * abs((z[1] + z[2]) / 2 - (a + b) / 2) / (b - a))
-                if yaxshi[0] >= 3 or b - a > 2 * orta:
-                    l[q:q + 1] = [[a, yaxshi[1]], [yaxshi[2], b]]
-                    continue
-            q += 1
-    natija = []
-    for q, (a, b) in enumerate(l):                     # chetlari: yumshoq boshlanish va so'nish kesilib qolmasin
-        chek0, chek1 = (l[q - 1][1] + 4 if q else 0), (l[q + 1][0] - 4 if q < len(l) - 1 else n)
-        tor0, tor1 = q and a - l[q - 1][1] < 12, q < len(l) - 1 and l[q + 1][0] - b < 12       # pauzasiz chok: qo'shni so'z kirib qolmasin
-        while a > chek0 and l[q][0] - a < 8 and e[a - 1] > bal - 36:
-            a -= 1
-        while b < chek1 and b - l[q][1] < 14 and e[b] > bal - 36:
-            b += 1
-        siljish = N / 2 / SR                           # kadr o'rtasining vaqti
-        natija.append((float(max(0.0, a / 100 + siljish - (0.005 if tor0 else 0.04))), float(min(len(x) / SR, b / 100 + siljish + (0.005 if tor1 else 0.05)))))
-    for i in range(1, len(natija)):                    # qo'shni qatorlar ustma-ust tushib, tovush ikki marta eshitilmasin
-        if natija[i][0] < natija[i - 1][1]:
-            o = (natija[i][0] + natija[i - 1][1]) / 2
-            natija[i - 1], natija[i] = (natija[i - 1][0], o), (o, natija[i][1])
-    return natija
-
-
-def _sh_filtr(y, fn, SR=44100):
-    import numpy as np
-    N = len(y) + 4096
-    N = 1 << int(np.ceil(np.log2(N)))
-    return np.fft.irfft(np.fft.rfft(y, N) * fn(np.fft.rfftfreq(N, 1 / SR)), N)[:len(y)].astype(np.float32)
-
-
-def oqish_tezligi(x, qat, SR=44100):
-    """Bir soniyada nechta bo'g'in o'qilgani: unlilar cho'qqilari sanaladi (pauzalar hisobga olinmaydi)."""
-    import numpy as np
-    D, son, vaqt = SR // 100, 0, 0.0
-    for a, b in qat:
-        y = _sh_filtr(np.asarray(x[int(a * SR):int(b * SR)], np.float32) / 32768, lambda q: 1 / np.sqrt(1 + (250 / np.maximum(q, 1)) ** 8) / np.sqrt(1 + (q / 2600) ** 8))
-        e = 10 * np.log10((y[:len(y) // D * D].reshape(-1, D) ** 2).mean(1) + 1e-9)
-        g = np.exp(-0.5 * (np.arange(-6, 7) / 2.4) ** 2)
-        e = np.convolve(np.pad(e, 6, "edge"), g / g.sum(), "valid")
-        chek, past, chq = e.max() - 20, e[0], None
-        for v in e:                                    # cho'qqi: oldidagi va keyingi chuqurlikdan kamida 2 dB baland
-            if chq is None:
-                past = min(past, v)
-                if v > past + 2:
-                    chq = v
-            elif v > chq:
-                chq = v
-            elif v < chq - 2:
-                son += chq > chek
-                chq, past = None, v
-        son += chq is not None and chq > chek
-        nutq = np.flatnonzero(e > chek - 6)
-        vaqt += (nutq[-1] - nutq[0] + 1) / 100 if len(nutq) else 0
-    return son / vaqt if vaqt else 0.0
-
-
-SH_TEZ, SH_ENG = 3.85, 0.8               # shundan tez o'qilsa sekinlashtiriladi; ko'pi bilan 1/0.8 = 1.25 barobar (undan ortig'i sun'iy eshitiladi)
-
-
-def sirgaluvchi(y, SR=44100):
-    """«S», «sh», «z» tovushlarini aniq qiladi: har biri unlilarga nisbatan o'z darajasiga keltiriladi, boshqa tovushlarga tegilmaydi."""
-    import numpy as np
-    D = 220
-    m = len(y) // D
-    if m < 20:
-        return y
-    yuq = _sh_filtr(y, lambda q: 1 / np.sqrt(1 + (4000 / np.maximum(q, 1)) ** 12) / np.sqrt(1 + (q / 11000) ** 10))
-    past = _sh_filtr(y, lambda q: 1 / np.sqrt(1 + (100 / np.maximum(q, 1)) ** 8) / np.sqrt(1 + (q / 3500) ** 12))
-    k = np.ones(5) / 5
-    h, l = (np.convolve(10 * np.log10((q[:m * D].reshape(-1, D) ** 2).mean(1) + 1e-10), k, "same") for q in (yuq, past))
-    unli = np.percentile(l, 85)
-    bor, farq = h > unli - 34, h - l
-    s_ = bor & (farq > -6)                             # s, sh, ch: yuqori tovush ustun
-    z_ = bor & ~s_ & (farq > -17) & (l > unli - 26) & (l < unli - 1.5)        # z, j: ostida ovoz ham bor
-    g = np.zeros(m)
-    for tur, nishon, ko_p, kam in ((s_, SH_S, 11.0, -5.0), (z_, SH_Z, 9.0, 0.0)):
-        i = np.flatnonzero(tur)
-        for q in (np.split(i, np.flatnonzero(np.diff(i) > 3) + 1) if len(i) else []):
-            if len(q) >= 5:                            # 25 ms dan qisqasi — chertki yoki portlash
-                g[q[0]:q[-1] + 1] = np.clip(nishon - (h[q].max() - unli), kam, ko_p)
-    if not g.any():
-        return y
-    g = np.convolve(g, np.hanning(7) / np.hanning(7).sum(), "same")
-    return y + yuq * (10 ** (np.interp(np.arange(len(y)), np.arange(m) * D + D / 2, g) / 20) - 1).astype(np.float32)
-
-
-SH_S, SH_Z = -5.5, -5.0                  # unlilarga nisbatan dB (siqishdan oldin)
-
-
-def juft_qatorlar(qat, matn=None):
-    """Qaysi qatorlardan keyin juftlik tugaydi (aks-sado va uzunroq pauza joyi) -> raqamlar to'plami."""
-    if matn and len(matn) == len(qat):
-        oxirgi = [i == len(matn) - 1 or matn[i + 1][1] == 0 for i in range(len(matn))]
-        return {i for i, (_, joy) in enumerate(matn) if joy % 2 == 1 or oxirgi[i]}
-    uz, son, natija = sorted(b - a for a, b in qat)[len(qat) // 2], 0, set()
-    for i, (a, b) in enumerate(qat):
-        k = max(1, min(3, round((b - a) / uz)))         # ajratib bo'lmagan ikki qator ikkita deb sanaladi
-        if (son + k) // 2 > son // 2 or i == len(qat) - 1:
-            natija.add(i)
-        son += k
-    return natija
-
-
-def shirali_ovoz(sof, chiqish, snr, matn=None, SR=44100):
-    """Tozalangan mono PCM -> boshlovchi uslubidagi ovoz (mono PCM, qatorlari ketma-ket) va qatorlarning yangi joyi."""
-    import numpy as np
-    x = np.memmap(sof, np.int16, "r")
-    qat = sher_qatorlari(x, matn=matn)
-    if not qat:
-        return None
-    juft = juft_qatorlar(qat, matn)
-    band = {i for i in range(len(qat) - 1) if matn and len(matn) == len(qat) and matn[i + 1][1] == 0}
-    N, S = 4096, np.zeros(2049)
-    oyna, f = np.hanning(N), np.fft.rfftfreq(N, 1 / SR)
-    orta, spek = (f > 300) & (f < 4000), []
-    kadr = [k for a, b in qat for k in range(int(a * SR), int(b * SR) - N, 2048)]
-    for k in kadr[:: max(1, len(kadr) // 1200)]:
-        spek.append((np.abs(np.fft.rfft(x[k:k + N] / 32768 * oyna)) ** 2).astype(np.float32))
-    spek = np.array(spek)
-    if len(spek) < 8:
-        return None
-    kuch = spek[:, orta].sum(1)
-    S = spek[kuch > np.percentile(kuch, 60)].mean(0)
-    u = np.array([10 * np.log10(S[(f >= c / 1.122) & (f < c * 1.122)].sum() + 1e-14) for c in SH_HZ])
-    u -= u[[i for i, c in enumerate(SH_HZ) if 400 <= c <= 3000]].mean()
-    d = np.array(SH_NISHON) - u
-    yuq = 10.0 if snr >= 34 else 7.0 if snr >= 26 else 4.0                 # shovqinli yozuvda yuqorini ko'p ko'tarish vishillatadi
-    for i, c in enumerate(SH_HZ):
-        d[i] = max(-9.0, min(d[i], (0.0 if u[i] < -14 else 3.5) if c < 180 else yuq if c > 3500 else min(8.0, yuq + 2)))     # ayol ovozida past tovush yo'q — gulduratilmaydi
-    d = np.convolve(np.pad(d, 1, "edge"), [0.22, 0.56, 0.22], "valid")
-    lg, dd = np.log([20, 45] + SH_HZ + [16000, 22050]), np.concatenate([[-30, -12], d, [d[-1] - 6, -20]])
-    ekv = lambda q: 10 ** (np.interp(np.log(np.maximum(q, 20)), lg, dd) / 20)
-    oraliq_f = lambda a, b: (lambda q: 1 / np.sqrt(1 + (a / np.maximum(q, 1)) ** 8) / np.sqrt(1 + (q / b) ** 8))
-    daraja, ol = [], lambda q: _sh_filtr(np.asarray(x[int(q[0] * SR):int(q[1] * SR)], np.float32) / 32768, ekv)
-    for q in qat:
-        y = ol(q)
-        daraja.append(float(np.sqrt((y[np.abs(y) > 0.05 * np.abs(y).max()] ** 2).mean())))
-    med, joy, t = float(np.median(daraja)), [], 0.0
-    with open(chiqish, "wb") as o:
-        for i, r in enumerate(daraja):
-            y = sirgaluvchi(ol(qat[i])) * (0.11 / med) * min(1.6, max(0.6, (med / r) ** 0.6))          # qatorlar balandligi bir-biriga yaqinlashadi
-            m = _sh_filtr(y, oraliq_f(2800, 6500))                                    # telefon yozmagan yuqori tiniqlik o'rtasidan tiklanadi
-            h = _sh_filtr(np.tanh(m * 9) * np.abs(m) ** 0.4, oraliq_f(6500, 14500))
-            y = y + h * (0.17 if snr >= 26 else 0.09) * float(np.sqrt((m ** 2).mean() / ((h ** 2).mean() + 1e-12)))
-            y = 0.75 * y + 0.25 * np.tanh(2.6 * y + 0.25) / 2.2                   # iliqlik
-            y = _sh_filtr(y, lambda q: 1 / np.sqrt(1 + (75 / np.maximum(q, 1)) ** 6))
-            tor = i < len(qat) - 1 and qat[i + 1][0] - qat[i][1] < 0.06
-            f1, f2 = int((0.012 if i and qat[i][0] - qat[i - 1][1] < 0.06 else 0.03) * SR), min(len(y) // 3, int((0.035 if tor else 0.09) * SR))
-            y[:f1] *= np.linspace(0, 1, f1); y[-f2:] *= np.linspace(1, 0, f2)
-            o.write((np.clip(y, -1, 1) * 32767).astype(np.int16).tobytes())
-            joy.append((t, t + len(y) / SR))
-            t += len(y) / SR
-            if i < len(qat) - 1:                       # har qatordan keyin yengil, juftlikdan keyin sal uzunroq pauza; bandlar orasi kengroq
-                oraliq = qat[i + 1][0] - qat[i][1]
-                oraliq = 1.1 if oraliq > 1.5 or i in band else max(0.7 if i in juft else 0.5, min(0.9, oraliq))
-                o.write(b"\0\0" * int(oraliq * SR))
-                t += int(oraliq * SR) / SR
-    return joy, oqish_tezligi(x, qat), juft
-
-
-def qator_aksi(ovoz_pcm, chiqish, qat, juft, dum, SR=44100):
-    """Har 2 qatorning oxirgi so'ziga so'nib boruvchi aks-sado (alohida stereo yo'lak). Keyingi qator boshlansa, pasayadi."""
-    import numpy as np
-    v = np.memmap(ovoz_pcm, np.int16, "r").reshape(-1, 2)
-    N = len(v) + int(dum * SR)
-    o = np.memmap(chiqish, np.int16, "w+", shape=(N, 2))
-    joylar = sorted(juft)
-    G, kech = int(4.2 * SR), int(0.55 * SR)
-    for i in joylar:
-        a, b = qat[i]
-        i1 = min(len(v), int(b * SR))
-        y = np.asarray(v[max(int(a * SR), i1 - int(1.15 * SR)):i1], np.float32).mean(1)
-        D = SR // 50
-        if len(y) < D * 20:
-            continue
-        e = np.convolve((y[:len(y) // D * D].reshape(-1, D) ** 2).mean(1), np.ones(3) / 3, "same")
-        q = e[:max(1, len(e) - 25)]
-        y = y[int(q.argmin()) * D:]                    # oxirgi so'z: undan oldingi eng jim joydan
-        f1 = min(len(y) // 2, int(0.08 * SR))
-        y[:f1] *= np.linspace(0, 1, f1)
-        y = _sh_filtr(y, lambda q: 1 / np.sqrt(1 + (300 / np.maximum(q, 1)) ** 2) / np.sqrt(1 + (q / 3800) ** 2))
-        s0 = i1 - len(y)
-        z = np.zeros((min(N - s0, len(y) + G), 2), np.float32)
-        for n in range(1, 6):
-            p = n * kech
-            m = min(len(y), len(z) - p)
-            if m > 0:
-                z[p:p + m, n % 2] += y[:m] * 0.5 * 0.6 ** (n - 1)
-                z[p:p + m, 1 - n % 2] += y[:m] * 0.2 * 0.6 ** (n - 1)
-        g = np.ones(len(z) // 441 + 2, np.float32)
-        for a2, b2 in qat[i + 1:]:
-            g[max(0, int((a2 * SR - s0) / 441) - 5):max(0, int((b2 * SR - s0) / 441))] = 0.38
-        g = np.convolve(np.pad(g, 6, "edge"), np.ones(13) / 13, "valid")
-        z *= np.interp(np.arange(len(z)), np.arange(len(g)) * 441, g)[:, None]
-        so = int(0.3 * SR)
-        if len(z) > so:
-            z[-so:] *= np.linspace(1, 0, so)[:, None]
-        o[s0:s0 + len(z)] = np.clip(o[s0:s0 + len(z)] + z, -32767, 32767).astype(np.int16)
-    o.flush()
-    return len(joylar)
-
-
-async def shirali(toza, papka, matn=None):
-    """Yozuv -> (tayyor mono WAV, yakuniy filtr, qatorlar) yoki None (bo'lmasa odatdagi studiya ishlovi ishlatiladi)."""
-    try:
-        xom, sof, bir = (os.path.join(papka, n) for n in ("sh_xom.pcm", "sh_sof.pcm", "sh_bir.pcm"))
-        kod, _ = await ishga(["-i", toza, "-ac", "1", "-ar", "44100", "-f", "s16le", xom])
-        t = await asyncio.to_thread(ovoz_tahlil, xom) if kod == 0 else None
-        if not t:
-            return None
-        snr = t[0] - t[1]
-        if not await asyncio.to_thread(shovqin_tozala, xom, sof, 0.28 if snr < 28 else 0.4, 0.3):
-            sof = xom
-        natija = await asyncio.to_thread(shirali_ovoz, sof, bir, snr, matn)
-        if not natija:
-            return None
-        joy, tez, juft = natija
-        sekin = max(SH_ENG, min(1.0, (SH_TEZ / tez) ** 1.25)) if tez else 1.0
-        sekin = 1.0 if sekin > 0.96 else sekin
-        joy = [(float(a / sekin), float(b / sekin)) for a, b in joy]
-        out = os.path.join(papka, "shirali.wav")
-        zanjir = ("[0]" + (f"atempo={sekin:.4f}," if sekin < 1 else "") + "agate=threshold=0.012:ratio=2.2:attack=6:release=160:range=0.18,asplit[a][b];"
-                  "[a]acompressor=threshold=-21dB:ratio=3:attack=9:release=110:knee=6:makeup=1.6[a1];"
-                  "[b]acompressor=threshold=-34dB:ratio=9:attack=2:release=80:makeup=5[b1];"
-                  "[a1][b1]amix=inputs=2:weights='1 0.38':normalize=0,equalizer=f=150:t=q:w=0.8:g=1.2,equalizer=f=3000:t=q:w=1.2:g=1,"
-                  "ebur128=framelog=quiet[o]")
-        kod, err = await ishga(["-f", "s16le", "-ar", "44100", "-ac", "1", "-i", bir, "-filter_complex", zanjir, "-map", "[o]", "-ar", "44100", "-c:a", "pcm_s16le", out])
-        i = re.search(r"I:\s+(-?[\d.]+) LUFS", err[err.rfind("Summary:"):])
-        if kod != 0 or not i or float(i[1]) < -60:
-            log.error("Shirali ovoz: %s", err[-300:])
-            return None
-        log.info("Shirali ovoz: %d qator, shovqindan farqi %.0f dB, %.1f bo'g'in/s, sekinlashtirish %.2f", len(joy), snr, tez, sekin)
-        return out, f"aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={max(-20.0, min(20.0, STUDIYA_LUFS - float(i[1]))):.2f}dB,alimiter=limit=0.84:attack=4:release=70:level=disabled", joy, juft
-    except MontajXato:
-        raise
-    except Exception:
-        log.exception("Shirali ovoz")
-        return None
-
-
-async def sher_oqi(ovoz, musiqa, papka, exo=False, jarayon=None, matn=""):
-    """She'r o'qish: telefonda yozilgan ovoz -> boshlovchi uslubidagi shirali ovoz, exo=True bo'lsa har 2 qatorda aks-sado, ostida ta'sirli musiqa
+async def sher_oqi(ovoz, musiqa, papka, exo=False, jarayon=None):
+    """She'r o'qish: telefonda yozilgan ovoz -> studiya ishlovi, yengil zal aks-sadosi, ostida ta'sirli musiqa
     (gapirilganda biroz pasayadi, pauzalarda ko'tariladi), boshida va oxirida musiqali kirish-chiqish. -> (mp3, ma'lumot)"""
     j = jarayon or (lambda f, m: None)
     j(6, "Yozuv tekshirilmoqda")
@@ -1276,19 +911,11 @@ async def sher_oqi(ovoz, musiqa, papka, exo=False, jarayon=None, matn=""):
     a, b = max(0.0, nutq[0][0] - 0.15), min(dur, nutq[-1][1] + 0.35)       # boshidagi va oxiridagi jimlik kesiladi
     kesik = os.path.join(papka, "kesik.wav")
     await ishga(["-i", toza, "-af", f"atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={max(0.0, b - a - 0.12):.3f}:d=0.12", "-c:a", "pcm_s16le", kesik])
-    uzun, L = b - a, 4.0 if musiqa else 0.3
+    uzun, L, TAIL = b - a, 4.0 if musiqa else 0.3, 5.0 if musiqa else 2.0
+    jami = L + uzun + TAIL
     fmt = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
     j(15, "Ovozga studiya ishlovi berilmoqda")
-    sh = await shirali(toza, papka, matn_qatorlari(matn)[:200])
-    if sh:
-        ishlangan, filtr, qator, juft = sh
-        uzun = qator[-1][1]
-    else:
-        ishlangan, filtr = await studiya(kesik, papka, fmt, sher=True)
-        qator = [(x - a, min(y, b) - a) for x, y, *_ in nutq]
-        juft = juft_qatorlar(qator)
-    TAIL = 5.0 if musiqa else 3.2 if exo else 1.6
-    jami = L + uzun + TAIL
+    ishlangan, filtr = await studiya(kesik, papka, fmt, sher=True)
     if OGIR.locked():
         j(30, "Boshqa montaj tugashi kutilmoqda")
     async with OGIR:
@@ -1297,20 +924,16 @@ async def sher_oqi(ovoz, musiqa, papka, exo=False, jarayon=None, matn=""):
         if kod != 0 or not os.path.exists(v):
             raise MontajXato("Ovozni tayyorlab bo'lmadi. Qayta yozib ko'ring.")
         manba.append((v, L, 1.0))
-        j(40, "Aks-sado qo'shilmoqda")
+        j(40, "Zal aks-sadosi qo'shilmoqda")
         z = os.path.join(papka, "zal.pcm")
-        manba.append((z, L, await asyncio.to_thread(exo_yolak, v, z, False, 0.17)))      # ovoz atrofida yengil zal
-        if exo:                                        # har 2 qatorning oxirgi so'zi takrorlanib so'nadi
-            q = os.path.join(papka, "aks.pcm")
-            if await asyncio.to_thread(qator_aksi, v, q, qator, juft, min(4.2, TAIL)):
-                manba.append((q, L, 1.0))
+        manba.append((z, L, await asyncio.to_thread(exo_yolak, v, z, bool(exo), EXO_KUCH if exo else 0.2)))
         if musiqa:
             j(55, "Fon musiqa moslanmoqda")
             tayyor = kesh_ol(musiqa, "fon")
             m = tayyor[0] if tayyor else await jimlikni_kes(musiqa, os.path.join(papka, "sher_mus.wav"))
             mp = os.path.join(papka, "mus.pcm")
             fg = (f"[0:a]{fmt},{'' if tayyor else KESH_FILTR['fon']() + ',aresample=44100,'}atrim=0:{jami:.3f},asetpts=PTS-STARTPTS,"
-                  f"equalizer=f=2000:t=o:w=2:g=-3,afade=t=in:d=1.2:curve=qsin,afade=t=out:st={jami - 4.2:.3f}:d=4.2:curve=qsin[m];"
+                  f"afade=t=in:d=1.2:curve=qsin,afade=t=out:st={jami - 4.2:.3f}:d=4.2:curve=qsin[m];"
                   f"[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo,adelay={int(L * 1000)}|{int(L * 1000)},apad[v];"
                   f"[m][v]sidechaincompress=threshold=0.03:ratio=2.2:attack=180:release=900:knee=6[o]")
             kod, err = await ishga(["-stream_loop", "-1", "-i", m, "-f", "s16le", "-ar", "44100", "-ac", "2", "-i", v, "-filter_complex", fg,
@@ -1318,7 +941,7 @@ async def sher_oqi(ovoz, musiqa, papka, exo=False, jarayon=None, matn=""):
             if kod != 0 or not os.path.exists(mp):
                 log.error("She'r musiqasi: %s", err[-300:])
                 raise MontajXato("Fon musiqani qo'shib bo'lmadi. Boshqa musiqa tanlang.")
-            manba.append((mp, 0.0, 0.7))
+            manba.append((mp, 0.0, 0.4))
         out = os.path.join(papka, "sher_montaj.mp3")
         await asyncio.to_thread(yolak_qosh, manba, jami, "256k", out, lambda p: j(70 + int(p * 25), "Yakuniy montaj qilinmoqda"))
     return out, {"dur": jami}

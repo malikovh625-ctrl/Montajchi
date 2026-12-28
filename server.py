@@ -1278,7 +1278,7 @@ async def sher_oqi_ish(app, ish, p, fayllar, papka):
             fon = fon_tanla(fonlar, ["tanishuv", "sher"], "")[1]["f"] if fonlar else ""
         if fon:
             musiqa = await musiqa_yukla(s, fon, papka, "sher_fon", "fon")
-    out, info = await M.sher_oqi(fayllar[0], musiqa, papka, bool(p.get("exo")), jarayon, str(p.get("matn") or "")[:6000])
+    out, info = await M.sher_oqi(fayllar[0], musiqa, papka, bool(p.get("exo")), jarayon)
     nom, bz = str(p.get("nom") or "").strip()[:60] or "She'r", bezak_sozlama(p.get("sozlama"))
     out, bezak = await bezak_qoll(s, out, papka, nom, bz)
     if ish in ISHLAR:
