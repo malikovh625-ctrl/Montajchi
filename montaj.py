@@ -966,6 +966,65 @@ def _sh_filtr(y, fn, SR=44100):
     return np.fft.irfft(np.fft.rfft(y, N) * fn(np.fft.rfftfreq(N, 1 / SR)), N)[:len(y)].astype(np.float32)
 
 
+def oqish_tezligi(x, qat, SR=44100):
+    """Bir soniyada nechta bo'g'in o'qilgani: unlilar cho'qqilari sanaladi (pauzalar hisobga olinmaydi)."""
+    import numpy as np
+    D, son, vaqt = SR // 100, 0, 0.0
+    for a, b in qat:
+        y = _sh_filtr(np.asarray(x[int(a * SR):int(b * SR)], np.float32) / 32768, lambda q: 1 / np.sqrt(1 + (250 / np.maximum(q, 1)) ** 8) / np.sqrt(1 + (q / 2600) ** 8))
+        e = 10 * np.log10((y[:len(y) // D * D].reshape(-1, D) ** 2).mean(1) + 1e-9)
+        g = np.exp(-0.5 * (np.arange(-6, 7) / 2.4) ** 2)
+        e = np.convolve(np.pad(e, 6, "edge"), g / g.sum(), "valid")
+        chek, past, chq = e.max() - 20, e[0], None
+        for v in e:                                    # cho'qqi: oldidagi va keyingi chuqurlikdan kamida 2 dB baland
+            if chq is None:
+                past = min(past, v)
+                if v > past + 2:
+                    chq = v
+            elif v > chq:
+                chq = v
+            elif v < chq - 2:
+                son += chq > chek
+                chq, past = None, v
+        son += chq is not None and chq > chek
+        nutq = np.flatnonzero(e > chek - 6)
+        vaqt += (nutq[-1] - nutq[0] + 1) / 100 if len(nutq) else 0
+    return son / vaqt if vaqt else 0.0
+
+
+SH_TEZ, SH_ENG = 4.2, 0.8               # shundan tez o'qilsa sekinlashtiriladi; ko'pi bilan 1/0.8 = 1.25 barobar (undan ortig'i sun'iy eshitiladi)
+
+
+def sirgaluvchi(y, SR=44100):
+    """«S», «sh», «z» tovushlarini aniq qiladi: har biri unlilarga nisbatan o'z darajasiga keltiriladi, boshqa tovushlarga tegilmaydi."""
+    import numpy as np
+    D = 220
+    m = len(y) // D
+    if m < 20:
+        return y
+    yuq = _sh_filtr(y, lambda q: 1 / np.sqrt(1 + (4000 / np.maximum(q, 1)) ** 12) / np.sqrt(1 + (q / 11000) ** 10))
+    past = _sh_filtr(y, lambda q: 1 / np.sqrt(1 + (100 / np.maximum(q, 1)) ** 8) / np.sqrt(1 + (q / 3500) ** 12))
+    k = np.ones(5) / 5
+    h, l = (np.convolve(10 * np.log10((q[:m * D].reshape(-1, D) ** 2).mean(1) + 1e-10), k, "same") for q in (yuq, past))
+    unli = np.percentile(l, 85)
+    bor, farq = h > unli - 34, h - l
+    s_ = bor & (farq > -6)                             # s, sh, ch: yuqori tovush ustun
+    z_ = bor & ~s_ & (farq > -17) & (l > unli - 26) & (l < unli - 1.5)        # z, j: ostida ovoz ham bor
+    g = np.zeros(m)
+    for tur, nishon, ko_p, kam in ((s_, SH_S, 11.0, -5.0), (z_, SH_Z, 9.0, 0.0)):
+        i = np.flatnonzero(tur)
+        for q in (np.split(i, np.flatnonzero(np.diff(i) > 3) + 1) if len(i) else []):
+            if len(q) >= 5:                            # 25 ms dan qisqasi — chertki yoki portlash
+                g[q[0]:q[-1] + 1] = np.clip(nishon - (h[q].max() - unli), kam, ko_p)
+    if not g.any():
+        return y
+    g = np.convolve(g, np.hanning(7) / np.hanning(7).sum(), "same")
+    return y + yuq * (10 ** (np.interp(np.arange(len(y)), np.arange(m) * D + D / 2, g) / 20) - 1).astype(np.float32)
+
+
+SH_S, SH_Z = -5.5, -5.0                  # unlilarga nisbatan dB (siqishdan oldin)
+
+
 def shirali_ovoz(sof, chiqish, snr, SR=44100):
     """Tozalangan mono PCM -> boshlovchi uslubidagi ovoz (mono PCM, qatorlari ketma-ket) va qatorlarning yangi joyi."""
     import numpy as np
@@ -1001,7 +1060,7 @@ def shirali_ovoz(sof, chiqish, snr, SR=44100):
     med, joy, t = float(np.median(daraja)), [], 0.0
     with open(chiqish, "wb") as o:
         for i, r in enumerate(daraja):
-            y = ol(qat[i]) * (0.11 / med) * min(1.6, max(0.6, (med / r) ** 0.6))          # qatorlar balandligi bir-biriga yaqinlashadi
+            y = sirgaluvchi(ol(qat[i])) * (0.11 / med) * min(1.6, max(0.6, (med / r) ** 0.6))          # qatorlar balandligi bir-biriga yaqinlashadi
             m = _sh_filtr(y, band(2800, 6500))                                    # telefon yozmagan yuqori tiniqlik o'rtasidan tiklanadi
             h = _sh_filtr(np.tanh(m * 9) * np.abs(m) ** 0.4, band(6500, 14500))
             y = y + h * (0.17 if snr >= 26 else 0.09) * float(np.sqrt((m ** 2).mean() / ((h ** 2).mean() + 1e-12)))
@@ -1017,7 +1076,7 @@ def shirali_ovoz(sof, chiqish, snr, SR=44100):
                 oraliq = 0.75 if oraliq > 1.5 else max(0.2, min(0.4, oraliq))
                 o.write(b"\0\0" * int(oraliq * SR))
                 t += int(oraliq * SR) / SR
-    return joy
+    return joy, oqish_tezligi(x, qat)
 
 
 def qator_aksi(ovoz_pcm, chiqish, qat, dum, SR=44100):
@@ -1079,21 +1138,25 @@ async def shirali(toza, papka):
         snr = t[0] - t[1]
         if not await asyncio.to_thread(shovqin_tozala, xom, sof, 0.28 if snr < 28 else 0.4, 0.3):
             sof = xom
-        joy = await asyncio.to_thread(shirali_ovoz, sof, bir, snr)
-        if not joy:
+        natija = await asyncio.to_thread(shirali_ovoz, sof, bir, snr)
+        if not natija:
             return None
+        joy, tez = natija
+        sekin = max(SH_ENG, min(1.0, (SH_TEZ / tez) ** 1.25)) if tez else 1.0
+        sekin = 1.0 if sekin > 0.96 else sekin
+        joy = [(float(a / sekin), float(b / sekin)) for a, b in joy]
         out = os.path.join(papka, "shirali.wav")
-        zanjir = ("[0]agate=threshold=0.012:ratio=2.2:attack=6:release=160:range=0.18,deesser=i=0.5:m=0.55:f=0.5,asplit[a][b];"
+        zanjir = ("[0]" + (f"atempo={sekin:.4f}," if sekin < 1 else "") + "agate=threshold=0.012:ratio=2.2:attack=6:release=160:range=0.18,asplit[a][b];"
                   "[a]acompressor=threshold=-21dB:ratio=3:attack=9:release=110:knee=6:makeup=1.6[a1];"
                   "[b]acompressor=threshold=-34dB:ratio=9:attack=2:release=80:makeup=5[b1];"
                   "[a1][b1]amix=inputs=2:weights='1 0.38':normalize=0,equalizer=f=150:t=q:w=0.8:g=1.2,equalizer=f=3000:t=q:w=1.2:g=1,"
-                  "deesser=i=0.35:m=0.5:f=0.5,ebur128=framelog=quiet[o]")
+                  "ebur128=framelog=quiet[o]")
         kod, err = await ishga(["-f", "s16le", "-ar", "44100", "-ac", "1", "-i", bir, "-filter_complex", zanjir, "-map", "[o]", "-ar", "44100", "-c:a", "pcm_s16le", out])
         i = re.search(r"I:\s+(-?[\d.]+) LUFS", err[err.rfind("Summary:"):])
         if kod != 0 or not i or float(i[1]) < -60:
             log.error("Shirali ovoz: %s", err[-300:])
             return None
-        log.info("Shirali ovoz: %d qator, shovqindan farqi %.0f dB", len(joy), snr)
+        log.info("Shirali ovoz: %d qator, shovqindan farqi %.0f dB, %.1f bo'g'in/s, sekinlashtirish %.2f", len(joy), snr, tez, sekin)
         return out, f"aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={max(-20.0, min(20.0, STUDIYA_LUFS - float(i[1]))):.2f}dB,alimiter=limit=0.84:attack=4:release=70:level=disabled", joy
     except MontajXato:
         raise
