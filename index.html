@@ -3257,7 +3257,7 @@ $('#oq-montaj').onclick = () => {
   $('#oq-eshit').pause();
   const nom = $('#oq-nom').value.trim() || "She'r";
   yuborish('sherOqi', [new File([oqBlob], nom.replace(/[\\/:*?"<>|]/g, '') + '.' + oqBlob.name.split('.').pop(), { type: oqBlob.type })],
-    { nom, fon: $('#oq-fon').value, exo: oqExo, sozlama: { ijrochi: soz.ijrochi || '', muqova: soz.muqova || null } });
+    { nom, fon: $('#oq-fon').value, exo: oqExo, matn: $('#oq-matn').value.slice(0, 6000), sozlama: { ijrochi: soz.ijrochi || '', muqova: soz.muqova || null } });
 };
 olmosYukla();
 
