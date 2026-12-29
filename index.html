@@ -357,7 +357,8 @@
   .fq-q select{flex:1;min-width:0;box-sizing:border-box;padding:12px 10px;border-radius:14px;border:1.5px solid rgba(190,210,255,.45);background:#14225a;color:#fff;font-size:15.5px;font-family:inherit}
   .fq-q button{width:50px;min-height:46px;border-radius:14px;border:1.5px solid rgba(200,220,255,.5);background:#2a44a8;color:#fff;font-size:19px;font-family:inherit}
   .fq-t{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.fq-t button{padding:12px 6px;border-radius:14px;border:1.5px solid rgba(200,220,255,.5);background:rgba(255,255,255,.1);color:#fff;font:700 14px system-ui,sans-serif}
-  .fq-t button:only-child,.fq-t button[hidden]+button{grid-column:1/-1}.fq-t button[hidden]{display:none}#tahrir .fq-n{display:none}#tahrir #fq{margin-top:16px}
+  .fq-t button{grid-column:1/-1}.fq-t button[hidden]{display:none}
+  .fq-q .fq-f{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;width:50px;min-height:46px;border-radius:14px;border:1.5px solid rgba(255,215,150,.7);background:#5a3aa8;}.fq-f b{font-size:20px}.fq-f.yuk{pointer-events:none}.fq-f.yuk b{font-size:12.5px}.fq-f input{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:0}#tahrir #fq{margin-top:16px}
   .qr2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .qr2 .qr{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px 8px;margin:0;text-align:center;min-height:92px;position:relative}
   .qr2 .qr b{font-size:15px}
@@ -988,26 +989,12 @@
     <label class="fayl" id="av-fayl" style="margin-top:12px"><input type="file" accept="image/*" multiple id="av-input"><b id="av-matn">🖼 Rasmlar yuklash</b></label>
     <div class="rasmlar" id="av-rasmlar"></div>
     <p class="izoh" id="av-izoh" style="margin:8px 0 0">Rasm qo'shsangiz, audio montaj va rasmlardan bitta tayyor video yasaladi</p>
-    <button class="tahrir-tug" id="tahrir-och" style="display:none"><span>✂️</span><b>Audioni tahrirlash<small>Montajdan oldin keraksiz joyini kesing yoki boshqa audio ulang</small></b><i>›</i></button>
+    <button class="tahrir-tug" id="tahrir-och" style="display:none"><span>✂️</span><b>Audioni tahrirlash<small>Keraksiz joyini kesing, audio ulang, fon musiqani o'zingiz tanlang</small></b><i>›</i></button>
     <p class="izoh" id="ovoz-izoh">«Assalomu alaykum»dan boshlab tanishuv, tabrik so'zlari va she'r bo'lgan yozuvni yuklang</p>
   </div>
 
-  <div class="karta" id="fq">
-    <div class="yorliq"><span class="fq-n">2. </span>Fon musiqa</div>
-    <div class="qr2">
-      <div class="qr" data-fr="avto"><span class="qr-b"></span><b>🤖 Avto tanlash</b></div>
-      <div class="qr" data-fr="ozim"><span class="qr-b"></span><b>🎼 O'zim tanlayman</b></div>
-    </div>
-    <div id="fq-ich" style="display:none">
-      <div class="fq-q"><b>👋 Tanishuv</b><select data-fq="tanishuv"></select><button aria-label="Eshitib ko'rish"><span class="pk-i">🎧</span></button></div>
-      <div class="fq-q"><b>💐 Tabrik</b><select data-fq="tabrik"></select><button aria-label="Eshitib ko'rish"><span class="pk-i">🎧</span></button></div>
-      <div class="fq-q"><b>📜 She'r</b><select data-fq="sher"></select><button aria-label="Eshitib ko'rish"><span class="pk-i">🎧</span></button></div>
-      <div class="fq-t"><button id="fq-hamma" hidden>🔁 Hammasiga shu</button><button id="fq-yukla">➕ Musiqa yuklash</button></div>
-    </div>
-  </div>
-
   <div class="karta" id="q-karta">
-    <div class="yorliq">3. Oxiridagi qo'shiq</div>
+    <div class="yorliq">2. Oxiridagi qo'shiq</div>
     <div class="qr2">
       <div class="qr" data-r="avto"><span class="qr-b">✅</span><b>🤖 Avto qo'shiq</b></div>
       <div class="qr" data-r="yuklash"><span class="qr-b"></span><b>📱 Qo'shiq yuklash</b></div>
@@ -1018,7 +1005,7 @@
   </div>
 
   <div class="karta">
-    <div class="yorliq">4. She'r (ixtiyoriy)</div>
+    <div class="yorliq">3. She'r (ixtiyoriy)</div>
     <div class="st-tan" id="st-tan" style="display:none"><div><b id="st-tan-n"></b><small id="st-tan-m"></small></div><button id="st-tan-x" aria-label="Olib tashlash">✕</button></div>
     <div class="st-2"><button id="st-toifa">📂 Toifalardan tanlash</button><button id="st-qidir">🔍 Izlash</button></div>
     <p class="izoh" id="st-izoh">Tanlangan she'r tayyor audio bilan birga botga yuboriladi</p>
@@ -1060,6 +1047,20 @@
     <button id="tl-ochir">🗑 Belgilanganini o'chirish</button>
     <label class="tl-ulash">➕ Oxiriga audio ulash<input type="file" accept="audio/*,video/*" id="tl-ulash"></label>
     <button id="tl-qaytar">↩ Bekor qilish</button>
+  </div>
+  <div class="karta" id="fq">
+    <div class="yorliq">🎼 Fon musiqa</div>
+    <div class="qr2">
+      <div class="qr" data-fr="avto"><span class="qr-b"></span><b>🤖 Avto tanlash</b></div>
+      <div class="qr" data-fr="ozim"><span class="qr-b"></span><b>🎼 O'zim tanlayman</b></div>
+    </div>
+    <div id="fq-ich" style="display:none">
+      <p class="izoh" style="margin:12px 0 0">Ro'yxatdan tanlang yoki 📁 bosib, telefoningizdagi fayldan yuklang</p>
+      <div class="fq-q"><b>👋 Tanishuv</b><select data-fq="tanishuv"></select><button aria-label="Eshitib ko'rish"><span class="pk-i">🎧</span></button><label class="fq-f"><input type="file" accept="audio/*"><b>📁</b></label></div>
+      <div class="fq-q"><b>💐 Tabrik</b><select data-fq="tabrik"></select><button aria-label="Eshitib ko'rish"><span class="pk-i">🎧</span></button><label class="fq-f"><input type="file" accept="audio/*"><b>📁</b></label></div>
+      <div class="fq-q"><b>📜 She'r</b><select data-fq="sher"></select><button aria-label="Eshitib ko'rish"><span class="pk-i">🎧</span></button><label class="fq-f"><input type="file" accept="audio/*"><b>📁</b></label></div>
+      <div class="fq-t"><button id="fq-hamma" hidden>🔁 Hammasiga shu</button></div>
+    </div>
   </div>
   <div class="ogoh"></div>
   <button class="asosiy" id="tl-saqla">💾 Saqlash</button>
@@ -1241,7 +1242,7 @@ function ochish(id) {
   if (id === 'profil') profilChiz();
   if (id === 'musiqalarim' || id === 'musRoyxat') musChiz();
   if (id === 'aiMontaj') { aiChiz(); toifaChiz(); stTanChiz(); }
-  if (id === 'aiMontaj' || id === 'tahrir') { $('#' + id).insertBefore($('#fq'), id === 'tahrir' ? $('#tahrir .ogoh') : $('#q-karta')); fqChiz(); }
+  if (id === 'tahrir') fqChiz();
   if (id === 'slaydshou') ssChiz();
   if (id === 'sozlamalar') sozChiz();
   if (id === 'tayyorlar') { tyChiz(); tekshir(); }
@@ -2613,7 +2614,7 @@ function ovozKorsat(faqatNom) {       // faqatNom — nom o'zgardi, pleer joyida
 $('#ovoz-input').onchange = () => {
   const f = $('#ovoz-input').files[0]; ogoh('aiMontaj', ''); $('#ovoz-input').value = ''; if (!f) return;
   if (f.size > MAX) { ogoh('aiMontaj', `${hajmMB(f)} — 50 MB dan katta.`); return; }
-  tabNom = ''; if (boshlangan) { boshlangan = ''; stSher = null; stTanChiz(); }      // yangi tabrik — nom va she'r ham yangidan
+  tabNom = ''; if (boshlangan) { boshlangan = ''; stSher = null; stTanChiz(); fqRejim = 'avto'; Object.keys(fqT).forEach(k => fqT[k] = ''); aiChiz(); }      // yangi tabrik — nom va she'r ham yangidan
   ovoz = f; ovozTg = null; ovozKorsat(); tnChiz();
 };
 // ✏️ Tabrik nomi: tayyor audio shu nom bilan chiqadi
@@ -2659,22 +2660,22 @@ function aiChiz() {
   if (!joriyIsh) $('#jarayon').style.display = 'none';
   const [nf] = musSon();
   const kk = umumiy.fonlar.filter(x => x.k === 'kayfiyatli').length + kutubxona.filter(x => x.t === 'fon' && x.m === 'kayfiyatli').length;
-  $('#ai-mus').innerHTML = (soz.bosh ? `🎬 Boshida: ${toza(soz.bosh.n).replace(/[<>&]/g, '')}<br>` : '') + (nf === 0 ? "⚠️ Fon musiqa yo'q — <u>Sozlamalar → Fon musiqalar</u> bo'limiga yuklang"
+  $('#ai-mus').innerHTML = (soz.bosh ? `🎬 Boshida: ${toza(soz.bosh.n).replace(/[<>&]/g, '')}<br>` : '') + (fqMatn() ? fqMatn() : nf === 0 ? "⚠️ Fon musiqa yo'q — <u>Sozlamalar → Fon musiqalar</u> bo'limiga yuklang"
     : `🎼 ${nf} ta fon musiqa ✔` + (nf < 3 ? ` · yana ${3 - nf} ta qo'shsangiz har qismga boshqa musiqa qo'yiladi` : !kk ? " · tanishuv uchun kayfiyatli musiqa qo'shing" : ''));
 }
-$('#ai-mus').onclick = () => { ota.sozlamalar = 'aiMontaj'; ochish('sozlamalar'); };
+$('#ai-mus').onclick = () => { if (fqMatn()) return $('#tahrir-och').click(); ota.sozlamalar = 'aiMontaj'; ochish('sozlamalar'); };
 
-// --- fon musiqa: avto yoki har bir qismga o'zi tanlaydi (montaj va tahrirlash sahifalarida bitta karta) ---
-let fqRejim = 'avto', fqOxirgi = '';
+// --- fon musiqa: avto yoki har bir qismga o'zi tanlaydi («Audioni tahrirlash» sahifasida) ---
+let fqRejim = 'avto', fqOxirgi = '', fqTel = [], fqYuk = 0;      // fqTel — telefondan yuklangan, faqat shu montaj uchun
 const fqT = { tanishuv: '', tabrik: '', sher: '' };
-const fqRoyxat = () => [...umumiy.fonlar, ...kutubxona.filter(x => x.t === 'fon' && !umumiy.fonlar.some(y => y.f === x.f))];
+const fqRoyxat = () => [...fqTel, ...umumiy.fonlar, ...kutubxona.filter(x => x.t === 'fon' && !umumiy.fonlar.some(y => y.f === x.f))];
 function fqChiz() {
   const r = fqRoyxat();
   $$('#fq .qr').forEach(q => { const t = q.dataset.fr === fqRejim; q.classList.toggle('tan', t); q.querySelector('.qr-b').textContent = t ? '✅' : ''; });
   $('#fq-ich').style.display = fqRejim === 'ozim' ? 'block' : 'none';
   $$('#fq select').forEach(s => {
     const k = s.dataset.fq; s.innerHTML = '';
-    [['', '🤖 Avto']].concat(r.map(x => [x.f, '🎵 ' + toza(x.n)])).forEach(([v, n]) => s.add(new Option(n, v)));
+    [['', '🤖 Avto']].concat(r.map(x => [x.f, (x.tel ? '📱 ' : '🎵 ') + toza(x.n)])).forEach(([v, n]) => s.add(new Option(n, v)));
     s.value = fqT[k]; if (s.selectedIndex < 0) { s.value = ''; if (umumiyTayyor) fqT[k] = ''; }      // o'chirilgan musiqa
     const x = r.find(y => y.f === s.value), b = s.nextElementSibling; b.style.display = x && x.s ? '' : 'none';
     if (x) ijroTugma(b, 'mus:' + x.f, () => { if (tlSrc) { tlToxta(); tlChiz(); } return eshitUrl(x.f, x.s); }, '🎧'); else delete b.dataset.pk;
@@ -2685,8 +2686,35 @@ function fqChiz() {
 $$('#fq .qr').forEach(q => q.onclick = () => { fqRejim = q.dataset.fr; if (fqRejim === 'avto' && !pleer.paused) pleer.pause(); fqChiz(); });
 $$('#fq select').forEach(s => s.onchange = () => { if (!pleer.paused) pleer.pause(); fqT[fqOxirgi = s.dataset.fq] = s.value; fqChiz(); });
 $('#fq-hamma').onclick = () => { const o = fqT[fqOxirgi]; Object.keys(fqT).forEach(k => fqT[k] = o); fqChiz(); };
-$('#fq-yukla').onclick = () => { ota.musiqalarim = joriy; musTab = 'fon'; $$('#mus-tab button').forEach(x => x.classList.toggle('tan', x.dataset.v === 'fon')); ochish('musiqalarim'); };
-const fqParam = () => fqRejim === 'ozim' && Object.values(fqT).some(Boolean) ? Object.assign({}, fqT) : null;
+$$('#fq .fq-f input').forEach(inp => inp.onchange = () => {       // telefondagi fayldan
+  const f = inp.files[0], qator = inp.closest('.fq-q'), k = qator.querySelector('select').dataset.fq, l = inp.parentElement, b = l.querySelector('b'); inp.value = ''; ogoh('tahrir', ''); if (!f) return;
+  if (f.size > 20 * 1048576) return ogoh('tahrir', `Musiqa ${hajmMB(f)}. 20 MB dan kichik fayl tanlang.`);
+  if (!tg || !tg.initData) return ogoh('tahrir', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
+  const fd = new FormData(); fd.append('initData', tg.initData); fd.append('tur', 'bosh'); fd.append('fayl0', f, f.name);
+  const bitdi = m => { fqYuk--; l.classList.remove('yuk'); b.textContent = '📁'; if (m) ogoh('tahrir', '❌ ' + m); };
+  fqYuk++; l.classList.add('yuk'); b.textContent = '0%';
+  const x = new XMLHttpRequest(); x.open('POST', '/api/musiqa');
+  x.upload.onprogress = e => { if (e.lengthComputable) b.textContent = e.loaded < e.total ? Math.round(e.loaded / e.total * 100) + '%' : '⏳'; };
+  x.onload = () => {
+    let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
+    const m = d.ok && d.musiqalar && d.musiqalar[0];
+    if (!m || !m.f) return bitdi((m && m.xato) || d.xato || "Yuklanmadi. Qayta urinib ko'ring.");
+    fqTel.unshift({ f: m.f, s: m.s, n: m.n, d: m.d || 0, tel: 1 }); fqT[fqOxirgi = k] = m.f; bitdi(); fqChiz(); if (joriy === 'aiMontaj') aiChiz();
+    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+  };
+  x.onerror = () => bitdi("Internet aloqasi uzildi. Qayta urinib ko'ring.");
+  x.send(fd);
+});
+const fqParam = () => {
+  if (fqRejim !== 'ozim' || !Object.values(fqT).some(Boolean)) return null;
+  const p = {}; Object.entries(fqT).forEach(([k, f]) => { const t = fqTel.find(x => x.f === f); p[k] = t ? { f: t.f, s: t.s, n: t.n } : f; }); return p;
+};
+function fqMatn() {          // montaj sahifasida: qaysi fonlar tanlangani
+  if (!fqParam()) return '';
+  const r = fqRoyxat(), N = { tanishuv: 'Tanishuv', tabrik: 'Tabrik', sher: "She'r" }, nm = f => { const x = r.find(y => y.f === f); return x ? toza(x.n).replace(/[<>&]/g, '') : 'Avto'; };
+  const v = Object.values(fqT);
+  return '🎼 Fon: ' + (v.every(f => f === v[0]) ? nm(v[0]) : Object.keys(N).map(k => N[k] + ' — ' + nm(fqT[k])).join(' · '));
+}
 
 // --- oxiridagi qo'shiq: 3 kategoriya ---
 let qoshiqRejim = 'avto', tanlanganQoshiq = null;
@@ -2893,6 +2921,7 @@ $('#ai-boshla').onclick = async () => {
     if (!confirm("Bu tabrik montaji allaqachon tayyorlangan. Yana bitta montaj qilinsinmi?")) return;
   }
   const fonlar = kutubxona.filter(x => x.t === 'fon').map(x => ({ f: x.f, n: x.n, k: x.m || '' }));   // + server botnikini qo'shadi
+  if (fqYuk) return ogoh('aiMontaj', "Fon musiqa hali yuklanmoqda. Tugashini kuting.");
   if (!fonlar.length && !umumiy.fonlar.length) return ogoh('aiMontaj', "Hali fon musiqa yo'q. Sozlamalar → Fon musiqalar bo'limiga kamida 1 ta fon musiqa yuklang.");
   if ((qoshiqRejim === 'tanlash' || qoshiqRejim === 'yuklash') && !tanlanganQoshiq)
     return ogoh('aiMontaj', qoshiqRejim === 'tanlash' ? "Qo'shiqni izlab, ro'yxatdan birini tanlang." : "Qo'shiq havolasini yuklang yoki fayldan tanlang.");

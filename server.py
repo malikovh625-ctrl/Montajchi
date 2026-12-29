@@ -3325,10 +3325,11 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         log.exception("AI montaj")
         return rad("Yuklashda xato.")
 
-    # foydalanuvchi o'zi tanlagan fonlar: faqat o'zining yoki umumiy ro'yxatdagi musiqa qabul qilinadi
+    # foydalanuvchi o'zi tanlagan fonlar: faqat o'zining, umumiy ro'yxatdagi yoki imzoli musiqa qabul qilinadi
     fon_t = p.get("fon_tanlov") if isinstance(p.get("fon_tanlov"), dict) else {}
     hf = {x["f"]: x for x in hammasi}
-    fon_t = {k: hf[fon_t[k]] for k in ("tanishuv", "tabrik", "sher") if isinstance(fon_t.get(k), str) and fon_t[k] in hf}
+    fon_t = {k: hf[x] if isinstance(x, str) else {"f": x["f"], "n": str(x.get("n") or "Musiqa")[:60], "k": ""}       # imzoli — telefondan hozir yuklangani
+             for k in ("tanishuv", "tabrik", "sher") for x in [fon_t.get(k)] if (isinstance(x, str) and x in hf) or imzo_togri(x)}
     tanlov = []                               # montajda ishlatilgan musiqalar (AI tahlilidan keyin tanlanadi)
     rejim = p.get("qoshiq_rejim") or ("avto" if p.get("qoshiq", True) else "yoq")
     tanlangan = p.get("tanlangan") if isinstance(p.get("tanlangan"), dict) else None
