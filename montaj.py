@@ -822,9 +822,15 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
     # Har bir yo'lak alohida, birin-ketin tayyorlanadi va diskda turadi: [(ffmpeg kirishi, filtr, boshlanishi, balandligi)]
     yolaklar = [(["-i", ishlangan or ovoz], filtr0, L, 1.0)]
     G = round(SOZ_FON.get(soz.get("fon"), SOZ_FON["orta"]) * moslik, 4)       # musiqa balandligi: butun davomida bir tekis
+    birga = []                                         # yonma-yon qismlarda bitta musiqa tanlangan bo'lsa — uzilmay davom etadi
     for i, (a, b) in enumerate(qismlar):
+        if birga and tanlov[birga[-1][0]] == tanlov[i]:
+            birga[-1][2] = b
+        else:
+            birga.append([i, a, b])
+    for i, a, b in birga:
         # keyingi musiqa aynan chegarada (oldingi qismning oxirgi so'zidan keyin) kiradi, oldingisi shu payt so'nadi
-        oxirgi = i == N - 1
+        oxirgi = i == birga[-1][0]
         bosh = max(0.0, a - 0.08) if i else a     # aynan birinchi so'z bilan birga: erta ham, kech ham emas
         m0 = sokin.get(tanlov[i], 0.0) if i else 0.0
         uzun = (b + (0 if oxirgi else X)) - bosh

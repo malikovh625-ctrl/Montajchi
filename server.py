@@ -3248,10 +3248,19 @@ def fon_qoidasi(x):
     return FON_QOIDA.get(int(m[1]), {}) if m else {}
 
 
-def fon_tanla(fonlar, turlar, toifa):
-    """Har bir qismga fon musiqa: 1-qismga kayfiyatli, qolganiga ta'sirli; qoidasi borlari faqat o'z joyiga; takrorlanmaydi."""
-    kim, natija, bor = (toifa or "").split("_")[0], [], set()
+def fon_tanla(fonlar, turlar, toifa, qolda=None):
+    """Har bir qismga fon musiqa: 1-qismga kayfiyatli, qolganiga ta'sirli; qoidasi borlari faqat o'z joyiga; takrorlanmaydi.
+    qolda — foydalanuvchi o'zi tanlagani {tanishuv|tabrik|sher: musiqa}: qoida va kayfiyatga qaralmaydi, tanlanmagan qismlar avto."""
+    kim, natija, qolda = (toifa or "").split("_")[0], [], qolda or {}
+    joy = {"tilak": "sher", "xulosa": "sher"}
+    aniq = [qolda.get(joy.get(tur, tur)) for tur in turlar]
+    if qolda and not any(aniq):                # AI ovozda faqat boshqa qismlarni topdi: tanlangani baribir ishlatiladi
+        aniq = [qolda.get("tabrik") or qolda.get("tanishuv") or qolda.get("sher")] * len(turlar)
+    bor = {x["f"] for x in aniq if x}
     for i, tur in enumerate(turlar):
+        if aniq[i]:
+            natija.append(aniq[i])
+            continue
         mumkin = []
         for x in fonlar:
             q = fon_qoidasi(x)
@@ -3263,7 +3272,7 @@ def fon_tanla(fonlar, turlar, toifa):
             mos = [x for x in yangi if x.get("k") == "kayfiyatli"]
         else:
             mos = [x for x in yangi if x.get("k") != "kayfiyatli" or "qism" in fon_qoidasi(x)]
-        x = random.choice(mos or yangi or [x for x in mumkin if x["f"] != natija[-1]["f"]] or mumkin)
+        x = random.choice(mos or yangi or [x for x in mumkin if not natija or x["f"] != natija[-1]["f"]] or mumkin)
         natija.append(x)
         bor.add(x["f"])
     return natija
@@ -3316,6 +3325,10 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         log.exception("AI montaj")
         return rad("Yuklashda xato.")
 
+    # foydalanuvchi o'zi tanlagan fonlar: faqat o'zining yoki umumiy ro'yxatdagi musiqa qabul qilinadi
+    fon_t = p.get("fon_tanlov") if isinstance(p.get("fon_tanlov"), dict) else {}
+    hf = {x["f"]: x for x in hammasi}
+    fon_t = {k: hf[fon_t[k]] for k in ("tanishuv", "tabrik", "sher") if isinstance(fon_t.get(k), str) and fon_t[k] in hf}
     tanlov = []                               # montajda ishlatilgan musiqalar (AI tahlilidan keyin tanlanadi)
     rejim = p.get("qoshiq_rejim") or ("avto" if p.get("qoshiq", True) else "yoq")
     tanlangan = p.get("tanlangan") if isinstance(p.get("tanlangan"), dict) else None
@@ -3418,7 +3431,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
             ISHLAR[ish]["manba"] = {"ovoz": mb}
         async def fon_fn(toifa, turlar):
             """Har bir qismga qoidaga mos musiqa -> (fayllar, qismlarning fayl raqamlari)."""
-            har_qism = fon_tanla(fonlar, turlar, toifa)
+            har_qism = fon_tanla(fonlar, turlar, toifa, fon_t)
             tanlov[:] = list({x["f"]: x for x in har_qism}.values())
             log.info("Fon musiqalar: toifa=%s, %s", toifa or "-", ", ".join(f"{t}={x.get('n')}" for t, x in zip(turlar, har_qism)))
             fl = [x["f"] for x in tanlov]
@@ -3454,6 +3467,8 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
                    {"ai": "", "xato": "\n⚠️ Sun'iy intellekt hozir javob bermadi, musiqalar nutqdagi pauzalar bo'yicha qo'yildi"}.get(
                        info["usul"], "\n🧠 Qismlar nutqdagi pauzalar bo'yicha ajratildi")
         kerak = min(3, len(info["qismlar"]))
+        if fon_t:
+            kerak = 0                          # o'zi tanlagan: bitta musiqa bo'lishi ham mumkin
         if len({t["f"] for t in tanlov}) < kerak:
             hisobot += f"\n⚠️ Botda atigi {len(fonlar)} xil fon musiqa bor. Uch qismda uch xil musiqa uchun kamida 3 ta kerak."
         turli = len({t["f"] for t in tanlov})
