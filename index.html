@@ -142,7 +142,7 @@
   #sherOqi .oq-tugs svg{width:18px;height:18px;flex:none;filter:drop-shadow(0 1px 1px rgba(8,16,60,.5))}
   #tayyor :is(.asosiy,.ikkinchi){display:block;width:100%;padding:18px 16px;margin:0 0 13px;font-size:18.5px}
   #oq-montaj{padding:18px 16px;font-size:18px}#oq-montaj:disabled{opacity:.5}
-  #sherOqi #oq-fon-t{width:62px;min-height:48px}
+  #sherOqi #oq-fon-t{min-height:50px}
   .exo-i{font-size:19px;flex:none}.exo-m{flex:1;min-width:0}.exo-m b{display:block;font-size:15.5px}.exo-m small{display:none}
   .exo-k{flex:none;width:44px;height:25px;border-radius:13px;background:rgba(8,20,64,.75);border:2px solid rgba(200,225,255,.55);position:relative;transition:.2s}
   .exo-k::after{content:'';position:absolute;left:2px;top:2px;width:17px;height:17px;border-radius:50%;background:#cfe0ff;transition:.2s}
@@ -358,7 +358,7 @@
   .fq-q button{width:50px;min-height:46px;border-radius:14px;border:1.5px solid rgba(200,220,255,.5);background:#2a44a8;color:#fff;font-size:19px;font-family:inherit}
   .fq-t{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.fq-t button{padding:12px 6px;border-radius:14px;border:1.5px solid rgba(200,220,255,.5);background:rgba(255,255,255,.1);color:#fff;font:700 14px system-ui,sans-serif}
   .fq-t button{grid-column:1/-1}.fq-t button[hidden]{display:none}
-  .fq-q .fq-f{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;width:50px;min-height:46px;border-radius:14px;border:1.5px solid rgba(255,215,150,.7);background:#5a3aa8;}.fq-f b{font-size:20px}.fq-f.yuk{pointer-events:none}.fq-f.yuk b{font-size:12.5px}.fq-f input{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:0}#tahrir #fq{margin-top:16px}
+  .fq-f{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;width:50px;min-height:46px;border-radius:14px;border:1.5px solid rgba(255,215,150,.7);background:#5a3aa8;}.fq-f b{font-size:20px}.oq-fonq{flex-wrap:wrap}.oq-fonq #oq-fon{flex:0 0 100%}.oq-fonq #oq-fon-t,.oq-fonq .fq-f{flex:1;width:auto;min-height:50px;font-size:15px}.oq-fonq .fq-f{background:#3557c9;border-radius:999px;color:#fff}.oq-fonq .fq-f b,.oq-fonq .fq-f.yuk b{font-size:15px}.fq-f.yuk{pointer-events:none}.fq-f.yuk b{font-size:12.5px}.fq-f input{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:0}#tahrir #fq{margin-top:16px}
   .qr2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .qr2 .qr{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px 8px;margin:0;text-align:center;min-height:92px;position:relative}
   .qr2 .qr b{font-size:15px}
@@ -1089,7 +1089,7 @@
       <div class="yorliq">She'r nomi</div>
       <input type="text" id="oq-nom" maxlength="60" placeholder="Masalan: Ukam bo'ladi">
       <div class="yorliq" style="margin-top:14px">Fon musiqa</div>
-      <div class="oq-fonq"><select id="oq-fon"></select><button id="oq-fon-t" style="display:none" aria-label="Eshitib ko'rish"><span class="pk-i">🎧</span></button></div>
+      <div class="oq-fonq"><select id="oq-fon"></select><button id="oq-fon-t" style="display:none" aria-label="Eshitib ko'rish"><span class="pk-i">🎧</span> Tinglash</button><label class="fq-f" id="oq-fon-f"><input type="file" accept="audio/*"><b>📁 Fayldan</b></label></div>
       <div class="ak-bar" id="oq-fon-b"><i></i></div>
     </div>
     <button class="karta exo" id="oq-exo" role="switch" aria-checked="false"><span class="exo-i">✨</span><span class="exo-m"><b>Qaytuvchi exo</b></span><i class="exo-k"></i></button>
@@ -2686,12 +2686,12 @@ function fqChiz() {
 $$('#fq .qr').forEach(q => q.onclick = () => { fqRejim = q.dataset.fr; if (fqRejim === 'avto' && !pleer.paused) pleer.pause(); fqChiz(); });
 $$('#fq select').forEach(s => s.onchange = () => { if (!pleer.paused) pleer.pause(); fqT[fqOxirgi = s.dataset.fq] = s.value; fqChiz(); });
 $('#fq-hamma').onclick = () => { const o = fqT[fqOxirgi]; Object.keys(fqT).forEach(k => fqT[k] = o); fqChiz(); };
-$$('#fq .fq-f input').forEach(inp => inp.onchange = () => {       // telefondagi fayldan
-  const f = inp.files[0], qator = inp.closest('.fq-q'), k = qator.querySelector('select').dataset.fq, l = inp.parentElement, b = l.querySelector('b'); inp.value = ''; ogoh('tahrir', ''); if (!f) return;
-  if (f.size > 20 * 1048576) return ogoh('tahrir', `Musiqa ${hajmMB(f)}. 20 MB dan kichik fayl tanlang.`);
-  if (!tg || !tg.initData) return ogoh('tahrir', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
+function fonTelefondan(inp, ekran, tayyor) {       // telefondagi fayldan fon (tahrirlash va She'r o'qish)
+  const f = inp.files[0], l = inp.parentElement, b = l.querySelector('b'); inp.value = ''; ogoh(ekran, ''); if (!f) return;
+  if (f.size > 20 * 1048576) return ogoh(ekran, `Musiqa ${hajmMB(f)}. 20 MB dan kichik fayl tanlang.`);
+  if (!tg || !tg.initData) return ogoh(ekran, "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
   const fd = new FormData(); fd.append('initData', tg.initData); fd.append('tur', 'bosh'); fd.append('fayl0', f, f.name);
-  const bitdi = m => { fqYuk--; l.classList.remove('yuk'); b.textContent = '📁'; if (m) ogoh('tahrir', '❌ ' + m); };
+  const yozuv = b.textContent, bitdi = m => { fqYuk--; l.classList.remove('yuk'); b.textContent = yozuv; ogoh(ekran, m ? '❌ ' + m : ''); if (joriy === 'aiMontaj') ogoh('aiMontaj', ''); };
   fqYuk++; l.classList.add('yuk'); b.textContent = '0%';
   const x = new XMLHttpRequest(); x.open('POST', '/api/musiqa');
   x.upload.onprogress = e => { if (e.lengthComputable) b.textContent = e.loaded < e.total ? Math.round(e.loaded / e.total * 100) + '%' : '⏳'; };
@@ -2699,12 +2699,15 @@ $$('#fq .fq-f input').forEach(inp => inp.onchange = () => {       // telefondagi
     let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {}
     const m = d.ok && d.musiqalar && d.musiqalar[0];
     if (!m || !m.f) return bitdi((m && m.xato) || d.xato || "Yuklanmadi. Qayta urinib ko'ring.");
-    fqTel.unshift({ f: m.f, s: m.s, n: m.n, d: m.d || 0, tel: 1 }); fqT[fqOxirgi = k] = m.f; bitdi(); fqChiz(); if (joriy === 'aiMontaj') aiChiz();
+    fqTel.unshift({ f: m.f, s: m.s, n: m.n, d: m.d || 0, tel: 1 }); bitdi(); tayyor(m.f);
     if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
   };
   x.onerror = () => bitdi("Internet aloqasi uzildi. Qayta urinib ko'ring.");
   x.send(fd);
-});
+}
+$$('#fq .fq-f input').forEach(inp => inp.onchange = () => fonTelefondan(inp, 'tahrir', f => {
+  fqT[fqOxirgi = inp.closest('.fq-q').querySelector('select').dataset.fq] = f; fqChiz(); if (joriy === 'aiMontaj') aiChiz();
+}));
 const fqParam = () => {
   if (fqRejim !== 'ozim' || !Object.values(fqT).some(Boolean)) return null;
   const p = {}; Object.entries(fqT).forEach(([k, f]) => { const t = fqTel.find(x => x.f === f); p[k] = t ? { f: t.f, s: t.s, n: t.n } : f; }); return p;
@@ -3251,8 +3254,8 @@ function oqChiz() {
   $('#oq-izoh').textContent = yoz ? (oqRec.state === 'paused' ? "Pauza. Davom eting yoki «Tayyor»ni bosing" : "Yozilmoqda… tugatish uchun «Tayyor»ni bosing")
     : bor ? "Eshitib ko'ring. Yoqsa, pastdagi tugma bilan montaj qiling" : "Yozish uchun qizil tugmani bosing. Tinch joyda, telefonni og'izdan 15–20 sm uzoqda tuting";
   if (!yoz && !bor) $('#oq-vaqt').textContent = '00:00';
-  const f = $('#oq-fon'), t = f.value, r = [...umumiy.fonlar, ...kutubxona.filter(x => x.t === 'fon' && !umumiy.fonlar.some(y => y.f === x.f))];
-  f.innerHTML = ''; [["", "🎲 Avto (ta'sirli musiqa)"], ['yoq', '🚫 Musiqasiz']].concat(r.map(x => [x.f, '🎵 ' + toza(x.n)])).forEach(([v, n]) => f.add(new Option(n, v))); f.value = t; if (f.selectedIndex < 0) f.value = '';
+  const f = $('#oq-fon'), t = f.value, r = fqRoyxat();
+  f.innerHTML = ''; [["", "🎲 Avto (ta'sirli musiqa)"], ['yoq', '🚫 Musiqasiz']].concat(r.map(x => [x.f, (x.tel ? '📱 ' : '🎵 ') + toza(x.n)])).forEach(([v, n]) => f.add(new Option(n, v))); f.value = t; if (f.selectedIndex < 0) f.value = '';
   oqFonTugma();
 }
 function oqTolqin(an) {
@@ -3314,7 +3317,8 @@ $('#oq-toifa').onclick = () => { stToifa = null; stOch('toifa', 'sherOqi'); };
 $('#oq-izla').onclick = () => stOch('izla', 'sherOqi');
 $('#oq-ok').onclick = () => oqToxtat();
 // tanlangan fon musiqani eshitib ko'rish
-const oqFonX = () => { const f = $('#oq-fon').value; return [...umumiy.fonlar, ...kutubxona].find(x => x.f === f); };
+const oqFonX = () => { const f = $('#oq-fon').value; return fqRoyxat().find(x => x.f === f); };
+$('#oq-fon-f input').onchange = e => fonTelefondan(e.target, 'sherOqi', f => { if (!pleer.paused && pleerKim.startsWith('mus:')) pleer.pause(); oqChiz(); $('#oq-fon').value = f; oqFonTugma(); });
 function oqFonTugma() {
   const x = oqFonX(), b = $('#oq-fon-t'); b.style.display = x && x.s ? '' : 'none'; $('#oq-fon-b').dataset.pbar = x ? 'mus:' + x.f : '-';
   if (x) ijroTugma(b, 'mus:' + x.f, () => eshitUrl(x.f, x.s), '🎧'); ijroBelgila();
@@ -3327,6 +3331,7 @@ $('#oq-qayta').onclick = () => { if (!confirm("Bu yozuv o'chirilib, yangidan yoz
 $('#oq-fayl').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (f.size > MAX) return ogoh('sherOqi', 'Fayl 50 MB dan katta.'); ogoh('sherOqi', ''); oqOl(f); $('#oq-vaqt').textContent = '🎵'; oqChiz(); };
 $('#oq-exo').onclick = () => { oqExo = !oqExo; $('#oq-exo').classList.toggle('yoq', oqExo); $('#oq-exo').setAttribute('aria-checked', oqExo); };
 $('#oq-montaj').onclick = () => {
+  if (fqYuk) return ogoh('sherOqi', "Fon musiqa hali yuklanmoqda. Tugashini kuting.");
   if (!oqBlob) return;
   if (!tg || !tg.initData) return ogoh('sherOqi', "Bu sahifani Telegram'dagi Montajchi bot orqali oching.");
   $('#oq-eshit').pause();
