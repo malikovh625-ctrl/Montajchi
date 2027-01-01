@@ -3345,6 +3345,10 @@ def fon_qoida_matn(fonlar):
                      for n, q in sorted(FON_QOIDA.items()))
 
 
+MONTAJ_BOR = ("Bu fayl allaqachon montaj qilingan: ichida fon musiqa va qo'shiq bor. Yana montaj qilinsa, musiqalar ustma-ust tushadi.\n\n"
+              "🎙 Montaj uchun musiqasiz, asl ovozni yuklang.\n🎬 Tayyor montajdan video qilmoqchi bo'lsangiz — «Video yasash» bo'limidan foydalaning.")
+
+
 async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
     """Audio montaj ishini ochadi (ilovadan ham, bot chatidan ham). Rasm bo'lsa — montaj ustiga video ham yasaladi,
     bitta tayyor video yuboriladi. rasmlar — yuklangan fayllar, p["rasmlar"] — botga yuborilganlar [{f, s}]. -> javob (dict)"""
@@ -3355,6 +3359,8 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         return rad(TUGAYAPTI_MATN)
     rasm_tg = [x for x in p.get("rasmlar") or [] if imzo_togri(x)][:RASM_MAX]
     videoli = bool(rasmlar or rasm_tg)
+    if fayllar and not davom and await M.montaj_qilinganmi(fayllar[0][0]):
+        return rad(MONTAJ_BOR)
     try:
         ovoz_tg = p.get("ovoz_f") if p.get("ovoz_f") and hmac.compare_digest(imzo(p["ovoz_f"]), p.get("ovoz_s", "")) else None
         if not fayllar and not ovoz_tg:
@@ -3404,9 +3410,12 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
     manba_f = [("ovoz", *f[:2]) for f in fayllar[:1]] + [("rasm", x) for x in rasmlar]
 
     q_max = int(sozlama.get("qoshiq_max") or 240)
+    yozuvda = {}                                       # yozuvning o'zida qo'shiq bo'lsa: {"f", "t"}
 
     async def qoshiq_fn(toifa, tahlil=None):
         """AI aniqlagan toifadagi qo'shiq; u yerda bo'lmasa — «Tug'ilgan kun»; u ham bo'sh bo'lsa — toifasiz qo'shiq yoki Jamendo."""
+        if yozuvda.get("f"):
+            return yozuvda["f"], f"yozuvingizning o'zidagi qo'shiq ({M.vaqt_yoz(yozuvda['t'])} dan)"
         if rejim == "yoq":
             return None, ""
         if rejim in ("tanlash", "yuklash"):
@@ -3481,10 +3490,24 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
             ISHLAR[ish]["_audio"] = davom["audio"]
             return await rasm_video(davom["audio"], nom, bezak_sozlama(sozlama))
         ovoz = ovoz0 or await tg_yukla(s, ovoz_tg, papka, "ovoz")
+        if not ovoz0 and await M.montaj_qilinganmi(ovoz):
+            raise M.MontajXato(MONTAJ_BOR)
         # «O'zgartirish» uchun asl ovozni saqlab qo'yamiz
         mb = None if videoli else {"f": ovoz_tg, "s": imzo(ovoz_tg)} if ovoz_tg else await manba_saqla(s, user["id"], ovoz, (fayllar[0][1] if fayllar else "ovoz.m4a"))
         if mb and ish in ISHLAR:
             ISHLAR[ish]["manba"] = {"ovoz": mb}
+        jarayon(9, "Yozuv tekshirilmoqda")
+        try:                                           # yozuv oxirida qo'shiq bo'lsa: fon musiqa undan oldin tugaydi, ikkinchi qo'shiq qo'yilmaydi
+            x = await M.qoshiqni_ajrat(ovoz, papka)
+        except Exception:
+            log.exception("Yozuvdagi qo'shiq")
+            x = None
+        if x:
+            ovoz = x[0]
+            if rejim not in ("tanlash", "yuklash"):    # qo'shiqni o'zi tanlagan bo'lsa — yozuvdagisining o'rniga o'sha qo'yiladi
+                yozuvda.update(f=x[1], t=x[2])
+            log.info("Yozuvning o'zida qo'shiq bor: %.1f-soniyadan", x[2])
+
         async def fon_fn(toifa, turlar):
             """Har bir qismga qoidaga mos musiqa -> (fayllar, qismlarning fayl raqamlari)."""
             har_qism = fon_tanla(fonlar, turlar, toifa, fon_t)
@@ -3501,7 +3524,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
         AI_XATO.set([])
         jarayon(10, "Ovoz tayyorlanmoqda")
         out, info = await M.ai_tabrik(ovoz, fon_fn, qoshiq_fn, papka, chegara, jarayon=jarayon,
-                                      sozlama={"fon": sozlama.get("fon"), "qoshiq_max": q_max,
+                                      sozlama={"fon": sozlama.get("fon"), "qoshiq_max": 600 if yozuvda else q_max, "qoshiq_ulash": bool(yozuvda),
                                                "tozala": bool(sozlama.get("tozala")), "exo": bool(sozlama.get("exo"))}, boshlangich=bosh_yol)
         if info["usul"] == "ai" and info.get("model"):
             ai_sarf()

@@ -2631,9 +2631,12 @@ function ovozKorsat(faqatNom) {       // faqatNom — nom o'zgardi, pleer joyida
     if (ovozTg.s) { const el = document.createElement('audio'); el.controls = true; el.preload = 'none'; el.src = eshitUrl(ovozTg.f, ovozTg.s); joy.appendChild(el); }
   } else $('#ovoz-matn').textContent = '📁 Audio yuklash';
 }
-$('#ovoz-input').onchange = () => {
+$('#ovoz-input').onchange = async () => {
   const f = $('#ovoz-input').files[0]; ogoh('aiMontaj', ''); $('#ovoz-input').value = ''; if (!f) return;
   if (f.size > MAX) { ogoh('aiMontaj', `${hajmMB(f)} — 50 MB dan katta.`); return; }
+  let bosh = ''; try { bosh = new TextDecoder('latin1').decode(await f.slice(0, 4096).arrayBuffer()); } catch (e) {}
+  if (/^ID3/.test(bosh) && /TPE1[\s\S]{6,8}Montajchi/.test(bosh))        // shu botda tayyorlangan montaj: ustiga yana musiqa tushmasin
+    return ogoh('aiMontaj', "⚠️ Bu fayl allaqachon montaj qilingan: ichida musiqa va qo'shiq bor. Ustma-ust tushmasligi uchun musiqasiz, asl ovozni yuklang.");
   tabNom = ''; if (boshlangan) { boshlangan = ''; stSher = null; stTanChiz(); fqRejim = 'avto'; Object.keys(fqT).forEach(k => fqT[k] = ''); aiChiz(); }      // yangi tabrik — nom va she'r ham yangidan
   ovoz = f; ovozTg = null; ovozKorsat(); tnChiz();
 };

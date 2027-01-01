@@ -318,6 +318,59 @@ def _kuch(pcm, qadam=320):
     return e
 
 
+def yozuvdagi_qoshiq(pcm):
+    """Yozuvning oxirida qo'shiq/musiqa bormi -> u boshlanadigan soniya yoki None.
+    Gapda so'zlar orasi jim bo'ladi (baland va sokin joylar farqi ~20 dB), qo'shiqda esa tovush uzluksiz (~9 dB)."""
+    import numpy as np
+    e = _kuch(pcm)
+    n, W = len(e) // 50, 6                             # soniyalar, oyna uzunligi
+    if n < 45:
+        return None
+    q = [np.percentile(e[i * 50:(i + W) * 50], (10, 90)) for i in range(n - W + 1)]
+    farq, kuch, baland = np.array([b - a for a, b in q]), np.array([b for _, b in q]), np.percentile(e, 90)
+    i = t = len(q) - 6                                 # oxiridagi so'nish hisobga olinmaydi
+    yomon = 0
+    while i >= 0 and yomon <= 6:                       # oxiridan orqaga: uzluksiz tovush qayergacha davom etadi
+        if farq[i] <= 14.5 and kuch[i] > baland - 14:
+            t, yomon = i, 0
+        else:
+            yomon += 1
+        i -= 1
+    if n - t < 25 or t < 10 or np.median(farq[t:-5]) > 12.5 or np.median(farq[:max(1, t - 3)]) < 16:
+        return None
+    gap = e[:t * 50]                                   # aniq joyi: qo'shiqdan oldingi oxirgi pauza
+    past, b = np.percentile(gap, 8), np.percentile(gap, 90)
+    jim, a = np.convolve(e, np.ones(5) / 5, "same") < past + (b - past) * 0.35, max(0, (t - 3) * 50)
+    x, oxiri = a, None
+    while x < min(len(e), (t + W + 6) * 50):
+        if jim[x]:
+            k = x
+            while k < len(e) and jim[k]:
+                k += 1
+            if k - x >= 10:
+                oxiri = k
+            x = k
+        x += 1
+    return (oxiri if oxiri else (t + W // 2) * 50) / 50
+
+
+async def montaj_qilinganmi(path):
+    """Fayl shu botda tayyorlangan montajmi (faylga yozilgan belgilar bo'yicha)."""
+    _, err = await ishga(["-i", path], timeout=60)
+    return bool(re.search(r"^\s*artist\s*:\s*Montajchi\s*$", err, re.M | re.I) or re.search(r"^\s*comment\s*:\s*1[789]\d{8}\s*$", err, re.M))
+
+
+async def qoshiqni_ajrat(ovoz, papka):
+    """Yozuv oxirida qo'shiq bo'lsa -> (ovoz qismi, qo'shiq qismi, soniya), bo'lmasa None."""
+    t = await asyncio.to_thread(yozuvdagi_qoshiq, await pcm_oqi(ovoz))
+    if not t:
+        return None
+    a, b = os.path.join(papka, "faqat_ovoz.flac"), os.path.join(papka, "faqat_qoshiq.flac")
+    for args, yol in ((["-i", ovoz, "-t", f"{t:.3f}"], a), (["-ss", f"{t:.3f}", "-i", ovoz], b)):
+        await bajar(args + ["-vn", "-map_metadata", "-1", "-sample_fmt", "s16", "-c:a", "flac", yol], yol)
+    return a, b, t
+
+
 def bolaklar(pcm):
     """Nutqni pauzalardan 1.2-9 soniyalik bo'laklarga ajratadi: [(boshi, oxiri), ...]. Shovqinga o'zi moslashadi."""
     import numpy as np
@@ -767,7 +820,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
 
     # Ovozdan oldin ~5 s faqat musiqa; qo'shiq esa tabrik tugashidan 1.5 s oldin ovoz ustiga kiradi
     L, TAIL, X = 5.0, 1.2, 1.0            # musiqali kirish, oxirgi dum, musiqalar ustma-ust o'tishi (soniya)
-    USTIDAN = 1.5                          # qo'shiq oxirgi so'zlardan shuncha soniya oldin, ovoz ustiga kiradi
+    USTIDAN = 0.0 if soz.get("qoshiq_ulash") else 1.5      # (yozuvning o'zidagi qo'shiq — uzilmay, o'z joyidan) qo'shiq oxirgi so'zlardan shuncha soniya oldin, ovoz ustiga kiradi
     q_bosh = L + max(1.0, tugash - USTIDAN)
     oxir = (L + tugash + 0.4) if qoshiq else dur + L + TAIL
     nuqtalar = [0.0] + [c + L for c in chegaralar] + [oxir]
@@ -842,7 +895,7 @@ async def ai_tabrik(ovoz, musiqalar, qoshiq, papka, chegara_fn=None, qoshiq_max=
         # oxirgi so'zlar eshitilib turishi uchun qo'shiq pastroq kirib, ovoz tugagach to'liq kuchiga chiqadi
         yolaklar.append((["-i", qoshiq], f"{fmt},{'' if q_tayyor else KESH_FILTR['qoshiq']() + ',aresample=44100,'}volume={moslik:.3f},atrim=0:{q_dur:.3f},"
                          f"asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, q_dur - 3):.3f}:d=3,"
-                         f"volume='if(lt(t,{USTIDAN}),0.4,min(1,0.4+(t-{USTIDAN})*0.75))':eval=frame", q_bosh, 1.0))
+                         + (f"volume='if(lt(t,{USTIDAN}),0.4,min(1,0.4+(t-{USTIDAN})*0.75))':eval=frame" if USTIDAN else "afade=t=in:st=0:d=0.05"), q_bosh, 1.0))
     out = os.path.join(papka, "tabrik_montaj.mp3")
     jami = q_bosh + q_dur if qoshiq else oxir
     sifat = "256k" if jami + b_dur < 590 else "192k"      # fayl 20 MB dan oshmasin — kattasini bot keyin o'qiy olmaydi
