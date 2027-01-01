@@ -786,7 +786,6 @@ async def av_tugadi(app, chat, user):
         return await tg(s, "sendMessage", chat_id=chat, text=j["xato"] + f"\n\nRasmlaringiz saqlanib turibdi: keyin «{YUBORILDI}» tugmasini qayta bosing.",
                         reply_markup={"inline_keyboard": [[{"text": "💎 Olmos sotib olish", "callback_data": "ol"}]]} if j.get("kod") == "olmos" else None)
     BOT_RASM.pop(uid, None)
-    ISHLAR[j["ish"]]["bot"] = os.path.splitext(r["av"]["nom"])[0][:40]      # ilovadagi video bo'limida ko'rinishi uchun
     await tg(s, "sendMessage", chat_id=chat, text=f"✅ {len(rasmlar)} ta rasm qabul qilindi!", reply_markup={"remove_keyboard": True})
     await tg(s, "sendMessage", chat_id=chat, text="✅ Buyurtmangiz qabul qilindi!\n\n" + vaqt_matn("ikki", j.get("navbat") or 0, j["ish"]) + "\nTayyor video shu chatga keladi.",
              reply_markup={"inline_keyboard": [[{"text": "📊 Jarayonni ko'rish", "web_app": {"url": URL + "/?ekran=tayyorvideo"}}]]})
@@ -1028,11 +1027,13 @@ async def tugma_bosildi(s, cq):
 ISHLAR = {}   # ish_id -> {"uid", "holat": navbat|ishlanmoqda|tayyor|xato, "f", "turi", "izoh", "xato", "vaqt"}
 
 
-def yangi_ish(uid, user=None):
+def yangi_ish(uid, user=None, nom="", amal="aiMontaj"):
+    """nom, amal — ilovadagi «Jarayonda» ro'yxatida ko'rinishi uchun (ish qayerdan boshlanganidan qat'i nazar)."""
     ish = os.urandom(6).hex()
     u = user or {}
     kim = " ".join(str(u.get(k) or "") for k in ("first_name", "last_name")).strip()[:40]
     ISHLAR[ish] = {"uid": uid, "holat": "navbat", "vaqt": time.time(),
+                   "nom": os.path.splitext(str(nom or ""))[0][:40] or "Montaj", "am": amal,
                    "kim": (kim + (f" (@{u['username']})" if u.get("username") else "")).strip()}
     eski = [k for k, v in ISHLAR.items() if time.time() - v["vaqt"] > 3 * 86400]
     for k in eski:
@@ -1544,7 +1545,8 @@ PROMPT = """You are an expert editor of recorded Uzbek greetings (tabriknoma). Y
 Transcript lines are numbered: [line number] (start time) text. A new line usually means a pause in speech.
 The transcript is automatic and may contain mistakes: listen to the audio and trust what you HEAR (words, intonation, rhythm).
 
-The recording has up to three parts, always in this order:
+The recording has up to three parts, normally in this order (some presenters recite the POEM right after the introduction and say the prose
+greeting after it: then part 2 starts at the first word of that poem, and the poem is still listed in "sherlar"):
 1) TANISHUV (introduction): the presenter greets, says who he is, for whom / from whom / on what occasion the greeting is.
    It may itself contain "Assalomu alaykum" and may be long. It lasts until the presenter has completely finished it, including
    the handover sentence, for example: "boshladim", "boshladik", "maylimi?", "eshittirsam bo'ladimi?", "eshittirsam maylimi?", "diqqat bilan tinglang", "tinglang", "eshiting", "quloq soling",
@@ -1579,7 +1581,7 @@ Answer JSON only:
               "oxirgi_satr": <last line number>, "qofiya": ["<rhyming words>"]}}],
   "kimdan": "<id>", "kimga": "<id>", "ishonch": "yuqori" | "past", "dalil": "<short: the words that prove it>",
   "izoh": "<very short Uzbek description of the whole greeting>"}}
-"sherlar" lists every poem in order, or [] if there is none.
+"sherlar" lists every poem in order, also one that stands right at the start of part 2, or [] if there is none. "oxirgi_satr" must be exact: the last verse line before prose returns.
 """ + "@KIM@"
 
 KIM_QOIDA = """"kimdan" = who SENDS the greeting, "kimga" = who IS CONGRATULATED (never the presenter). "ishonch" is "past" if you had to guess.
@@ -1632,7 +1634,7 @@ Go through the lines one by one and mark each as K (introduction) or T (the gree
 (a pause, a new tone, as if reading aloud or speaking to the person):
  - K: hello to listeners, small talk, the presenter's name, names of sender and receiver in the third person, the occasion, and handover phrases
    ("boshladim", "maylimi", "eshittirsam bo'ladimi", "diqqat bilan tinglang", "quloq soling", "tinglang", "eshiting", "o'qib eshittiraman") and replies to them;
- - T: speech addressed to the congratulated person ("aziz onajonim", "sizni ... tabriklayman"), praise, wishes, memories, or a new "Assalomu alaykum" to him or her.
+ - T: speech addressed to the congratulated person ("aziz onajonim", "sizni ... tabriklayman"), praise, wishes, memories, a poem recited to the person, or a new "Assalomu alaykum" to him or her.
 The answer is the first T line after which the introduction does not return. Being late is as bad as being early: do not skip an address by name, a salom to
 the person or praise that comes before the sentence with "tabriklayman" - all of that is T. After a handover phrase the very next sentence is already T. Most recordings have NO special starting phrase: then decide only by meaning.
 If the recording opens straight with a hello to the congratulated person, that hello and "how are you" part is K as well, and the answer is the first
@@ -1659,8 +1661,8 @@ A first estimate was line {taxmin}; it may be too early or too late.
 Answer JSON only: {{"belgilar": [{{"satr": <line number>, "tur": "N" | "S"}}], "tortlik": ["<4 lines of the first quatrain>"], "qofiya": "<scheme, e.g. 2-4>",
   "satr": <line number where the poem's first word is, or null if there is no poem here>, "boshi": "<first 3-5 words of the poem, copied from the transcript>"}}"""
 
-SHER_IZLA_PROMPT = """You are an expert in Uzbek folk and written verse. In this recording a presenter reads a greeting; almost always its LAST part is a
-POEM (she'r) recited to the congratulated person. A previous quick analysis failed to locate it. Your ONLY task: find its first word.
+SHER_IZLA_PROMPT = """You are an expert in Uzbek folk and written verse. In this recording a presenter reads a greeting; usually its LAST part (sometimes the part
+right after the introduction) is a POEM (she'r) recited to the congratulated person. A previous quick analysis failed to locate it. Your ONLY task: find its first word.
 
 Automatic transcript: [line number] (start time in seconds) text. A line break is only a pause in speech, NOT a verse line; spelling may be wrong.
 {matn}
@@ -1695,6 +1697,15 @@ Transcript: [line number] (time) text
 Split the words of lines {x}..{b} into verse lines: they are verse only if they have the same number of syllables as the poem after them AND rhyme in groups of
 four, and are recited with the same rhythm. If in doubt, answer "N".
 Answer JSON only: {{"tur": "S" | "N", "sabab": "<short>"}}"""
+
+SHER_OXIRI_PROMPT = """Fragment ({a:.0f}-{o:.0f} s) of a recorded Uzbek greeting. A POEM is being recited from line {b}. After it the speaker may return to ordinary prose
+(wishes, congratulation, thanks); then the background music must change exactly on the first word of that prose. Find it.
+Transcript: [line number] (time) text
+{matn}
+Mark every line S (verse: equal syllable count, rhymed groups of four, recitation rhythm) or N (prose). Prose wishes with similar endings are N.
+A single prose line between two quatrains does not end the poem. A first estimate of the first prose line was {taxmin}; it may be wrong.
+Answer JSON only: {{"belgilar": "<S/N for each line>", "satr": <line number where prose starts for good, or null if the poem goes on to the end of the fragment>,
+  "boshi": "<first 3-5 words of that prose, copied from the transcript>"}}"""
 
 BOLAK_PROMPT = """These are {n} consecutive fragments of ONE recorded Uzbek greeting, each preceded by its number.
 Write down exactly what is said in each fragment in Uzbek Latin script. Do not translate, summarise or move words between fragments.
@@ -2692,6 +2703,26 @@ def gemini_chegara_fn(s):
             if yangi is not None and not (i and sozlar[i][1] - sozlar[yangi][1] < 4):
                 tab = yangi
                 izlar.append("aytilgan belgi yo'q: tabrik salom-alik va tanishuv gaplari tugagan joydan olindi")
+        # ayrimlar tanishuvdan keyin darhol she'r o'qib, tabrik so'zlarini undan keyin aytadi: 2-qism she'rning o'zidan boshlanadi
+        sherdan_keyin = None
+        if j and tab is not None:
+            for x in sorted(i for i in sherlar if i and i < tab):
+                if (sozlar[tab][1] - sozlar[x][1] >= 8 and sozlar[x][1] - sozlar[0][1] >= 2.5 and not any(x < b[1] <= tab and b[0] >= 1.5 for b in belgilar)
+                        and not TANISH_SOZ.search(B.normal(" ".join(q[0] for q in sozlar[x:tab])))):
+                    izlar.append(f"she'r tabrik so'zlaridan oldin o'qilgan: 2-qism {sozlar[x][1]:.1f}-soniyadagi she'rdan boshlandi")
+                    sherdan_keyin, tab = tab, x
+                    break
+        sher_oxir = {}                                     # she'r boshi -> undan keyingi birinchi so'z (AI aytgan oxirgi satr bo'yicha)
+        for x in (j or {}).get("sherlar") or []:
+            if isinstance(x, dict) and isinstance(x.get("oxirgi_satr"), int) and 0 < x["oxirgi_satr"] < len(satr):
+                i = soz_top(sozlar, satr, x.get("satr"), str(x.get("boshi", "")))
+                if i is not None and satr[x["oxirgi_satr"]][0] > i:
+                    sher_oxir[i] = satr[x["oxirgi_satr"]][0]
+
+        def oxiri(i):
+            """Shu joydan boshlangan she'rdan keyingi birinchi so'z (ma'lum bo'lmasa — None)."""
+            y = min(sher_oxir, key=lambda x: abs(sozlar[x][1] - sozlar[i][1]), default=None)
+            return sher_oxir[y] if y is not None and abs(sozlar[y][1] - sozlar[i][1]) <= 4 else None
         gaplar = [sozlar[r[0]][1] for k, r in enumerate(satr) if k and sozlar[r[0]][1] - sozlar[satr[k - 1][-1]][2] >= 0.25]
         ovoz_boshi = await asyncio.to_thread(M.gap_boshlari, pcm)
 
@@ -2825,7 +2856,31 @@ def gemini_chegara_fn(s):
         if sher is not None:
             if sozlar[sher][1] - quyi < 2.5:               # tabrikning o'zi she'r bilan boshlangan
                 qismlar[-1]["tur"] = "sher"
+                k = sherdan_keyin if sherdan_keyin is not None and sherdan_keyin > sher else oxiri(sher)
+
+                def joyli(k):
+                    return k is not None and sozlar[k][1] - sozlar[sher][1] >= 8 and min(dur, sozlar[-1][2]) - sozlar[k][1] >= 12
+                if joyli(k) and (model not in YENGIL or kuchli_bor()):      # she'r tugab, oddiy gap boshlanadigan joyni AI eshitib tasdiqlaydi
+                    holat(32, "She'r tugagan joy aniqlanmoqda")
+                    a, o = max(0.0, sozlar[sher][1] - 1, sozlar[k][1] - 45), min(dur, sozlar[k][1] + 45)
+                    shu = [x for x, q in enumerate(satr) if a - 0.1 <= sozlar[q[0]][1] <= o]
+                    js, _m = await sora([
+                        {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(M.wav_bolak(pcm, a, o)).decode()}},
+                        {"text": SHER_OXIRI_PROMPT.format(a=a, o=o, b=max(satri(sher), shu[0] + 1 if shu else 1), taxmin=satri(k), matn="\n".join(
+                            f"[{x + 1}] ({sozlar[satr[x][0]][1]:.1f}) " + " ".join(sozlar[i][0] for i in satr[x]) for x in shu))}], chuqur="low")
+                    if js and "satr" in js:
+                        k = soz_top(sozlar, satr, js["satr"], str(js.get("boshi", ""))) if js["satr"] else None
+                        k = k if k is not None and a <= sozlar[k][1] <= o else None
+                if joyli(k):
+                    qismlar.append({"tur": "tabrik", "bosh": lahza(k)})
+                    izlar.append(f"she'r 2-qismda, {sozlar[k][1]:.1f}-soniyada tugadi: undan keyingi tabrik so'zlariga alohida musiqa")
+                else:
+                    izlar.append("she'r 2-qismda va oxirigacha davom etadi")
             else:
+                k = oxiri(tab) if tab is not None and tab in sherlar else None
+                if k is not None and kirish and (sozlar[min(k, sher)][1] - quyi) >= max(15, 0.5 * (sozlar[sher][1] - quyi)):
+                    qismlar[-1]["tur"] = "sher"            # 2-qism ham asosan she'r: unga ham she'rga mos musiqa
+                    izlar.append("2-qism ham she'r")
                 qismlar.append({"tur": "sher", "bosh": lahza(sher)})
         else:
             i = uchinchi_joy(sozlar, satr, quyi, dur)
@@ -3236,7 +3291,7 @@ async def api_ai_montaj(request):
 
 
 # Bot egasining qoidalari: «Fon Music N» faqat belgilangan qismga yoki faqat belgilangan odamga atalgan tabrikka qo'yiladi.
-# Ro'yxatda yo'q musiqalar hamma joyga qo'yilishi mumkin. qism: tabrik — 2-qism, sher — 3-qism (tilak — AI ishlamagandagi 3-qism).
+# Ro'yxatda yo'q musiqalar hamma joyga qo'yilishi mumkin. qism: tabrik — tabrik so'zlari, sher — she'r (2- yoki 3-qismda kelishidan qat'i nazar; tilak — AI ishlamagandagi 3-qism).
 FON_QOIDA = {26: {"qism": ("tabrik", "sher", "tilak")}, 19: {"qism": ("tabrik", "sher", "tilak")}, 20: {"qism": ("sher",)},
              7: {"kimga": "ona"}, 42: {"kimga": "dada"}}
 FON_RAQAM = re.compile(r"\bfon ?(?:music|musiqa|musika|muzika|muzyka) ?0*(\d+)\b")
@@ -3547,7 +3602,7 @@ async def ai_ish(app, user, p, papka, fayllar=(), rasmlar=(), davom=None):
     if yechildi is None:
         shutil.rmtree(papka, ignore_errors=True)
         return olmos_yetmadi("ikki" if videoli else "audio", qoldi, kerak)
-    ish = yangi_ish(user["id"], user)
+    ish = yangi_ish(user["id"], user, p.get("nom") or (fayllar[0][1] if fayllar else "") or "Tabrik montaj", "slaydshou" if videoli else "aiMontaj")
     ISHLAR[ish].update(qoldi=qoldi, tur_ol="audio", montaj="av" if videoli else "a", **({"olmoslar": yechildi} if videoli else {"olmos": yechildi}))
     TAKROR[kalit] = (ish, time.time())
     davom_yoz(ish, "ai", user, p, manba_f)
@@ -3748,7 +3803,7 @@ async def ss_ish(app, user, p, papka, audio, rasmlar, davom=None):
     if yechildi is None:
         shutil.rmtree(papka, ignore_errors=True)
         return olmos_yetmadi("video", qoldi)
-    ish = yangi_ish(user["id"], user)
+    ish = yangi_ish(user["id"], user, p.get("nom") or "Tabrik video", "slaydshou")
     ISHLAR[ish].update(olmos=yechildi, qoldi=qoldi, tur_ol="video", montaj="v")
     TAKROR[kalit] = (ish, time.time())
     davom_yoz(ish, "ss", user, p, [("audio", audio)] * bool(audio) + [("rasm", x) for x in rasmlar])
@@ -3759,11 +3814,12 @@ async def ss_ish(app, user, p, papka, audio, rasmlar, davom=None):
 
 async def api_montaj(request):
     papka = tempfile.mkdtemp(prefix="mj_")
-    fayllar, maydon = [], {}
+    fayllar, maydon, fnom = [], {}, ""
     try:
         reader = await request.multipart()
         async for part in reader:
             if part.filename:
+                fnom = fnom or part.filename
                 if len(fayllar) >= 6:
                     raise web.HTTPBadRequest(text="Ko'pi bilan 6 ta fayl.")
                 ext = os.path.splitext(part.filename)[1][:6] or ".bin"
@@ -3796,8 +3852,8 @@ async def api_montaj(request):
     if TUGAYAPTI["h"]:
         shutil.rmtree(papka, ignore_errors=True)
         return web.json_response({"ok": False, "xato": TUGAYAPTI_MATN})
-    ish = yangi_ish(user["id"], user)
     amal = maydon.get("amal")
+    ish = yangi_ish(user["id"], user, p.get("nom") or fnom, amal or "audio")
     davom_yoz(ish, "mj", user, {"amal": amal, "p": p}, [("fayl", x) for x in fayllar])
     navbat = navbatga(request.app, user["id"], lambda: oddiy_ish(amal, p, fayllar, papka, request.app, ish), papka, ish,
                       "video" if amal == "format" else "audio")
@@ -3812,8 +3868,8 @@ async def api_holat(request):
     user = tekshir_initdata(d.get("initData", ""))
     if not user:
         return web.json_response({"ok": False, "xato": "Ilovani Telegram bot ichidan oching."})
-    javob = {}
-    for ish in (d.get("ishlar") or [])[:100]:
+    javob, soralgan = {}, [x for x in (d.get("ishlar") or [])[:100] if isinstance(x, str)]
+    for ish in soralgan:
         r = ISHLAR.get(ish)
         if not r and time.time() - BOSHLANDI < 300:    # bot hozirgina yangilandi: ish eski versiyadan topshirilmoqda
             javob[ish] = {"holat": "ishlanmoqda", "foiz": 3, "bosqich": "Bot yangilandi, montaj davom etmoqda"}
@@ -3829,8 +3885,16 @@ async def api_holat(request):
                 x.update(katta=f"/yukla/{r['katta']}", katta_mb=r.get("katta_mb"))
         if r["holat"] == "xato":
             x["xato"] = r.get("xato", "")
+        if d.get("hammasi"):
+            r["kor"] = 1                               # ilova bu ishni biladi
         javob[ish] = x
-    return web.json_response({"ok": True, "ishlar": javob})
+    yana = []
+    if d.get("hammasi"):                               # ilova bilmaydigan ishlar: chatdan boshlangan, javobi yetib bormagan, boshqa telefonda ochilgan
+        yana = [{"i": i, "a": r.get("am") or ("slaydshou" if r.get("montaj") in ("v", "av") else "aiMontaj"), "av": int(r.get("montaj") == "av"),
+                 "n": r.get("nom") or "Montaj", "v": int(r["vaqt"] * 1000), "foiz": r.get("foiz", 0), "bq": r.get("bosqich", "")}
+                for i, r in list(ISHLAR.items()) if r["uid"] == user["id"] and i not in soralgan
+                and (r["holat"] in ("navbat", "ishlanmoqda") or not r.get("kor") and time.time() - r["vaqt"] < 86400)][:50]
+    return web.json_response({"ok": True, "ishlar": javob, "yana": yana})
 
 
 async def api_eshit(request):
@@ -4131,8 +4195,6 @@ async def api_umumiy(request):
         sherlar_y = []
     return web.json_response({"ok": True, "admin": admin(user["id"]), "admin_bor": bool(ADMIN_IDS), "sherlar_y": sherlar_y,
                               "profil": bool(await B.profil_ol(user["id"])),
-                              "bot_ishlar": [{"i": k, "n": v.pop("bot"), "v": int(v["vaqt"] * 1000)} for k, v in ISHLAR.items()
-                                             if v["uid"] == user["id"] and v.get("bot")],
                               "fonlar": fonlar, "qoshiqlar": qoshiqlar})
 
 
